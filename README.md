@@ -1,118 +1,114 @@
 <p align="center">
-  <a href="https://t3.codes">
-    <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="MX Code logo" />
-  </a>
+  <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="MX Code logo" />
 </p>
 
 <h1 align="center">MX Code</h1>
 
-<p align="center">面向编程代理（coding agents）的开源控制平面。</p>
+<p align="center">面向多种编程代理（Coding Agents）的开源统一控制平面。</p>
 
 <p align="center">
-  <a href="https://t3.codes/download"><strong>下载</strong></a> ·
-  <a href="https://apps.apple.com/us/app/mx-code-remote-claude-more/id6787819824">iOS</a> ·
-  <a href="https://play.google.com/store/apps/details?id=com.t3tools.mxcode">Android</a> ·
-  <a href="https://app.t3.codes">Web</a> ·
+  <a href="https://github.com/HeZhengSheng/MyCodeX/releases"><strong>下载 Releases</strong></a> ·
   <a href="./docs/README.md">文档</a> ·
-  <a href="https://discord.gg/jn4EGJjrvv">Discord</a>
+  <a href="./docs/operations/00_development.md">开发指南</a> ·
+  <a href="https://github.com/HeZhengSheng/MyCodeX/issues">反馈问题</a>
 </p>
 
 <p align="center">
-  <a href="https://t3.codes">
-    <img src="./.github/readme/hero.webp" width="100%" alt="MX Code 桌面端展示已完成的 Claude 会话线程，旁边是手机端应用正在请求批准来自 Codex 的命令" />
-  </a>
+  <img src="./.github/readme/hero.webp" width="100%" alt="MX Code 界面预览" />
 </p>
 
-MX Code 在你的机器上运行各个编程代理，并为它们提供同一个高速统一的界面。在桌面端开启一个会话线程，然后用手机批准下一步操作。
+**MX Code**（MyCodeX）是一个开源的本地优先编程代理工作台。它在你的机器上运行并统一管理各类 Coding Agent，通过同一个高速桌面端与 Web 界面完成对话、权限审批、代码审查与源码提交。
 
-它支持 Claude Code、Codex、Cursor、OpenCode、Grok Build、Antigravity、Kiro、Pi、Muse Code、fx，以及任何支持 [ACP](./docs/user/providers-acp.md) 的代理。只要你的电脑上配置好了某个代理，MX Code 就能控制它。
+项目基于开源的 [T3 Code](https://github.com/pingdotgg/t3code) 演进并完成全量 MX Code 品牌化重构，同时移除了外发产品遥测（Telemetry）与中继追踪逻辑，更加专注本地开发体验与隐私可控。
+
+## 支持的代理与工具
+
+MX Code 不绑定单一模型或厂商，只要本地安装并登录好对应工具即可直接调度：
+
+- **内置接入**：Claude Code、Codex、Cursor、OpenCode、Grok Build、Antigravity、Kiro、Pi、Muse Code、fx
+- **通用协议**：支持任意兼容 [ACP](./docs/user/providers-acp.md) 的代理，以及通过 [MCP](./docs/user/outside-agents.md) 连接外部代理
 
 ## 核心特性
 
-- **自带订阅。** MX Code 不转售 Token，而是直接驱动你已经登录的各类代理。
-- **所有代理汇聚一处。** 可在会话线程中途切换模型，让 Claude 把任务交给 Codex 继续。
-- **桌面端、Web 端与手机端。** 一个服务端，所有客户端实时同步相同的会话线程。提供原生 iOS 与 Android 应用。
-- **原生支持远程。** 在任意机器上运行代理。通过局域网、Tailscale 或 [T3 Connect](./docs/user/remote-access.md) 随时连接。
-- **内置 Git。** 每个线程都可以在独立的 worktree 中工作。审查代码差异（diff），然后一键提交、推送并创建 Pull Request。
-- **极速体验。** 性能本身就是这里的核心功能。我们持续度量性能，并将哪怕一帧掉帧都视为 Bug。
-- **真正开源。** 源代码采用 MIT 许可证。如果你不喜欢某些设计，完全可以使用自己的品牌标识进行 Fork。
+- **自带订阅（BYOS）**：不转售 Token，直接驱动你本地已配置、已登录的各家代理与 CLI。
+- **多代理协同与切换**：所有代理集中在一个工作台；支持在同一会话线程中切换模型/代理，也支持子代理编排与任务委派。
+- **独立 Git Worktree 与源码控制**：每个线程可使用独立的 Git worktree，内置差异（diff）审查、一键提交、推送与 PR 工作流（支持 GitHub、GitLab、Bitbucket、Azure DevOps、Forgejo、GitCafe 等）。
+- **完整工作台能力**：内置终端、内置浏览器预览、权限模式控制、Skills 与 MCP 管理、Workflows、SnapShots 窗口截图与语音输入。
+- **支持远程访问**：以同一套 Node WebSocket 服务端为核心，支持桌面端（Electron）、Web 端协同工作，并支持局域网、SSH 或 Tailscale 等远程连接方式。
+- **去遥测、本地可控**：移除了外发遥测埋点与中继追踪请求，代码完全开放可审计。
 
-## 安装
+## 安装与使用
 
-### 桌面端应用
+### 1. 下载桌面端（Windows）
 
-前往 [下载 MX Code](https://t3.codes/download)（支持 macOS、Windows 和 Linux）。你也可以使用包管理器安装：
+前往 [GitHub Releases](https://github.com/HeZhengSheng/MyCodeX/releases) 下载最新的 Windows x64 安装包（`NSIS .exe`）。
 
-| 平台           | 命令                                                                    |
-| -------------- | ----------------------------------------------------------------------- |
-| macOS          | `brew install --cask mx-code`                                           |
-| Windows        | `winget install T3Tools.MXCode` 或 `scoop install extras/mxcode`        |
-| Arch Linux     | `yay -S mxcode-bin`                                                     |
-| Nix            | `nix profile add github:NixOS/nixpkgs/nixos-unstable#mxcode`            |
-| Debian, Ubuntu | 从 [Releases](https://github.com/pingdotgg/mxcode/releases) 下载 `.deb` |
+> 本仓库已配置 [MX Code Windows Release](./.github/workflows/mycodex-win-release.yml) 工作流，可自动构建并发布 Windows 安装包。macOS / Linux 用户目前可通过下方方式从源码构建。
 
-### 命令行
+### 2. 登录至少一个编程代理
 
-以下命令会安装 `t3` 命令。运行 `t3` 即可启动服务端并打开 Web 应用。
+使用前请先在本地安装并登录至少一个代理，例如：
 
-```bash
-curl -fsSL https://t3.codes/install.sh | sh
-```
+- [Claude Code](https://claude.com/product/claude-code)：安装后运行 `claude auth login`
+- [Codex CLI](https://developers.openai.com/codex/cli)：安装后运行 `codex login`
 
-在 Windows PowerShell 中运行：
+更多提供商说明请查看 [安装与提供商指南](./docs/user/install.md)。
+
+## 从源码运行与构建
+
+仓库采用 Monorepo 结构（核心目录包括 `apps/desktop`、`apps/web`、`apps/server`、`apps/mobile`、`packages/*`）。
+
+### 环境准备
+
+- 安装 [Vite+](https://viteplus.dev/guide/)（`vp`，会自动匹配 `package.json` 中指定的 Node `26.13.1` 与 `pnpm`）
+- 如需构建桌面端安装包或原生资源监控模块（`native/resource-monitor`），需准备 Rust 工具链及对应平台的 C++ 构建环境（详见 [开发运行手册](./docs/operations/00_development.md)）
+- Windows 克隆建议开启长路径支持：
 
 ```powershell
-irm https://t3.codes/install.ps1 | iex
+git clone -c core.longpaths=true https://github.com/HeZhengSheng/MyCodeX.git
+cd MyCodeX
 ```
 
-如果想免安装先试用一次，请运行 `npx t3@latest`。
+### 本地开发
 
-### 手机端
+```bash
+# 安装依赖
+vp i
 
-从 [App Store](https://apps.apple.com/us/app/mx-code-remote-claude-more/id6787819824) 或 [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.mxcode) 获取应用。然后按照[远程访问指南](./docs/user/remote-access.md)将其连接到你的电脑。
+# 启动服务端 + Web 开发模式
+vp run dev
 
-### 登录一个代理
+# 启动 Electron 桌面端开发模式
+vp run dev:desktop
+```
 
-MX Code 需要你电脑上至少已安装并登录一个代理。例如，安装 [Claude Code](https://claude.com/product/claude-code) 并运行 `claude auth login`，或安装 [Codex CLI](https://developers.openai.com/codex/cli) 并运行 `codex login`。
+### 打包桌面端产物
 
-[提供商配置](./docs/user/install.md#providers)中包含各个代理的具体配置步骤。[安装 MX Code](./docs/user/install.md) 涵盖了 nightly 构建、AppImage、WSL 和 NixOS 等场景。
+```bash
+# Windows (NSIS x64 / arm64)
+vp run dist:desktop:win
 
-## “等等，你们到底在卖什么？”
+# macOS (DMG)
+vp run dist:desktop:dmg
 
-什么都不卖。我们打造 MX Code，是因为我们想要最极致的代理协同开发体验。我们受到了 Codex 桌面端应用、Conductor、Claude Desktop 和 Cursor Glass 等现有方案的启发，但它们都没有达到我们的要求。
+# Linux (AppImage)
+vp run dist:desktop:linux
+```
 
-我们想要一个高性能、原生支持远程且真正开源的工具。如果有一天我们走偏了方向，我们希望你拥有所需的一切，能够直接 Fork 源代码，并用你自己的名称和品牌打造出你想要的工具。
+构建产物默认输出至 `release/` 目录。
 
-## 文档
+## 文档索引
 
+- [用户文档总览](./docs/README.md)
 - [安装与首次运行](./docs/user/install.md)
-- [从手机或其他机器远程访问](./docs/user/remote-access.md)
 - [权限模式](./docs/user/permission-modes.md)
-- [源码控制](./docs/user/source-control.md)
+- [源码控制与 Diff](./docs/user/source-control.md)
+- [远程访问指南](./docs/user/remote-access.md)
 - [通过 MCP 连接外部代理](./docs/user/outside-agents.md)
 - [常见问题（FAQ）](./docs/user/faq.md)
-
-完整文档列表请见[全部文档](./docs/README.md)。
-
-## 参与贡献
-
-我们的代码审查精力有限。小而聚焦的 Bug 修复最容易被合并。新功能需要先在讨论区获得批准。
-
-- 功能请求请发布在 [Ideas 讨论区](https://github.com/pingdotgg/mxcode/discussions/categories/ideas)。
-- 从源码构建请参考[开发运行手册](./docs/operations/00_development.md#first-checkout)。[架构概览](./docs/internals/01_architecture.md)解释了其工作原理。
-- 需要帮助请加入 [Discord](https://discord.gg/jn4EGJjrvv)。
+- [开发与构建手册](./docs/operations/00_development.md)
+- [架构概览](./docs/internals/01_architecture.md)
 
 ## 许可证
 
-本仓库中的源代码采用 [MIT 许可证](./LICENSE)。
-
-## 商标与分支
-
-MIT 许可证**仅适用于源代码**。它不授予任何关于 T3 Tools, Inc. 的商标、品牌标识或商业外观（trade dress）的权利，包括 **MX Code** 名称、文字标识、徽标和应用图标。
-
-如果你对 MX Code 的源代码进行 Fork、重新分发或基于其进行构建：
-
-- **使用你自己的品牌标识。** 在任何公开的 Fork、重新分发的构建产物、网站、软件包或应用商店上架信息中，移除并替换 MX Code 的名称、文字标识、徽标和应用图标。
-- **明确表明你的项目是非官方的。** 在你自己的项目中，不得在未毫不含糊地说明该项目为非官方、且与 T3 Tools, Inc. 无关联或未获其认可的情况下，使用 MX Code 的名称、文字标识、徽标或品牌标识。
-
-以暗示官方地位或关联关系的方式使用我们的名称、文字标识、徽标或品牌标识属于商标侵权且违法。**任何在非官方情况下表明或暗示自己是 MX Code 官方版本的项目，都将受到法律允许范围内的全面追究。**
+本仓库源代码采用 [MIT 许可证](./LICENSE)。
