@@ -1,0 +1,117 @@
+name: MyCodeX Windows Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 0.1.14). Leave empty to use apps/desktop/package.json version."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build & Release Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+
+      - name: Resolve package cache path
+        id: package_cache_path
+        shell: pwsh
+        run: |
+          $cacheDir = vp pm cache dir
+          "path=$cacheDir" >> $env:GITHUB_OUTPUT
+
+      - name: Cache packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.package_cache_path.outputs.path }}
+          key: win-release-packages-v1-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Install dependencies
+        shell: pwsh
+        run: vp i
+
+      - name: Ensure Rust Windows MSVC target
+        shell: pwsh
+        run: rustup target add x86_64-pc-windows-msvc
+
+      - name: Resolve release version
+        id: meta
+        shell: pwsh
+        run: |
+          $inputVer = "${{ inputs.version }}".Trim()
+          if ($inputVer) {
+            $ver = $inputVer.TrimStart("v")
+          } elseif ("${{ github.ref_type }}" -eq "tag") {
+            $ver = "${{ github.ref_name }}".TrimStart("v")
+          } else {
+            $pkg = Get-Content "apps/desktop/package.json" -Raw | ConvertFrom-Json
+            $ver = $pkg.version
+          }
+          $tag = "v$ver"
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          Write-Host "Building MyCodeX $ver ($tag)"
+
+          $pkgPath = "apps/desktop/package.json"
+          $pkgRaw = Get-Content $pkgPath -Raw
+          $pkgJson = $pkgRaw | ConvertFrom-Json
+          if ($pkgJson.version -ne $ver) {
+            $pkgJson.version = $ver
+            $pkgJson | ConvertTo-Json -Depth 20 | Set-Content $pkgPath -Encoding utf8
+          }
+
+      - name: Build Windows x64 NSIS installer
+        shell: pwsh
+        env:
+          T3CODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
+        run: vp run dist:desktop:win:x64
+
+      - name: List release artifacts
+        shell: pwsh
+        run: Get-ChildItem release | Select-Object Name, Length
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $ver = "${{ steps.meta.outputs.version }}"
+          $files = @()
+          $files += Get-ChildItem "release/*.exe" | ForEach-Object { $_.FullName }
+          $files += Get-ChildItem "release/*.blockmap" | ForEach-Object { $_.FullName }
+          if (Test-Path "release/latest.yml") {
+            $files += (Resolve-Path "release/latest.yml").Path
+          }
+          if ($files.Count -eq 0) {
+            throw "No release artifacts found in release/"
+          }
+
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --clobber
+          } else {
+            gh release create $tag @files --title "MyCodeX $tag" --generate-notes
+          }
