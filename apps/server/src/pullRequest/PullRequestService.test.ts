@@ -659,7 +659,7 @@ it.effect("reads nothing from a host with no implementation, but reports it", ()
     const listed: string[] = [];
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "mxcode", workspaceRoot: "/a", repository: "pingdotgg/mxcode" }),
         project({ id: "p2", title: "notes", workspaceRoot: "/b" }),
         project({
           id: "p3",
@@ -685,7 +685,7 @@ it.effect("reads nothing from a host with no implementation, but reports it", ()
 
     const result = yield* service.list({ state: "open" });
 
-    assert.deepStrictEqual(listed, ["pingdotgg/t3code"]);
+    assert.deepStrictEqual(listed, ["pingdotgg/mxcode"]);
     assert.strictEqual(result.entries[0]?.provider, "github");
     assert.deepStrictEqual(
       result.providers.map((summary) => ({
@@ -751,7 +751,7 @@ it.effect("says where each repository carries on, and from nothing it has run ou
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "mxcode", workspaceRoot: "/a", repository: "pingdotgg/mxcode" }),
         project({ id: "p2", title: "web", workspaceRoot: "/b", repository: "acme/web" }),
       ],
       providers: [
@@ -759,7 +759,7 @@ it.effect("says where each repository carries on, and from nothing it has run ou
           listChangeRequests: ({ repository }) =>
             Effect.succeed({
               items: [changeRequest(1, "2026-07-02T00:00:00Z")],
-              truncated: repository === "pingdotgg/t3code",
+              truncated: repository === "pingdotgg/mxcode",
               continues: true,
             }),
         }),
@@ -769,7 +769,7 @@ it.effect("says where each repository carries on, and from nothing it has run ou
     const result = yield* service.list({ state: "open" });
 
     assert.deepStrictEqual(result.nextCursors, {
-      "github.com pingdotgg/t3code": "2026-07-02T00:00:00Z|1|1",
+      "github.com pingdotgg/mxcode": "2026-07-02T00:00:00Z|1|1",
     });
   }),
 );
@@ -872,7 +872,7 @@ it.effect("keeps a row already sent at the boundary instant from arriving twice"
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "mxcode", workspaceRoot: "/a", repository: "pingdotgg/mxcode" }),
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
@@ -892,7 +892,7 @@ it.effect("keeps a row already sent at the boundary instant from arriving twice"
 
     const result = yield* service.list({
       state: "open",
-      cursors: { "github.com pingdotgg/t3code": "2026-07-02T00:00:00Z|1|7" },
+      cursors: { "github.com pingdotgg/mxcode": "2026-07-02T00:00:00Z|1|7" },
     });
 
     assert.deepStrictEqual(
@@ -900,7 +900,7 @@ it.effect("keeps a row already sent at the boundary instant from arriving twice"
       [8, 9],
     );
     assert.deepStrictEqual(result.nextCursors, {
-      "github.com pingdotgg/t3code": "2026-07-01T00:00:00Z|3|9",
+      "github.com pingdotgg/mxcode": "2026-07-01T00:00:00Z|3|9",
     });
   }),
 );
@@ -909,7 +909,7 @@ it.effect("keeps the earlier exclusions when a slice ends on the instant it bega
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "mxcode", workspaceRoot: "/a", repository: "pingdotgg/mxcode" }),
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
@@ -928,7 +928,7 @@ it.effect("keeps the earlier exclusions when a slice ends on the instant it bega
 
     const result = yield* service.list({
       state: "open",
-      cursors: { "github.com pingdotgg/t3code": "2026-07-02T00:00:00Z|1|6" },
+      cursors: { "github.com pingdotgg/mxcode": "2026-07-02T00:00:00Z|1|6" },
     });
 
     assert.deepStrictEqual(
@@ -936,7 +936,7 @@ it.effect("keeps the earlier exclusions when a slice ends on the instant it bega
       [7, 8],
     );
     assert.deepStrictEqual(result.nextCursors, {
-      "github.com pingdotgg/t3code": "2026-07-02T00:00:00Z|3|6,7,8",
+      "github.com pingdotgg/mxcode": "2026-07-02T00:00:00Z|3|6,7,8",
     });
   }),
 );
@@ -945,7 +945,7 @@ it.effect("calls a transient viewer failure a failed operation, not a signed-out
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "mxcode", workspaceRoot: "/a", repository: "pingdotgg/mxcode" }),
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
@@ -972,7 +972,7 @@ it.effect("reports an unusable host over a merely failing one", () =>
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "mxcode", workspaceRoot: "/a", repository: "pingdotgg/mxcode" }),
         project({
           id: "p2",
           title: "on gitlab",
@@ -1063,9 +1063,9 @@ it.effect("retains an unavailable host's summary when it is the only queried hos
         projects: [
           project({
             id: "p1",
-            title: "t3code",
+            title: "mxcode",
             workspaceRoot: "/a",
-            repository: "pingdotgg/t3code",
+            repository: "pingdotgg/mxcode",
           }),
         ],
         providers: [
@@ -1228,12 +1228,12 @@ it.effect("reads a repository once when several worktrees share it", () =>
     let calls = 0;
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "mxcode", workspaceRoot: "/a", repository: "pingdotgg/mxcode" }),
         project({
           id: "p2",
-          title: "t3code worktree",
+          title: "mxcode worktree",
           workspaceRoot: "/b",
-          repository: "PingDotGG/T3Code",
+          repository: "PingDotGG/MXCode",
         }),
       ],
       providers: [
@@ -1263,7 +1263,7 @@ it.effect("asks the host with one Unicode form of the query", () =>
     const queries: Array<string | undefined> = [];
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "mxcode", workspaceRoot: "/a", repository: "pingdotgg/mxcode" }),
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
@@ -1285,7 +1285,7 @@ it.effect("keeps healthy repositories when one of them cannot be read", () =>
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "mxcode", workspaceRoot: "/a", repository: "pingdotgg/mxcode" }),
         project({ id: "p2", title: "broken", workspaceRoot: "/b", repository: "pingdotgg/broken" }),
       ],
       providers: [
@@ -1317,12 +1317,12 @@ it.effect("offers each label once across repositories, despite one that cannot b
     const reads: Array<string> = [];
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "mxcode", workspaceRoot: "/a", repository: "pingdotgg/mxcode" }),
         project({
           id: "p5",
-          title: "t3code worktree",
+          title: "mxcode worktree",
           workspaceRoot: "/e",
-          repository: "pingdotgg/t3code",
+          repository: "pingdotgg/mxcode",
         }),
         project({
           id: "p2",
@@ -1347,7 +1347,7 @@ it.effect("offers each label once across repositories, despite one that cannot b
               ? Effect.fail(requestFailed)
               : Effect.succeed({
                   items:
-                    input.repository === "pingdotgg/t3code"
+                    input.repository === "pingdotgg/mxcode"
                       ? [
                           { name: "size:XL", color: "d93f0b" },
                           { name: "bug", color: "d73a4a" },
@@ -1368,7 +1368,7 @@ it.effect("offers each label once across repositories, despite one that cannot b
       result.labels.map((label) => label.name),
       ["bug", "size:XL"],
     );
-    assert.strictEqual(reads.filter((repository) => repository === "pingdotgg/t3code").length, 1);
+    assert.strictEqual(reads.filter((repository) => repository === "pingdotgg/mxcode").length, 1);
     assert.strictEqual(result.truncated, false);
   }),
 );
@@ -1378,7 +1378,7 @@ it.effect("puts the author a query names exactly ahead of those it only begins",
     const queries: Array<string | undefined> = [];
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "mxcode", workspaceRoot: "/a", repository: "pingdotgg/mxcode" }),
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
@@ -1413,7 +1413,7 @@ it.effect("matches a typed capital sigma against a final sigma", () =>
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "mxcode", workspaceRoot: "/a", repository: "pingdotgg/mxcode" }),
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
@@ -1439,8 +1439,8 @@ it.effect("ranks references by number, keeping the host's recent-first order", (
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
-        project({ id: "p2", title: "tree", workspaceRoot: "/b", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "mxcode", workspaceRoot: "/a", repository: "pingdotgg/mxcode" }),
+        project({ id: "p2", title: "tree", workspaceRoot: "/b", repository: "pingdotgg/mxcode" }),
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
@@ -2375,7 +2375,7 @@ it.effect("refuses a repository that does not belong to the requested project", 
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "mxcode", workspaceRoot: "/a", repository: "pingdotgg/mxcode" }),
       ],
       providers: [fakePullRequestProvider(SourceControlProviderKind.make("github"))],
     });
@@ -2842,7 +2842,7 @@ it.effect.each([
       expect(error).toMatchObject({
         _tag: "PullRequestUnavailableError",
         reason: "repository-without-project",
-        message: `${repository} is not a project in MyCodeX. Add it as a project to read its change requests.`,
+        message: `${repository} is not a project in MX Code. Add it as a project to read its change requests.`,
       });
     }
   }),
@@ -3410,7 +3410,7 @@ it.effect("reads a host's repositories in one search, and files the rows back un
     const separately: string[] = [];
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "mxcode", workspaceRoot: "/a", repository: "pingdotgg/mxcode" }),
         project({ id: "p2", title: "web", workspaceRoot: "/b", repository: "acme/web" }),
         project({
           id: "p3",
@@ -3431,7 +3431,7 @@ it.effect("reads a host's repositories in one search, and files the rows back un
             return Effect.succeed({
               items: [
                 batchedChangeRequest(1, "acme/web", "2026-07-03T00:00:00Z"),
-                batchedChangeRequest(2, "pingdotgg/t3code", "2026-07-02T00:00:00Z"),
+                batchedChangeRequest(2, "pingdotgg/mxcode", "2026-07-02T00:00:00Z"),
               ],
               truncated: false,
             });
@@ -3452,7 +3452,7 @@ it.effect("reads a host's repositories in one search, and files the rows back un
 
     const result = yield* service.list({ state: "open" });
 
-    assert.deepStrictEqual(asked, [["pingdotgg/t3code", "acme/web"]]);
+    assert.deepStrictEqual(asked, [["pingdotgg/mxcode", "acme/web"]]);
     assert.deepStrictEqual(separately, ["group/project"]);
     assert.deepStrictEqual(
       result.entries.map((entry) => [entry.projectId, entry.number]),
@@ -3468,7 +3468,7 @@ it.effect("carries every repository of a slice on from the oldest row in it", ()
   Effect.gen(function* () {
     const service = yield* makeService({
       projects: [
-        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+        project({ id: "p1", title: "mxcode", workspaceRoot: "/a", repository: "pingdotgg/mxcode" }),
         project({ id: "p2", title: "web", workspaceRoot: "/b", repository: "acme/web" }),
         project({ id: "p3", title: "docs", workspaceRoot: "/c", repository: "acme/docs" }),
       ],
@@ -3478,7 +3478,7 @@ it.effect("carries every repository of a slice on from the oldest row in it", ()
             Effect.succeed({
               items: [
                 batchedChangeRequest(1, "acme/web", "2026-07-03T00:00:00Z"),
-                batchedChangeRequest(2, "pingdotgg/t3code", "2026-07-02T00:00:00Z"),
+                batchedChangeRequest(2, "pingdotgg/mxcode", "2026-07-02T00:00:00Z"),
                 batchedChangeRequest(3, "acme/web", "2026-07-02T00:00:00Z"),
               ],
               truncated: true,
@@ -3492,7 +3492,7 @@ it.effect("carries every repository of a slice on from the oldest row in it", ()
 
     assert.isTrue(result.truncated);
     assert.deepStrictEqual(result.nextCursors, {
-      "github.com pingdotgg/t3code": "2026-07-02T00:00:00Z|1|2",
+      "github.com pingdotgg/mxcode": "2026-07-02T00:00:00Z|1|2",
       "github.com acme/web": "2026-07-02T00:00:00Z|2|3",
     });
   }),
@@ -5592,9 +5592,9 @@ it.effect(
         projects: [
           project({
             id: "p1",
-            title: "t3code",
+            title: "mxcode",
             workspaceRoot: "/a",
-            repository: "pingdotgg/t3code",
+            repository: "pingdotgg/mxcode",
           }),
         ],
         providers: [
@@ -5637,7 +5637,7 @@ it.effect(
           }),
         ],
       });
-      const ref = { projectId: "p1" as ProjectId, repository: "pingdotgg/t3code", number: 1 };
+      const ref = { projectId: "p1" as ProjectId, repository: "pingdotgg/mxcode", number: 1 };
 
       yield* service.diff(ref);
       yield* service.diff({ ...ref, cursor: "2" });

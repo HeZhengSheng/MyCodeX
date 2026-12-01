@@ -8,7 +8,7 @@ import * as Path from "effect/Path";
 const SHIM_DIR = "device/bin";
 const TARGETS_DIR = "device/targets";
 const STALE_RUNTIME =
-  "This agent-device command is out of date because MyCodeX moved or updated its runtime. Call device_open again for a fresh one.";
+  "This agent-device command is out of date because MX Code moved or updated its runtime. Call device_open again for a fresh one.";
 
 const quoteShell = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 
@@ -182,7 +182,7 @@ for (let index = 0; index < args.length; index++) {
 }
 const informational = args.length === 0 || ["help", "--help", "-h", "--version", "version"].includes(args[0]) || options.includes("--help") || options.includes("-h");
 if (!informational && managed.includes(name)) {
-  console.error("MyCodeX manages this command's connection to the device, so \`" + name + "\` is not available through it.");
+  console.error("MX Code manages this command's connection to the device, so \`" + name + "\` is not available through it.");
   process.exit(1);
 }
 if (!informational && name === "device") {
@@ -212,11 +212,11 @@ if (local) {
     socket.once("error", error => resolve(error.code ?? "ERROR"));
   });
   if (failure === "EPERM" || failure === "EACCES") {
-    console.error("This shell cannot reach MyCodeX's device connection at " + local.host + " (connect " + failure + "): a network sandbox is blocking localhost. Run this command again with network access, outside the sandbox.");
+    console.error("This shell cannot reach MX Code's device connection at " + local.host + " (connect " + failure + "): a network sandbox is blocking localhost. Run this command again with network access, outside the sandbox.");
     process.exit(1);
   }
   if (failure) {
-    console.error("MyCodeX's device connection at " + local.host + " is not reachable from this shell (connect " + failure + "). Call device_open again to reconnect; if that succeeds and this repeats, this shell runs in a network sandbox, so run the command with network access, outside the sandbox.");
+    console.error("MX Code's device connection at " + local.host + " is not reachable from this shell (connect " + failure + "). Call device_open again to reconnect; if that succeeds and this repeats, this shell runs in a network sandbox, so run the command with network access, outside the sandbox.");
     process.exit(1);
   }
 }

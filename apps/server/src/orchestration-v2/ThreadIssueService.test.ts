@@ -20,7 +20,7 @@ describe("ThreadIssueService", () => {
           key: {
             tracker: IssueTrackerKind.make("github"),
             host: "github.com",
-            scope: "t3tools/t3code",
+            scope: "t3tools/mxcode",
             key: "7",
           },
         })

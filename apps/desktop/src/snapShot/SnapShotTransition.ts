@@ -114,7 +114,7 @@ function createWindow(
     resizable: false,
     show: false,
     skipTaskbar: true,
-    title: "MyCodeX Snapshot Animation",
+    title: "MX Code Snapshot Animation",
     transparent: true,
     webPreferences: {
       backgroundThrottling: false,

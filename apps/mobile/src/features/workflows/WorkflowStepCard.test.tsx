@@ -64,17 +64,17 @@ it("shows who answered a question and when", () => {
     // This phone's own answer is yours; another phone the server names the same is not.
     const fromPhone = {
       choice: "No",
-      answeredBy: "MyCodeX Mobile",
+      answeredBy: "MX Code Mobile",
       answeredAt: "2026-11-24T10:00:00.000Z",
     };
     card({ ...fromPhone, answeredBySession: "this-phone" });
     expect(container.textContent).toContain("by you, 2026-11-24T10:00:00.000Z");
-    expect(container.textContent).not.toContain("MyCodeX Mobile");
+    expect(container.textContent).not.toContain("MX Code Mobile");
     card({ ...fromPhone, answeredBySession: "another-phone" });
-    expect(container.textContent).toContain("by MyCodeX Mobile, 2026-11-24T10:00:00.000Z");
+    expect(container.textContent).toContain("by MX Code Mobile, 2026-11-24T10:00:00.000Z");
     // An answer kept before answers recorded a session names who gave it, as before.
     card(fromPhone);
-    expect(container.textContent).toContain("by MyCodeX Mobile, 2026-11-24T10:00:00.000Z");
+    expect(container.textContent).toContain("by MX Code Mobile, 2026-11-24T10:00:00.000Z");
     // An answer kept before answers recorded this says nothing about it.
     card({ choice: "No" });
     expect(container.textContent).not.toContain("2026");

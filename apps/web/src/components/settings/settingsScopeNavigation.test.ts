@@ -15,9 +15,9 @@ import { Route as ProvidersRoute } from "../../routes/_chat.settings.providers";
 import { validateScheduledTasksSearch } from "./scheduledTasksSettings.logic";
 
 const checkoutSearch = {
-  project: "repository:t3code",
+  project: "repository:mxcode",
   machine: "remote-server",
-  checkout: "remote-server:/home/user/MyCodeX",
+  checkout: "remote-server:/home/user/MX Code",
 };
 
 function createSettingsRouter(initialEntry = "/settings/general") {
@@ -106,7 +106,7 @@ describe("settings scope navigation", () => {
       const router = createSettingsRouter();
       await router.navigate({ to, search: checkoutSearch });
 
-      const regroupedCheckout = { ...checkoutSearch, project: "separate:t3code" };
+      const regroupedCheckout = { ...checkoutSearch, project: "separate:mxcode" };
       await router.navigate({
         from: "/settings",
         to: router.state.location.pathname,
@@ -250,7 +250,7 @@ describe("settings scope navigation", () => {
       ["/settings/integrations?checkout=true", {}],
       ["/settings/integrations?project=123&machine=456&checkout=789", {}],
       ["/settings/integrations?project=%20&machine=%20&checkout=%20", {}],
-      ["/settings/integrations?project=t3code&checkout=true", { project: "t3code" }],
+      ["/settings/integrations?project=mxcode&checkout=true", { project: "mxcode" }],
       [
         "/settings/providers?environmentId=provider-server&machine=123",
         { machine: "provider-server" },

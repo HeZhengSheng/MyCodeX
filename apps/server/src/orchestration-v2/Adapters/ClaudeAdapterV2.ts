@@ -2905,33 +2905,33 @@ export const readClaudeLaunchArgSettings = Effect.fn("ClaudeAdapterV2.readLaunch
   },
 );
 
-export const CLAUDE_T3_MCP_TOOL_WILDCARD = "mcp__t3-code__*";
+export const CLAUDE_T3_MCP_TOOL_WILDCARD = "mcp__mx-code__*";
 
 // Keep in sync with OrchestratorToolkit Tool.Readonly annotations; ClaudeAdapterV2.test.ts checks this.
 export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
-  "mcp__t3-code__orchestrator_capabilities",
-  "mcp__t3-code__list_scheduled_tasks",
-  "mcp__t3-code__t3_background_wait",
-  "mcp__t3-code__t3_thread_list",
-  "mcp__t3-code__t3_thread_wait",
-  "mcp__t3-code__t3_worktree_status",
-  "mcp__t3-code__t3_worktree_list",
-  "mcp__t3-code__t3_project_list",
-  "mcp__t3-code__t3_project_read",
-  "mcp__t3-code__t3_thread_search",
-  "mcp__t3-code__t3_preview_list",
-  "mcp__t3-code__t3_environment_read",
-  "mcp__t3-code__t3_environment_links",
-  "mcp__t3-code__t3_mcp_servers_read",
-  "mcp__t3-code__t3_theme_read",
-  "mcp__t3-code__html_preview",
-  "mcp__t3-code__html_render",
-  "mcp__t3-code__send_to_user",
-  "mcp__t3-code__t3_submit_output",
+  "mcp__mx-code__orchestrator_capabilities",
+  "mcp__mx-code__list_scheduled_tasks",
+  "mcp__mx-code__t3_background_wait",
+  "mcp__mx-code__t3_thread_list",
+  "mcp__mx-code__t3_thread_wait",
+  "mcp__mx-code__t3_worktree_status",
+  "mcp__mx-code__t3_worktree_list",
+  "mcp__mx-code__t3_project_list",
+  "mcp__mx-code__t3_project_read",
+  "mcp__mx-code__t3_thread_search",
+  "mcp__mx-code__t3_preview_list",
+  "mcp__mx-code__t3_environment_read",
+  "mcp__mx-code__t3_environment_links",
+  "mcp__mx-code__t3_mcp_servers_read",
+  "mcp__mx-code__t3_theme_read",
+  "mcp__mx-code__html_preview",
+  "mcp__mx-code__html_render",
+  "mcp__mx-code__send_to_user",
+  "mcp__mx-code__t3_submit_output",
 ];
 
 // The name this adapter registers T3's MCP server under, and so the one Claude gives for it.
-const CLAUDE_T3_MCP_SERVER = "t3-code";
+const CLAUDE_T3_MCP_SERVER = "mx-code";
 
 // request_secret can wait an hour; exceed Claude's default 60 s timeout.
 export const CLAUDE_T3_MCP_TOOL_TIMEOUT_MS = 65 * 60 * 1_000;
@@ -5081,7 +5081,7 @@ export function permissionResultFromDecision(input: {
   readonly toolUseID: string;
   readonly suggestions?: Parameters<CanUseTool>[2]["suggestions"];
   readonly feedback?: string;
-  /** Under an administrator's ceiling, MyCodeX's mode is the only one; Claude cannot switch it. */
+  /** Under an administrator's ceiling, MX Code's mode is the only one; Claude cannot switch it. */
   readonly managedCeiling?: boolean;
 }): PermissionResult {
   if (input.decision === "accept" || input.decision === "acceptForSession") {
@@ -6352,7 +6352,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   adapterOptions: ClaudeAdapterV2Options,
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-  // `onElicitation` shows MyCodeX's own requests and passes on the person's answer to each.
+  // `onElicitation` shows MX Code's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
@@ -9689,7 +9689,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const { liveQuery, toolCall } = input;
             if (
               !toolCall.toolName.startsWith("mcp__") ||
-              toolCall.toolName.startsWith("mcp__t3-code__") ||
+              toolCall.toolName.startsWith("mcp__mx-code__") ||
               !claudeSupportsMcpApps(liveQuery.capabilities)
             ) {
               return undefined;
@@ -11964,7 +11964,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               failure: makeProviderFailure({
                 class: "provider_error",
                 code: "claude_mod_ui_unsupported",
-                message: `The Claude Code mod "${focusedPlugin}" is waiting for input in its terminal pane, which MyCodeX cannot show. Disable the mod for sessions run from MyCodeX, or run the task in the Claude Code terminal.`,
+                message: `The Claude Code mod "${focusedPlugin}" is waiting for input in its terminal pane, which MX Code cannot show. Disable the mod for sessions run from MX Code, or run the task in the Claude Code terminal.`,
               }),
             });
             // Closing ends the CLI process and abandons the held tool call
@@ -13921,7 +13921,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? yield* mcpSessions.findApprovalRequest(context.input.threadId, request.message)
               : undefined;
           const grantKey = `${request.serverName}\u0000${request.message}`;
-          // MyCodeX asks only when a person has to answer, so its own request is never answered
+          // MX Code asks only when a person has to answer, so its own request is never answered
           // from an earlier answer and offers none to remember.
           if (
             ownRequest === undefined &&
@@ -13944,7 +13944,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             nativeRequestId,
             requestKind: "mcp-elicitation",
             prompt: request.message,
-            // MyCodeX asking is the app itself, so there is no other app to name.
+            // MX Code asking is the app itself, so there is no other app to name.
             ...(ownRequest === undefined
               ? { appName: request.displayName ?? request.title ?? request.serverName }
               : { pushHooks: ownRequest.pushHooks }),
@@ -14023,7 +14023,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               runtimeRequest: { ...artifacts.request, status: "cancelled", resolvedAt: now },
             });
           }
-          // The person's answer in the app is what MyCodeX's own request goes by, so it is
+          // The person's answer in the app is what MX Code's own request goes by, so it is
           // left with the request before the CLI carries a reply back.
           if (ownRequest !== undefined) {
             yield* mcpSessions.answerApprovalRequests(

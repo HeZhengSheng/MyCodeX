@@ -1,34 +1,34 @@
-# T3 Code
+# MX Code
 
-T3 Code 是一个面向编程代理（coding agents）的极简 GUI。它通过 Node WebSocket 服务器封装各个提供商的 CLI 与代理（Codex、Claude Code、Cursor、Grok、OpenCode、Antigravity、Kiro、Pi、Muse Code、fx），并为 Web、桌面端和移动端客户端提供服务。
+MX Code 是一个面向编程代理（coding agents）的极简 GUI。它通过 Node WebSocket 服务器封装各个提供商的 CLI 与代理（Codex、Claude Code、Cursor、Grok、OpenCode、Antigravity、Kiro、Pi、Muse Code、fx），并为 Web、桌面端和移动端客户端提供服务。
 
-你可以把 T3 Code 看作 Claude Desktop、Codex App、Cursor Glass 和 Conductor 等应用的开源“自带订阅（bring-your-own-subscription）”替代方案。
+你可以把 MX Code 看作 Claude Desktop、Codex App、Cursor Glass 和 Conductor 等应用的开源“自带订阅（bring-your-own-subscription）”替代方案。
 
-## T3 Code 的独特之处
+## MX Code 的独特之处
 
-我们有超过 50 万名喜爱 T3 Code 的用户。在持续迭代产品的过程中，守住用户喜爱的核心特质至关重要。以下是我们绝不妥协的原则清单：
+我们有超过 50 万名喜爱 MX Code 的用户。在持续迭代产品的过程中，守住用户喜爱的核心特质至关重要。以下是我们绝不妥协的原则清单：
 
 ### 1. 开源为本
 
-T3 Code 是真正开放的。我们公开路线图、公开思考方式，当然也公开所有代码。大量用户会运行自己的分支（MIT 许可证仅涵盖源代码）。我们坚持公开协作，并应努力保持下去。
+MX Code 是真正开放的。我们公开路线图、公开思考方式，当然也公开所有代码。大量用户会运行自己的分支（MIT 许可证仅涵盖源代码）。我们坚持公开协作，并应努力保持下去。
 
 ### 2. 性能绝不妥协
 
-许多应用因为糟糕的技术决策和低质量代码（"slop"）而变得臃肿卡顿。我们没有这样，我们对 T3 Code 的性能引以为傲。我们会定期排查性能回退——常见原因包括通过 WebSocket 发送过多数据、CSS 动画导致 GPU 占用飙升、列表渲染困难等。请确保所有改动都充分考虑性能影响。
+许多应用因为糟糕的技术决策和低质量代码（"slop"）而变得臃肿卡顿。我们没有这样，我们对 MX Code 的性能引以为傲。我们会定期排查性能回退——常见原因包括通过 WebSocket 发送过多数据、CSS 动画导致 GPU 占用飙升、列表渲染困难等。请确保所有改动都充分考虑性能影响。
 
 ### 3. 原生支持远程
 
-T3 Code 的 WebSocket 层（`t3`）架构支撑了许多强大的远程功能，这些功能已成为产品的核心。无论是用户通过局域网直连、使用 Tailscale，还是全面使用 T3 Connect（我们的隧道方案，同样位于本仓库中），我们都必须确保新功能得到良好支持。
+MX Code 的 WebSocket 层（`t3`）架构支撑了许多强大的远程功能，这些功能已成为产品的核心。无论是用户通过局域网直连、使用 Tailscale，还是全面使用 T3 Connect（我们的隧道方案，同样位于本仓库中），我们都必须确保新功能得到良好支持。
 
 ### 4. 多端覆盖
 
-T3 Code 拥有 3 个核心应用端：**Web**、**桌面端（Desktop）**和**移动端（Mobile）**。
+MX Code 拥有 3 个核心应用端：**Web**、**桌面端（Desktop）**和**移动端（Mobile）**。
 
 **Web** 可以算作两个形态：既有面向公众的 `app.t3.codes`，也有通过 `t3` 命令本地托管的 Web 应用。在合理范围内，所有新功能都需要同时支持这两种形态。
 
 **桌面端**是大多数用户最先安装的主要客户端。它是一个完整的 Electron 应用，同时内置了服务器运行器。桌面端应用也可以作为宿主服务器，允许来自 `app.t3.codes` 或移动端的远程连接。
 
-**移动端**是面向 iOS 和 Android 的 React Native 应用，已在 App Store 和 Google Play 上架。移动端应用可连接到任意 T3 Code 服务器，实现远程控制工作流。
+**移动端**是面向 iOS 和 Android 的 React Native 应用，已在 App Store 和 Google Play 上架。移动端应用可连接到任意 MX Code 服务器，实现远程控制工作流。
 
 ## 来自 Theo 的寄语
 
@@ -38,17 +38,17 @@ T3 Code 拥有 3 个核心应用端：**Web**、**桌面端（Desktop）**和**�
 
 本文档其余部分旨在帮助你熟悉代码库并高效进行修改。请把这些说明更多地看作“良好默认约定”，而非“死板教条”。开发者的明确偏好应能覆盖这里的任何规则。
 
-特别注意：大多数对 T3 Code 的贡献都会来自 T3 Code 本身（且经常是远程控制的）。这意味着你在访问数据、终止开发服务器以及其他可能损坏贡献者正在使用的 T3 Code 实例的操作时，必须格外小心。
+特别注意：大多数对 MX Code 的贡献都会来自 MX Code 本身（且经常是远程控制的）。这意味着你在访问数据、终止开发服务器以及其他可能损坏贡献者正在使用的 MX Code 实例的操作时，必须格外小心。
 
 ## 术语表
 
-- **你（you）** = 正在阅读本文件的代理。**我们（we / us / maintainers）** = Theo、Julius 以及构建 T3 Code 的团队成员。**用户（user）** = 在 T3 Code 中驱动编程代理的人。**代理（agent）** = 在 T3 Code 内部运行的编程代理。
+- **你（you）** = 正在阅读本文件的代理。**我们（we / us / maintainers）** = Theo、Julius 以及构建 MX Code 的团队成员。**用户（user）** = 在 MX Code 中驱动编程代理的人。**代理（agent）** = 在 MX Code 内部运行的编程代理。
 - 领域术语（environment、project、thread、turn、provider、checkpoint 等）：见 [00_glossary.md](docs/internals/00_glossary.md)。
 
 ## 自伤的三条红线
 
 1. **按模式匹配杀进程。** 绝不要使用 `pkill -f`、`pgrep | kill`，或对通过名称、路径、worktree 字符串匹配到的 PID 执行 `kill`。你自己的代理进程命令行参数中就包含当前 worktree 的路径，而且这台机器上同时运行着好几个其他开发服务器。只允许终止你在启动时捕获的 PID，或者在确认 `/proc/<pid>/cwd` 属于你的 worktree 后，终止通过 `ss -H -ltnp` 查到的对应端口所属进程。
-2. **写入线上安装目录。** `~/.t3/userdata` 是开发者真实的 T3 Code 数据库，在你工作期间可能正在被使用。读取或从中复制是可以的，但绝不要针对它启动服务器、绝不要以读写模式打开它、也绝不要清理它。
+2. **写入线上安装目录。** `~/.t3/userdata` 是开发者真实的 MX Code 数据库，在你工作期间可能正在被使用。读取或从中复制是可以的，但绝不要针对它启动服务器、绝不要以读写模式打开它、也绝不要清理它。
 3. **硬编码源站（origin）。** 开发环境下绝不要设置 `VITE_HTTP_URL` 或 `VITE_WS_URL`。开发环境采用单源模式，由 Vite 代理 `/api`、`/ws`、`/oauth` 和 `/.well-known`。设置这些变量会把 localhost 打包进构建产物，并静默破坏所有远程浏览器访问。
 
 ## 覆盖所有端与入口
@@ -84,7 +84,7 @@ T3 Code 拥有 3 个核心应用端：**Web**、**桌面端（Desktop）**和**�
 
 ## 评估（Evals）
 
-`evals/` 用于检验真实模型在面对 T3 Code 面向模型的文本时的表现，包括代理指令、MCP 工具描述与 schema，以及生成的标题。修改此类文本前，请阅读 [evals/README.md](evals/README.md) 并运行其中指定的评估。修复模型行为 Bug 时，请添加一个在修复前会失败的测试用例。
+`evals/` 用于检验真实模型在面对 MX Code 面向模型的文本时的表现，包括代理指令、MCP 工具描述与 schema，以及生成的标题。修改此类文本前，请阅读 [evals/README.md](evals/README.md) 并运行其中指定的评估。修复模型行为 Bug 时，请添加一个在修复前会失败的测试用例。
 
 ## Pull Requests
 
@@ -125,23 +125,23 @@ T3 Code 拥有 3 个核心应用端：**Web**、**桌面端（Desktop）**和**�
 
 在修改某个领域的代码前，请先阅读对应的文档；代码审查会严格检查这一点。
 
-| 领域                                 | 必读文档                                                                                                                                                                                          |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 架构与编排                           | [00_glossary.md](docs/internals/00_glossary.md), [01_architecture.md](docs/internals/01_architecture.md)                                                                                          |
-| 服务端 Effect 服务与错误             | [02_effect-services.md](docs/internals/02_effect-services.md)                                                                                                                                     |
-| 提供商与 ACP                         | [03_providers.md](docs/internals/03_providers.md)                                                                                                                                                 |
-| 认证、MCP、访客链接、资产与安全      | [04_environment-auth.md](docs/internals/04_environment-auth.md)                                                                                                                                   |
-| 远程路由、对等链接与预览             | [05_remote.md](docs/internals/05_remote.md)                                                                                                                                                       |
-| T3 Connect 与中继                    | [06_t3-connect.md](docs/internals/06_t3-connect.md)                                                                                                                                               |
-| 服务端更新与崩溃恢复                 | [07_server-updates.md](docs/internals/07_server-updates.md)                                                                                                                                       |
-| 遥测与数据分析                       | [08_product-analytics.md](docs/internals/08_product-analytics.md)                                                                                                                                 |
-| 客户端连接与同步运行时               | [09_connection-runtime.md](docs/internals/09_connection-runtime.md)                                                                                                                               |
-| Web UI 原语、样式与 React Compiler   | [10_web-ui.md](docs/internals/10_web-ui.md)                                                                                                                                                       |
-| 移动端布局、导航与开发生命周期       | [11_mobile-layout.md](docs/internals/11_mobile-layout.md), [12_mobile-navigation.md](docs/internals/12_mobile-navigation.md), [13_mobile-development.md](docs/internals/13_mobile-development.md) |
-| 翻译与 UI 文案                       | [14_i18n.md](docs/internals/14_i18n.md)                                                                                                                                                           |
-| 编写与审查测试                       | [15_testing.md](docs/internals/15_testing.md)                                                                                                                                                     |
-| 通信带宽预算、服务端指标与性能       | [16_performance-regressions.md](docs/internals/16_performance-regressions.md)                                                                                                                     |
-| 仓库与包脚本                         | [17_scripts.md](docs/internals/17_scripts.md)                                                                                                                                                     |
+| 领域                               | 必读文档                                                                                                                                                                                          |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 架构与编排                         | [00_glossary.md](docs/internals/00_glossary.md), [01_architecture.md](docs/internals/01_architecture.md)                                                                                          |
+| 服务端 Effect 服务与错误           | [02_effect-services.md](docs/internals/02_effect-services.md)                                                                                                                                     |
+| 提供商与 ACP                       | [03_providers.md](docs/internals/03_providers.md)                                                                                                                                                 |
+| 认证、MCP、访客链接、资产与安全    | [04_environment-auth.md](docs/internals/04_environment-auth.md)                                                                                                                                   |
+| 远程路由、对等链接与预览           | [05_remote.md](docs/internals/05_remote.md)                                                                                                                                                       |
+| T3 Connect 与中继                  | [06_t3-connect.md](docs/internals/06_t3-connect.md)                                                                                                                                               |
+| 服务端更新与崩溃恢复               | [07_server-updates.md](docs/internals/07_server-updates.md)                                                                                                                                       |
+| 遥测与数据分析                     | [08_product-analytics.md](docs/internals/08_product-analytics.md)                                                                                                                                 |
+| 客户端连接与同步运行时             | [09_connection-runtime.md](docs/internals/09_connection-runtime.md)                                                                                                                               |
+| Web UI 原语、样式与 React Compiler | [10_web-ui.md](docs/internals/10_web-ui.md)                                                                                                                                                       |
+| 移动端布局、导航与开发生命周期     | [11_mobile-layout.md](docs/internals/11_mobile-layout.md), [12_mobile-navigation.md](docs/internals/12_mobile-navigation.md), [13_mobile-development.md](docs/internals/13_mobile-development.md) |
+| 翻译与 UI 文案                     | [14_i18n.md](docs/internals/14_i18n.md)                                                                                                                                                           |
+| 编写与审查测试                     | [15_testing.md](docs/internals/15_testing.md)                                                                                                                                                     |
+| 通信带宽预算、服务端指标与性能     | [16_performance-regressions.md](docs/internals/16_performance-regressions.md)                                                                                                                     |
+| 仓库与包脚本                       | [17_scripts.md](docs/internals/17_scripts.md)                                                                                                                                                     |
 
 ## 工程品味（Taste）
 
@@ -150,8 +150,8 @@ T3 Code 拥有 3 个核心应用端：**Web**、**桌面端（Desktop）**和**�
 - 服务端功能是采用 `Effect.fn("Service.operation")` 并搭配薄传输层处理器的 Effect 服务；参见 [02_effect-services.md](docs/internals/02_effect-services.md)。
 - `apps/web/src/components/ui` 导出的组件拥有自己的外观（`shadcn/no-restyle` 强制执行此规则）；参见 [10_web-ui.md](docs/internals/10_web-ui.md)。
 - 优先使用类型推断而非显式类型注解。`any` 是公敌。
-- 默认不写注释。仅在代码本身无法表达的约束、外部怪癖或不变量处写注释（最多 1–4 行；`t3code/no-low-value-comments` 强制执行此规则）。
-- React `useEffect` 仅用于与外部系统同步。在渲染阶段派生状态，在事件处理器中执行动作；任何保留下来的 effect 都必须通过 `// oxlint-disable-next-line t3code/no-unreasoned-state-sync -- <原因>` 说明理由。
+- 默认不写注释。仅在代码本身无法表达的约束、外部怪癖或不变量处写注释（最多 1–4 行；`mxcode/no-low-value-comments` 强制执行此规则）。
+- React `useEffect` 仅用于与外部系统同步。在渲染阶段派生状态，在事件处理器中执行动作；任何保留下来的 effect 都必须通过 `// oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- <原因>` 说明理由。
 - 禁止持续重绘的动画；它们会在高刷新率屏幕上打满 GPU。
 - 安全很重要，但不要过度关注开发模式或仅限维护者的功能。
 - 如果这里的某条规则与你眼前的任务相冲突，请大声说出来，并在打破规则前获得人类确认。

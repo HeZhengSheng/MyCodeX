@@ -319,7 +319,7 @@ it("explains a branch diff whose only changes are hidden test files", async () =
   using context = setup("origin/orphan");
   using _hideTestFiles = {
     [Symbol.dispose]() {
-      window.localStorage.removeItem("t3code.diffHideTestFiles");
+      window.localStorage.removeItem("mxcode.diffHideTestFiles");
     },
   };
   const path = "math.test.ts";

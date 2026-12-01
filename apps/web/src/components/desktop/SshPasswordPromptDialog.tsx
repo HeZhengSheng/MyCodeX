@@ -177,8 +177,8 @@ function ActiveSshPasswordPrompt({
               <code>
                 <Var>{target}</Var>
               </code>
-              . MyCodeX passes your response to the local SSH process and keeps it in memory to
-              reuse for this host. MyCodeX does not write it to disk.
+              . MX Code passes your response to the local SSH process and keeps it in memory to
+              reuse for this host. MX Code does not write it to disk.
             </T>
           </DialogDescription>
         </DialogHeader>

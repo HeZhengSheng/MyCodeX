@@ -38,7 +38,7 @@ function layerElectronApp(
 
   return Layer.succeed(ElectronApp.ElectronApp, {
     metadata: Effect.die("unexpected metadata read"),
-    name: Effect.succeed("MyCodeX"),
+    name: Effect.succeed("MX Code"),
     systemLocale: Effect.succeed("en-US"),
     preferredSystemLanguages: Effect.succeed(["en-US"]),
     whenReady: Effect.void,
@@ -260,16 +260,16 @@ describe("DesktopLifecycle", () => {
         return yield* Deferred.await(relaunched);
       }).pipe(
         Effect.provide(layer),
-        Effect.provideService(HostProcess.ExecutablePath, "/opt/MyCodeX/t3code"),
+        Effect.provideService(HostProcess.ExecutablePath, "/opt/MX Code/mxcode"),
         Effect.provideService(HostProcess.Arguments, [
-          "/opt/MyCodeX/t3code",
+          "/opt/MX Code/mxcode",
           "--no-sandbox",
-          "T3CODE://pair?token=spent",
-          "t3code://new?prompt=hello",
+          "MXCODE://pair?token=spent",
+          "mxcode://new?prompt=hello",
         ]),
       );
 
-      assert.deepEqual(options, { execPath: "/opt/MyCodeX/t3code", args: ["--no-sandbox"] });
+      assert.deepEqual(options, { execPath: "/opt/MX Code/mxcode", args: ["--no-sandbox"] });
     }),
   );
 

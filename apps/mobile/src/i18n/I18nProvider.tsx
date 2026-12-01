@@ -82,7 +82,7 @@ export function I18nProvider(props: { readonly children: ReactNode }) {
 
 function ActiveLocale() {
   const locale = useLocale();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- call-time m() outside React reads the committed locale, whose catalog GT has loaded
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- call-time m() outside React reads the committed locale, whose catalog GT has loaded
   useEffect(() => setActiveLocale(locale), [locale]);
   return null;
 }

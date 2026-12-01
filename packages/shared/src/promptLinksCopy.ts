@@ -15,22 +15,22 @@ function promptLinkErrorMessage(error: PromptLinkError, resolve: MFunctionType):
   switch (error) {
     case "prompt-too-long":
       return resolve(
-        msg("This prompt is longer than {maxLength} characters, so MyCodeX did not open it.", {
+        msg("This prompt is longer than {maxLength} characters, so MX Code did not open it.", {
           maxLength: PROMPT_LINK_MAX_PROMPT_LENGTH.toLocaleString("en-US"),
         }),
       );
     case "prompt-only-hidden":
       return resolve(
         msg(
-          "This prompt had only hidden characters, so it may be malicious. MyCodeX did not open it.",
+          "This prompt had only hidden characters, so it may be malicious. MX Code did not open it.",
         ),
       );
     case "unreadable-pull-request":
-      return resolve(msg("This link names a pull request MyCodeX cannot read."));
+      return resolve(msg("This link names a pull request MX Code cannot read."));
     case "missing-prompt":
       return resolve(msg("This link has no prompt."));
     case "unreadable-repository":
-      return resolve(msg("This link names a repository MyCodeX cannot read."));
+      return resolve(msg("This link names a repository MX Code cannot read."));
   }
 }
 

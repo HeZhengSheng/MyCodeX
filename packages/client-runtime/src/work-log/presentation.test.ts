@@ -139,11 +139,11 @@ describe("resolveWorkEntryToolPresentation", () => {
     expect(workEntryDisplayIndicatesToolFailure(childFailure)).toBe(false);
   });
   it.each([
-    "mcp__t3-code__preview_click",
+    "mcp__mx-code__preview_click",
     "mcp__t3_code__preview_click",
-    "mcp__t3code__preview_click",
+    "mcp__mxcode__preview_click",
     "T3-code.preview_click",
-    "t3-code · preview_click completed",
+    "mx-code · preview_click completed",
     "t3_code/preview_click",
     "preview_click",
   ])("recognizes browser tool names across providers: %s", (label) => {
@@ -158,7 +158,7 @@ describe("resolveWorkEntryToolPresentation", () => {
       resolveWorkEntryToolPresentation({
         label: "Tool call complete",
         toolTitle: "Inspect the current page",
-        toolData: { server: "t3-code", tool: "preview_snapshot", result: { title: "Example" } },
+        toolData: { server: "mx-code", tool: "preview_snapshot", result: { title: "Example" } },
       }),
     ).toEqual({ displayName: "Taking a snapshot of the preview page", icon: "browser" });
   });
@@ -168,7 +168,7 @@ describe("resolveWorkEntryToolPresentation", () => {
       resolveWorkEntryToolPresentation({
         label: `T3-code.${tool}`,
         toolLifecycleStatus: "completed",
-        toolData: { output: compactT3McpToolOutput(`t3-code.${tool}`, output) },
+        toolData: { output: compactT3McpToolOutput(`mx-code.${tool}`, output) },
       })?.displayName;
     expect(row("pull_request_create", { number: 470, created: false })).toBe(
       "Found 1 open pull request",
@@ -253,8 +253,8 @@ describe("resolveWorkEntryToolPresentation", () => {
   it("does not brand unknown tools or another server's matching tool name", () => {
     for (const label of [
       "mcp__github__preview_click",
-      "t3-code.unknown_tool",
-      "t3-code.toString",
+      "mx-code.unknown_tool",
+      "mx-code.toString",
       "Search files",
     ]) {
       expect(resolveWorkEntryToolPresentation({ label })).toBeNull();

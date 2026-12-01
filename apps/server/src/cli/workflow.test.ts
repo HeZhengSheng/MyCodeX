@@ -108,7 +108,7 @@ const runCli = (
         NodeServices.layer,
         NodeCrypto.layer,
         NetService.layer,
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { MXCODE_PORT: "3773" } })),
       ),
     ),
   );
@@ -158,7 +158,7 @@ it.effect("reports what the server refused instead of calling it unreachable", (
     const refused = yield* runCli(["start", "review", "--key", "r1"], () =>
       Effect.fail(
         new McpBridge.AcpMcpBridgeError({
-          message: "MyCodeX MCP tools/call failed.",
+          message: "MX Code MCP tools/call failed.",
           rpcError: {
             code: -32602,
             message: 'Expected a non-blank string\n  at ["idempotencyKey"]',
@@ -212,7 +212,7 @@ it.effect("signal from an agent's shell answers in the name of the agent's threa
         : delivered;
 
     sessionLabels.length = 0;
-    const fromThread = yield* runCli(answer, read, { T3CODE_THREAD_ID: "thread-7" });
+    const fromThread = yield* runCli(answer, read, { MXCODE_THREAD_ID: "thread-7" });
     assert.isUndefined(fromThread.error);
     assert.deepStrictEqual(fromThread.calls.at(0), { threadId: "thread-7", limit: 1, runLimit: 1 });
     assert.strictEqual(sessionLabels.at(-1), "Release reviewer agent");
@@ -220,7 +220,7 @@ it.effect("signal from an agent's shell answers in the name of the agent's threa
     // A thread it cannot read, or no thread at all, answers as the command.
     for (const [env, call] of [
       [
-        { T3CODE_THREAD_ID: "gone" },
+        { MXCODE_THREAD_ID: "gone" },
         (tool: string) =>
           tool === "t3_thread_read"
             ? Effect.fail(new McpBridge.AcpMcpBridgeError({ message: "Thread not found." }))

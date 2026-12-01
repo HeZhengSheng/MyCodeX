@@ -77,8 +77,8 @@ export function clientPresentationMetadata(input: {
 }): AuthClientPresentationMetadata {
   if (input.desktopBridge !== undefined) {
     return {
-      // oxlint-disable-next-line t3code/no-untranslated-copy -- client label stored on the server
-      label: "MyCodeX Desktop",
+      // oxlint-disable-next-line mxcode/no-untranslated-copy -- client label stored on the server
+      label: "MX Code Desktop",
       deviceType: "desktop",
       os: clientOsFromElectronPlatform(input.desktopBridge.getClientPlatform()),
       surface: "desktop",
@@ -87,8 +87,8 @@ export function clientPresentationMetadata(input: {
   }
 
   return {
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- client label stored on the server
-    label: "MyCodeX Web",
+    // oxlint-disable-next-line mxcode/no-untranslated-copy -- client label stored on the server
+    label: "MX Code Web",
     deviceType: browserDeviceType(input.identity),
     os: browserClientOs(input.identity),
     surface: "web",

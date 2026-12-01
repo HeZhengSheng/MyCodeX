@@ -4,9 +4,9 @@ import { captureDestinationFrame, findCaptureDestination } from "./feedbackGeome
 const window = (pid, title) => ({ get_pid: () => pid, get_title: () => title });
 
 it("activates only a window of the process authenticated by D-Bus", () => {
-  const target = window(42, "MyCodeX");
-  expect(findCaptureDestination([window(99, "MyCodeX"), target], 42, "MyCodeX")).toBe(target);
-  expect(findCaptureDestination([window(99, "MyCodeX")], 42, "MyCodeX")).toBeUndefined();
+  const target = window(42, "MX Code");
+  expect(findCaptureDestination([window(99, "MX Code"), target], 42, "MX Code")).toBe(target);
+  expect(findCaptureDestination([window(99, "MX Code")], 42, "MX Code")).toBeUndefined();
   expect(findCaptureDestination([target], 42, "Title before navigation")).toBe(target);
 });
 

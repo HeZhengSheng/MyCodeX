@@ -249,23 +249,23 @@ describe("CursorAgentSdkWorkerProtocol", () => {
       new Error("Inline mcpServers were rejected by team MCP policy and were not started"),
       {
         name: "InlineMcpServersBlockedError",
-        servers: [{ name: "t3-code", reason: "teamPolicy", message: "Blocked by team policy" }],
+        servers: [{ name: "mx-code", reason: "teamPolicy", message: "Blocked by team policy" }],
       },
     );
     const wrapped = Object.assign(new Error(blocked.message, { cause: blocked }), {
       name: "UnknownAgentError",
     });
     const restored = deserializeWorkerError(serializeWorkerError(wrapped));
-    assert.deepEqual(CursorAgentSdk.blockedInlineMcpServers(restored), ["t3-code"]);
+    assert.deepEqual(CursorAgentSdk.blockedInlineMcpServers(restored), ["mx-code"]);
   });
 });
 
 describe("scrubCursorWorkerEnvironment", () => {
   it("removes the AppImage runtime env the worker inherited before agent shells see it", () => {
     const env: NodeJS.ProcessEnv = {
-      APPIMAGE: "/home/ada/T3-Code.AppImage",
+      APPIMAGE: "/home/ada/MX-Code.AppImage",
       APPDIR: "/tmp/.mount_T3-test",
-      ARGV0: "T3-Code.AppImage",
+      ARGV0: "MX-Code.AppImage",
       OWD: "/home/ada",
       ELECTRON_RUN_AS_NODE: "1",
       LD_LIBRARY_PATH: "/tmp/.mount_T3-test/usr/lib",

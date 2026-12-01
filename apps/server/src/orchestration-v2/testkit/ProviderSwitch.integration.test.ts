@@ -3359,7 +3359,7 @@ describe("orchestration v2 provider switching", () => {
           holdFirstTurn: started,
           heldRunningToolCall: {
             id: toolCallId,
-            toolName: "mcp__t3-code__t3_worktree_handoff",
+            toolName: "mcp__mx-code__t3_worktree_handoff",
           },
           backgroundTasksEndWithProcess: true,
         }),

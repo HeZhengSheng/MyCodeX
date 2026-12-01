@@ -62,7 +62,7 @@ describe("AcpMcpOverAcpBridge", () => {
         },
       });
 
-      const connected = yield* bridge.connect({ serverId: "t3-code" });
+      const connected = yield* bridge.connect({ serverId: "mx-code" });
       expect(connected).toEqual({ connectionId: "connection-1" });
       const initialize = yield* bridge
         .message({ connectionId: connected.connectionId, method: "initialize" })
@@ -119,7 +119,7 @@ describe("AcpMcpOverAcpBridge", () => {
           return new Promise<Response>(() => {});
         },
       });
-      const connected = yield* bridge.connect({ serverId: "t3-code" });
+      const connected = yield* bridge.connect({ serverId: "mx-code" });
       const request = yield* bridge
         .message({ connectionId: connected.connectionId, method: "tools/list" })
         .pipe(Effect.forkChild);
@@ -156,7 +156,7 @@ describe("AcpMcpOverAcpBridge", () => {
           return Promise.resolve(reply(request.id, { tools: [] }));
         },
       });
-      const { connectionId } = yield* bridge.connect({ serverId: "t3-code" });
+      const { connectionId } = yield* bridge.connect({ serverId: "mx-code" });
       yield* bridge.message({ connectionId, method: "initialize" });
 
       const wait = yield* bridge
@@ -206,7 +206,7 @@ describe("AcpMcpOverAcpBridge", () => {
         },
       });
       for (let index = 0; index < 16; index++) {
-        const { connectionId } = yield* bridge.connect({ serverId: "t3-code" });
+        const { connectionId } = yield* bridge.connect({ serverId: "mx-code" });
         yield* bridge.message({ connectionId, method: "initialize" });
       }
       const scope = yield* Scope.make();
@@ -245,7 +245,7 @@ describe("AcpMcpOverAcpBridge", () => {
         yield* bridge.message({ connectionId: "missing", method: "tools/list" }).pipe(Effect.flip),
       ).toMatchObject({ _tag: "AcpMcpOverAcpError" });
 
-      const connected = yield* bridge.connect({ serverId: "t3-code" });
+      const connected = yield* bridge.connect({ serverId: "mx-code" });
       const failure = yield* bridge
         .message({
           connectionId: connected.connectionId,

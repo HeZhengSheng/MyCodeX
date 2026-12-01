@@ -137,13 +137,13 @@ export class HandoffGit extends Context.Service<
 >()("t3/peer/handoff/HandoffGit") {}
 
 const IDENTITY = {
-  GIT_AUTHOR_NAME: "MyCodeX",
-  GIT_AUTHOR_EMAIL: "t3code@users.noreply.github.com",
-  GIT_COMMITTER_NAME: "MyCodeX",
-  GIT_COMMITTER_EMAIL: "t3code@users.noreply.github.com",
+  GIT_AUTHOR_NAME: "MX Code",
+  GIT_AUTHOR_EMAIL: "mxcode@users.noreply.github.com",
+  GIT_COMMITTER_NAME: "MX Code",
+  GIT_COMMITTER_EMAIL: "mxcode@users.noreply.github.com",
 };
 
-const handoffRef = (handoffId: string, name: string) => `refs/t3code/handoff/${handoffId}/${name}`;
+const handoffRef = (handoffId: string, name: string) => `refs/mxcode/handoff/${handoffId}/${name}`;
 
 /**
  * The checkout holds what another machine sent, and a repository can keep its hooks in the
@@ -270,7 +270,7 @@ const make = Effect.gen(function* () {
       yield* requirePortableTree(input.cwd, tree);
       return (yield* git(
         input.cwd,
-        ["commit-tree", tree, "-p", tip, "-m", `MyCodeX handoff ${input.handoffId}`],
+        ["commit-tree", tree, "-p", tip, "-m", `MX Code handoff ${input.handoffId}`],
         { env },
       )).stdout.trim();
     }).pipe(

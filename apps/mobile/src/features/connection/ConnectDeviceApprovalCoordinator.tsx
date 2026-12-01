@@ -102,13 +102,13 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((notice, ans
       unseen.length === 1
         ? m(
             msg(
-              "{device} connected through {product}. If this was not you, remove it in Settings → Access in MyCodeX on that computer.",
+              "{device} connected through {product}. If this was not you, remove it in Settings → Access in MX Code on that computer.",
               { device: firstDevice, product: "T3 Connect" },
             ),
           )
         : m(
             msg(
-              "{count, plural, one {{count} device} other {{count} devices}} connected through {product}. If this was not you, remove them in Settings → Access in MyCodeX on that computer.",
+              "{count, plural, one {{count} device} other {{count} devices}} connected through {product}. If this was not you, remove them in Settings → Access in MX Code on that computer.",
               { count: unseen.length, product: "T3 Connect" },
             ),
           ),
@@ -152,11 +152,11 @@ function NewConnectDeviceWatcher(props: {
       { pairingLinkId: `${props.environmentId}:${newest}`, environmentId: props.environmentId },
     ]);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a device this phone has not announced opens a native alert
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- a device this phone has not announced opens a native alert
   useEffect(() => {
     if (devices !== undefined) void check(devices);
   }, [devices]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forgets this host and drops its queued notice when it goes away
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- forgets this host and drops its queued notice when it goes away
   useEffect(() => {
     const environmentId = props.environmentId;
     return () => {
@@ -260,7 +260,7 @@ function EnvironmentApprovalWatcher(props: {
       })),
     );
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this host with the module-level prompt queue and drops its prompts when it goes away
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- registers this host with the module-level prompt queue and drops its prompts when it goes away
   useEffect(() => {
     const environmentId = props.environmentId;
     watchedEnvironments.add(environmentId);
@@ -269,7 +269,7 @@ function EnvironmentApprovalWatcher(props: {
       approvalPrompts.drop((prompt) => prompt.environmentId === environmentId);
     };
   }, [props.environmentId]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a new request on the access stream opens a native alert
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- a new request on the access stream opens a native alert
   useEffect(() => {
     if (pairingLinks !== undefined) offerPrompts(pairingLinks);
   }, [pairingLinks]);

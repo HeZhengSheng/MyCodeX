@@ -2,13 +2,13 @@ import type { Messages } from "./en";
 
 export const ru: Messages = {
   layout: {
-    defaultTitle: "MyCodeX",
-    defaultDescription: "MyCodeX. Открытый пульт управления ИИ-агентами для программирования.",
+    defaultTitle: "MX Code",
+    defaultDescription: "MX Code. Открытый пульт управления ИИ-агентами для программирования.",
     socialImageAlt:
-      "MyCodeX: открытый пульт управления ИИ-агентами для программирования. Claude Code, Codex, OpenCode, Grok Build и Antigravity.",
-    homeLabel: "Главная страница MyCodeX",
+      "MX Code: открытый пульт управления ИИ-агентами для программирования. Claude Code, Codex, OpenCode, Grok Build и Antigravity.",
+    homeLabel: "Главная страница MX Code",
     download: "Скачать",
-    starsLabel: "Поставить звезду MyCodeX на GitHub, звёзд: {stars}",
+    starsLabel: "Поставить звезду MX Code на GitHub, звёзд: {stars}",
     githubStars: "{stars} звёзд на GitHub",
     language: "Язык",
     mitLicensed: "Лицензия MIT",
@@ -19,8 +19,8 @@ export const ru: Messages = {
     security: "Безопасность",
   },
   home: {
-    title: "MyCodeX | Открытый пульт управления ИИ-агентами для программирования",
-    description: "MyCodeX. Открытый пульт управления ИИ-агентами для программирования.",
+    title: "MX Code | Открытый пульт управления ИИ-агентами для программирования",
+    description: "MX Code. Открытый пульт управления ИИ-агентами для программирования.",
     heroTitle: ["Открытый пульт", "управления", "ИИ-агентами для кода."],
     heroSub:
       "Управляйте Claude Code, Codex, Antigravity, OpenCode и Grok Build из одного окна. Пользуйтесь своей подпиской. Форкайте всё целиком.",
@@ -31,14 +31,14 @@ export const ru: Messages = {
     downloadForAndroid: "Скачать для Android",
     sourceLink: "Украдите наш код (легально)",
     alsoOnPhone: "Есть и для телефона:",
-    screenshotAlt: "MyCodeX запускает субагентов Claude, Codex, Muse и Gemini в одном треде",
+    screenshotAlt: "MX Code запускает субагентов Claude, Codex, Muse и Gemini в одном треде",
     endorsementsTitle: "Более {users} разработчиков не против",
     endorsementsSub: "Некоторые даже написали об этом в X.",
     endorsementsLabel: "Отзывы разработчиков",
     readPost: "Читать пост {handle} в X",
     harnessTitle: "Со своей подпиской",
     harnessBody:
-      "MyCodeX не перепродаёт токены. Подключайте Claude Code, Codex, Antigravity, OpenCode или Grok Build с учётными данными, которые у вас уже есть. Мы управляем агентами, тариф остаётся вашим.",
+      "MX Code не перепродаёт токены. Подключайте Claude Code, Codex, Antigravity, OpenCode или Grok Build с учётными данными, которые у вас уже есть. Мы управляем агентами, тариф остаётся вашим.",
     googleSignIn: "Вход через Google",
     harnessPoints: [
       "Никакой перепродажи ключей. Никаких лимитов.",
@@ -46,7 +46,7 @@ export const ru: Messages = {
       "Новые агенты каждую неделю.",
     ],
     gitVisualLabel:
-      "Схема работы с Git в MyCodeX: просмотр диффа, коммит и пуш изменений, создание пул-реквеста.",
+      "Схема работы с Git в MX Code: просмотр диффа, коммит и пуш изменений, создание пул-реквеста.",
     prReady: "Готово",
     prCommits: "3 коммита",
     viewDiff: "Открыть дифф",
@@ -72,15 +72,15 @@ export const ru: Messages = {
     browseSource: "Исходный код",
     ctaTitle: "Ваши агенты заслуживают лучшего, чем терминал.",
     ctaSub:
-      "MyCodeX бесплатный, открытый и быстрый. Установите его, подключите провайдера, которому уже платите, и агенты сразу возьмутся за дело.",
+      "MX Code бесплатный, открытый и быстрый. Установите его, подключите провайдера, которому уже платите, и агенты сразу возьмутся за дело.",
     otherPlatforms: "Другие платформы",
   },
   download: {
-    title: "Скачать MyCodeX для macOS, Windows и Linux | MyCodeX",
+    title: "Скачать MX Code для macOS, Windows и Linux | MX Code",
     description:
-      "Скачайте официальное десктопное приложение MyCodeX для macOS, Windows или Linux либо приложения для iOS и Android. Единственный официальный сайт для загрузки: t3.codes.",
+      "Скачайте официальное десктопное приложение MX Code для macOS, Windows или Linux либо приложения для iOS и Android. Единственный официальный сайт для загрузки: t3.codes.",
     breadcrumb: "Скачать",
-    heading: "Скачать MyCodeX",
+    heading: "Скачать MX Code",
     channelLabel: "Канал релизов",
     stable: "Стабильный",
     nightly: "Nightly",

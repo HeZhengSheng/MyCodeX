@@ -2,14 +2,14 @@ import type { Messages } from "./en";
 
 export const es: Messages = {
   layout: {
-    defaultTitle: "MyCodeX",
+    defaultTitle: "MX Code",
     defaultDescription:
-      "MyCodeX. El panel de control de código abierto para agentes de programación.",
+      "MX Code. El panel de control de código abierto para agentes de programación.",
     socialImageAlt:
-      "MyCodeX: el panel de control de código abierto para agentes de programación, con Claude Code, Codex, OpenCode, Grok Build y Antigravity.",
-    homeLabel: "Inicio de MyCodeX",
+      "MX Code: el panel de control de código abierto para agentes de programación, con Claude Code, Codex, OpenCode, Grok Build y Antigravity.",
+    homeLabel: "Inicio de MX Code",
     download: "Descargar",
-    starsLabel: "Dale una estrella a MyCodeX en GitHub, {stars} estrellas",
+    starsLabel: "Dale una estrella a MX Code en GitHub, {stars} estrellas",
     githubStars: "{stars} estrellas en GitHub",
     language: "Idioma",
     mitLicensed: "Licencia MIT",
@@ -20,8 +20,8 @@ export const es: Messages = {
     security: "Seguridad",
   },
   home: {
-    title: "MyCodeX | El panel de control de código abierto para agentes de programación",
-    description: "MyCodeX. El panel de control de código abierto para agentes de programación.",
+    title: "MX Code | El panel de control de código abierto para agentes de programación",
+    description: "MX Code. El panel de control de código abierto para agentes de programación.",
     heroTitle: ["El panel de control", "de código abierto", "para agentes de código."],
     heroSub:
       "Orquesta Claude Code, Codex, Antigravity, OpenCode, Grok Build desde un solo lugar. Usa tu propia suscripción. Haz un fork del proyecto entero.",
@@ -32,14 +32,14 @@ export const es: Messages = {
     downloadForAndroid: "Descargar para Android",
     sourceLink: "Roba nuestro código (legalmente)",
     alsoOnPhone: "También en tu teléfono:",
-    screenshotAlt: "MyCodeX ejecutando subagentes de Claude, Codex, Muse y Gemini en un mismo hilo",
+    screenshotAlt: "MX Code ejecutando subagentes de Claude, Codex, Muse y Gemini en un mismo hilo",
     endorsementsTitle: "Tolerado por más de {users} desarrolladores",
     endorsementsSub: "Algunos hasta tuitearon cosas buenas.",
     endorsementsLabel: "Opiniones de desarrolladores",
     readPost: "Leer la publicación de {handle} en X",
     harnessTitle: "Trae tu propia suscripción",
     harnessBody:
-      "MyCodeX no revende tokens. Conecta Claude Code, Codex, Antigravity, OpenCode o Grok Build con las credenciales que ya tienes. Nosotros los orquestamos, tú conservas tu plan.",
+      "MX Code no revende tokens. Conecta Claude Code, Codex, Antigravity, OpenCode o Grok Build con las credenciales que ya tienes. Nosotros los orquestamos, tú conservas tu plan.",
     googleSignIn: "Inicio de sesión con Google",
     harnessPoints: [
       "Sin venta de claves. Sin límites de cuota.",
@@ -47,7 +47,7 @@ export const es: Messages = {
       "Nuevas integraciones cada semana.",
     ],
     gitVisualLabel:
-      "Ilustración del flujo de Git en MyCodeX: revisar un diff, hacer commit y push de los cambios y abrir un pull request.",
+      "Ilustración del flujo de Git en MX Code: revisar un diff, hacer commit y push de los cambios y abrir un pull request.",
     prReady: "Listo",
     prCommits: "3 commits",
     viewDiff: "Ver diff",
@@ -73,15 +73,15 @@ export const es: Messages = {
     browseSource: "Ver el código",
     ctaTitle: "Tus agentes merecen algo mejor que una terminal.",
     ctaSub:
-      "MyCodeX es gratis, de código abierto y rápido. Instálalo, conecta la herramienta que ya pagas y deja que tus agentes se pongan a trabajar.",
+      "MX Code es gratis, de código abierto y rápido. Instálalo, conecta la herramienta que ya pagas y deja que tus agentes se pongan a trabajar.",
     otherPlatforms: "Otras plataformas",
   },
   download: {
-    title: "Descarga MyCodeX para macOS, Windows y Linux | MyCodeX",
+    title: "Descarga MX Code para macOS, Windows y Linux | MX Code",
     description:
-      "Descarga la app oficial de escritorio de MyCodeX para macOS, Windows o Linux, o consigue las apps para iOS y Android. t3.codes es el único sitio oficial de descarga.",
+      "Descarga la app oficial de escritorio de MX Code para macOS, Windows o Linux, o consigue las apps para iOS y Android. t3.codes es el único sitio oficial de descarga.",
     breadcrumb: "Descargar",
-    heading: "Descargar MyCodeX",
+    heading: "Descargar MX Code",
     channelLabel: "Canal de versiones",
     stable: "Estable",
     nightly: "Nightly",

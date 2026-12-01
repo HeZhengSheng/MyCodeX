@@ -1595,7 +1595,7 @@ effectIt.effect(
           failure: {
             class: "unknown",
             message:
-              "MyCodeX could not start this turn. Send the message again; if it keeps failing, check the server logs.",
+              "MX Code could not start this turn. Send the message again; if it keeps failing, check the server logs.",
           },
         },
       ]);

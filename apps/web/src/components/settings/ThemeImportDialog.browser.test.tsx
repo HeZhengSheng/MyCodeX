@@ -462,9 +462,9 @@ it("names a duplicated theme in the UI language", async () => {
     </GTProvider>,
   );
 
-  await page.getByRole("button", { name: "MyCodeX duplizieren" }).click();
+  await page.getByRole("button", { name: "MX Code duplizieren" }).click();
 
-  expect(useThemeEditorStore.getState().session?.seedName).toBe("MyCodeX Kopie");
+  expect(useThemeEditorStore.getState().session?.seedName).toBe("MX Code Kopie");
 });
 
 it.each(["failed read", "batch install"])(

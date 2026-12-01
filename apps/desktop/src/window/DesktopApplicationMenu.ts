@@ -84,7 +84,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
     yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("You're up to date!")),
-      message: m(msg("MyCodeX {version} is currently the newest version available."), {
+      message: m(msg("MX Code {version} is currently the newest version available."), {
         version: updateState.currentVersion,
       }),
       buttons: [m(msg("OK"))],
@@ -95,9 +95,9 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       title: m(msg("Update available")),
       message:
         updateState.availableVersion === null
-          ? m(msg("A new version of MyCodeX is available."))
-          : m(msg("MyCodeX {version} is available."), { version: updateState.availableVersion }),
-      detail: m(msg("You're running MyCodeX {version}."), {
+          ? m(msg("A new version of MX Code is available."))
+          : m(msg("MX Code {version} is available."), { version: updateState.availableVersion }),
+      detail: m(msg("You're running MX Code {version}."), {
         version: updateState.currentVersion,
       }),
       buttons: [
@@ -114,8 +114,8 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       title: m(msg("Update downloading")),
       message:
         updateState.availableVersion === null
-          ? m(msg("A new version of MyCodeX is already downloading."))
-          : m(msg("MyCodeX {version} is already downloading."), {
+          ? m(msg("A new version of MX Code is already downloading."))
+          : m(msg("MX Code {version} is already downloading."), {
               version: updateState.availableVersion,
             }),
       buttons: [m(msg("OK"))],
@@ -127,9 +127,9 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       title: m(msg("Update ready")),
       message:
         version === null
-          ? m(msg("A new version of MyCodeX is ready to install."))
-          : m(msg("MyCodeX {version} is ready to install."), { version }),
-      detail: m(msg("MyCodeX will restart to install it. Any running tasks will be interrupted.")),
+          ? m(msg("A new version of MX Code is ready to install."))
+          : m(msg("MX Code {version} is ready to install."), { version }),
+      detail: m(msg("MX Code will restart to install it. Any running tasks will be interrupted.")),
       buttons: [m(msg("Restart", { $context: "button, restarts the app" })), m(msg("Later"))],
       defaultId: 0,
       cancelId: 1,

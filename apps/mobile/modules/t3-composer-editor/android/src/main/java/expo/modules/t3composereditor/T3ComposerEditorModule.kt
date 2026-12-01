@@ -27,7 +27,7 @@ internal object T3ComposerClipboard {
     val records = payload?.optJSONArray("records")
     if (payload == null || records == null) {
       copiedContext = null
-      clipboard.setPrimaryClip(ClipData.newPlainText("MyCodeX", text))
+      clipboard.setPrimaryClip(ClipData.newPlainText("MX Code", text))
       return
     }
     val all = (0 until records.length()).map { records.getJSONObject(it) }
@@ -47,12 +47,12 @@ internal object T3ComposerClipboard {
     clipboard.setPrimaryClip(
       if (selected.isEmpty()) {
         ClipData.newPlainText(
-          "MyCodeX",
+          "MX Code",
           text
         )
       } else {
         ClipData.newHtmlText(
-          "MyCodeX",
+          "MX Code",
           text,
           "<pre data-t3-context-fragment=\"$encoded\">$escaped</pre>"
         )

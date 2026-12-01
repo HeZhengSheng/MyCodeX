@@ -1129,7 +1129,7 @@ function acpMcpFallbackInput(value: string | undefined): Record<string, unknown>
   return undefined;
 }
 
-// Known T3 inventory gates matches, so server-name separators can stay loose. Kiro titles "@t3-code/<tool>".
+// Known T3 inventory gates matches, so server-name separators can stay loose. Kiro titles "@mx-code/<tool>".
 const T3_MCP_TITLE_CALL =
   /^(?:@|mcp[-_]{1,2})?t3[-_ ]?code[-_.:/ ]{1,3}(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*)(?::.*)?$/i;
 
@@ -1172,7 +1172,7 @@ function unwrapT3ToolCallProxy(
   }
   const delegatedInput = isRecord(innerRaw?.arguments) ? innerRaw.arguments : {};
   return {
-    server: "t3-code",
+    server: "mx-code",
     tool: delegated,
     input: delegatedInput,
   };
@@ -1229,7 +1229,7 @@ export function extractMcpToolCallIdentity(
       metaToolName.endsWith(`_${T3_MCP_TOOL_CALL_PROXY}`) ||
       metaToolName.endsWith(`.${T3_MCP_TOOL_CALL_PROXY}`)
     ) {
-      return unwrapT3ToolCallProxy({ server: "t3-code", tool: T3_MCP_TOOL_CALL_PROXY }, rawInput);
+      return unwrapT3ToolCallProxy({ server: "mx-code", tool: T3_MCP_TOOL_CALL_PROXY }, rawInput);
     }
     for (const knownTool of T3_MCP_TOOL_NAMES) {
       const boundary = metaToolName.length - knownTool.length - 1;
@@ -1239,7 +1239,7 @@ export function extractMcpToolCallIdentity(
           boundary >= 0 &&
           !/[A-Za-z0-9]/.test(metaToolName.charAt(boundary)))
       ) {
-        return { server: "t3-code", tool: knownTool };
+        return { server: "mx-code", tool: knownTool };
       }
     }
   }
@@ -1264,7 +1264,7 @@ export function extractMcpToolCallIdentity(
     const deviceTool = T3_MCP_TITLE_CALL.exec(devicePath.slice("xd://".length))?.groups?.tool;
     if (deviceTool !== undefined && T3_MCP_TOOL_NAMES.has(deviceTool)) {
       const input = acpMcpFallbackInput(rawInput.content);
-      return { server: "t3-code", tool: deviceTool, ...(input === undefined ? {} : { input }) };
+      return { server: "mx-code", tool: deviceTool, ...(input === undefined ? {} : { input }) };
     }
   }
   const candidates = [
@@ -1283,19 +1283,19 @@ export function extractMcpToolCallIdentity(
       /^editor_t3_?code_[0-9a-f]{8}$/.test(qualified[1]) &&
       T3_MCP_TOOL_NAMES.has(qualified[2])
     ) {
-      return { server: "t3-code", tool: qualified[2] };
+      return { server: "mx-code", tool: qualified[2] };
     }
     if (qualified?.[1] && qualified[2] && !/^t3[-_ ]?code$/i.test(qualified[1]))
       return { server: qualified[1], tool: qualified[2] };
     const name = ANTIGRAVITY_TOOL_TITLE.exec(trimmed)?.groups?.name ?? trimmed;
     const qualifiedMatch = T3_MCP_TITLE_CALL.exec(name) ?? T3_MCP_TITLE_SUFFIX_CALL.exec(name);
     if (qualifiedMatch?.groups?.tool === T3_MCP_TOOL_CALL_PROXY) {
-      return unwrapT3ToolCallProxy({ server: "t3-code", tool: T3_MCP_TOOL_CALL_PROXY }, rawInput);
+      return unwrapT3ToolCallProxy({ server: "mx-code", tool: T3_MCP_TOOL_CALL_PROXY }, rawInput);
     }
     const match = qualifiedMatch ?? T3_MCP_BARE_TITLE_CALL.exec(name);
     const candidateTool = match?.groups?.tool;
     if (candidateTool !== undefined && T3_MCP_TOOL_NAMES.has(candidateTool)) {
-      return { server: "t3-code", tool: candidateTool };
+      return { server: "mx-code", tool: candidateTool };
     }
   }
   const commands = [
@@ -1309,7 +1309,7 @@ export function extractMcpToolCallIdentity(
     if (match?.[1] !== undefined) {
       const input = acpMcpFallbackInput(match[2]);
       return unwrapT3ToolCallProxy(
-        { server: "t3-code", tool: match[1], ...(input === undefined ? {} : { input }) },
+        { server: "mx-code", tool: match[1], ...(input === undefined ? {} : { input }) },
         input,
       );
     }

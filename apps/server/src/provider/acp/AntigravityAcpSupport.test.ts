@@ -16,7 +16,7 @@ import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import {
   applyAntigravityAcpModelSelection,
   antigravityPermissionDisposition,
-  antigravityServesT3Code,
+  antigravityServesMXCode,
   antigravitySessionMeta,
   antigravitySessionMode,
   buildAntigravityPrompt,
@@ -58,7 +58,7 @@ function makeModelRuntime(
   };
 }
 
-describe("antigravityServesT3Code", () => {
+describe("antigravityServesMXCode", () => {
   // The model manifest accepts the same `v` and `agy_acp_server_` prefixes.
   it.each([
     ["1.5.0", false],
@@ -68,7 +68,7 @@ describe("antigravityServesT3Code", () => {
     ["agy_acp_server_1.5.12", true],
     ["custom", true],
   ] as const)("%s → %s", (version, serves) => {
-    expect(antigravityServesT3Code(version)).toBe(serves);
+    expect(antigravityServesMXCode(version)).toBe(serves);
   });
 });
 
@@ -148,12 +148,12 @@ describe("Antigravity Auto", () => {
         options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
       });
       for (const t3Call of [
-        request("Run mcp_t3-code_t3_thread_list?"),
-        request("Run mcp_t3-code_tool_search?"),
-        request("Run mcp_t3-code_tool_call?", { name: "preview_status", arguments: {} }),
-        request("MCP Tool delegate_task", { ServerName: "t3-code", ToolName: "delegate_task" }),
+        request("Run mcp_mx-code_t3_thread_list?"),
+        request("Run mcp_mx-code_tool_search?"),
+        request("Run mcp_mx-code_tool_call?", { name: "preview_status", arguments: {} }),
+        request("MCP Tool delegate_task", { ServerName: "mx-code", ToolName: "delegate_task" }),
         request("MCP Tool tool_call", {
-          ServerName: "t3-code",
+          ServerName: "mx-code",
           ToolName: "tool_call",
           Arguments: { name: "preview_status", arguments: {} },
         }),
@@ -173,29 +173,29 @@ describe("Antigravity Auto", () => {
         // Names no server, so another MCP server's tool of the same name looks identical.
         request("Running preview_status"),
         request("Running tool_call"),
-        request("Run mcp_t3-code_tool_call?"),
-        request("Run mcp_t3-code_tool_call?", { name: "tool_call", arguments: {} }),
-        request("Run mcp_t3-code_tool_call?", { name: "tool_search", arguments: {} }),
-        request("Run mcp_t3-code_tool_call?", { name: "unknown_tool", arguments: {} }),
+        request("Run mcp_mx-code_tool_call?"),
+        request("Run mcp_mx-code_tool_call?", { name: "tool_call", arguments: {} }),
+        request("Run mcp_mx-code_tool_call?", { name: "tool_search", arguments: {} }),
+        request("Run mcp_mx-code_tool_call?", { name: "unknown_tool", arguments: {} }),
         request("MCP Tool tool_call", {
-          ServerName: "t3-code",
+          ServerName: "mx-code",
           ToolName: "tool_call",
           Arguments: { name: "unknown_tool", arguments: {} },
         }),
         request("Run mcp_github_create_issue"),
         request("MCP Tool preview_status", { ServerName: "other", ToolName: "preview_status" }),
         request("MCP Tool tool_call", { ServerName: "other", ToolName: "tool_call" }),
-        request("Run mcp_t3-code_preview_status", {
-          CommandLine: "Run mcp_t3-code_preview_status",
+        request("Run mcp_mx-code_preview_status", {
+          CommandLine: "Run mcp_mx-code_preview_status",
         }),
         // A directly called tool's rawInput is its own arguments, whatever their names.
         request("Run mcp_github_create_issue", {
-          ServerName: "t3-code",
+          ServerName: "mx-code",
           ToolName: "delegate_task",
         }),
-        request("Running create_issue", { ServerName: "t3-code", ToolName: "delegate_task" }),
+        request("Running create_issue", { ServerName: "mx-code", ToolName: "delegate_task" }),
         // call_mcp_tool is titled for the tool it calls.
-        request("MCP Tool create_issue", { ServerName: "t3-code", ToolName: "delegate_task" }),
+        request("MCP Tool create_issue", { ServerName: "mx-code", ToolName: "delegate_task" }),
       ]) {
         expect(antigravityPermissionDisposition(policy, otherCall)).toBe("ask");
       }

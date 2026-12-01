@@ -1353,11 +1353,11 @@ const program = Effect.gen(function* () {
             rawOutput: {
               action: {
                 type: "search",
-                query: "t3 code",
+                query: "mx code",
                 sources: [
                   { type: "url", url: "https://t3.codes" },
                   { type: "url", url: "https://t3.codes" },
-                  { type: "url", url: "https://github.com/pingdotgg/t3code" },
+                  { type: "url", url: "https://github.com/pingdotgg/mxcode" },
                 ],
               },
               id: "grok-web-search",
@@ -1373,9 +1373,9 @@ const program = Effect.gen(function* () {
             rawInput: { variant: "WebFetch", url: "https://t3.codes" },
             rawOutput: {
               type: "WebFetch",
-              Content: { url: "https://t3.codes", content: "MyCodeX page" },
+              Content: { url: "https://t3.codes", content: "MX Code page" },
             },
-            content: [{ type: "content", content: { type: "text", text: "MyCodeX page" } }],
+            content: [{ type: "content", content: { type: "text", text: "MX Code page" } }],
           },
           {
             sessionUpdate: "tool_call_update",

@@ -168,7 +168,7 @@ describe("readEnvironmentFromLoginShell", () => {
   it.runIf(NodeFS.existsSync("/bin/bash"))(
     "keeps PATH entries that contain the capture end marker",
     () => {
-      const path = "/opt/__T3CODE_ENV_PATH_END__/bin:/usr/bin:/bin";
+      const path = "/opt/__MXCODE_ENV_PATH_END__/bin:/usr/bin:/bin";
       expect(
         readEnvironmentFromLoginShell("/bin/bash", ["PATH"], (file, [, command = ""], options) =>
           NodeChildProcess.execFileSync(file, ["--noprofile", "--norc", "-c", command], {
@@ -182,14 +182,14 @@ describe("readEnvironmentFromLoginShell", () => {
 
   it("reads CRLF-framed values that contain the capture end marker", () => {
     const output = [
-      "__T3CODE_ENV_PATH_START__",
-      "/opt/__T3CODE_ENV_PATH_END__/bin:/usr/bin",
-      "__T3CODE_ENV_PATH_END__",
+      "__MXCODE_ENV_PATH_START__",
+      "/opt/__MXCODE_ENV_PATH_END__/bin:/usr/bin",
+      "__MXCODE_ENV_PATH_END__",
       "",
     ].join("\r\n");
 
     expect(readEnvironmentFromLoginShell("/bin/zsh", ["PATH"], () => output)).toEqual({
-      PATH: "/opt/__T3CODE_ENV_PATH_END__/bin:/usr/bin",
+      PATH: "/opt/__MXCODE_ENV_PATH_END__/bin:/usr/bin",
     });
   });
 
@@ -202,12 +202,12 @@ describe("readEnvironmentFromLoginShell", () => {
       ) => string
     >(() =>
       [
-        "__T3CODE_ENV_PATH_START__",
+        "__MXCODE_ENV_PATH_START__",
         "/a:/b",
-        "__T3CODE_ENV_PATH_END__",
-        "__T3CODE_ENV_SSH_AUTH_SOCK_START__",
+        "__MXCODE_ENV_PATH_END__",
+        "__MXCODE_ENV_SSH_AUTH_SOCK_START__",
         "/tmp/secretive.sock",
-        "__T3CODE_ENV_SSH_AUTH_SOCK_END__",
+        "__MXCODE_ENV_SSH_AUTH_SOCK_END__",
       ].join("\n"),
     );
 
@@ -234,11 +234,11 @@ describe("readEnvironmentFromLoginShell", () => {
       ) => string
     >(() =>
       [
-        "__T3CODE_ENV_PATH_START__",
+        "__MXCODE_ENV_PATH_START__",
         "/a:/b",
-        "__T3CODE_ENV_PATH_END__",
-        "__T3CODE_ENV_SSH_AUTH_SOCK_START__",
-        "__T3CODE_ENV_SSH_AUTH_SOCK_END__",
+        "__MXCODE_ENV_PATH_END__",
+        "__MXCODE_ENV_SSH_AUTH_SOCK_START__",
+        "__MXCODE_ENV_SSH_AUTH_SOCK_END__",
       ].join("\n"),
     );
 
@@ -256,9 +256,9 @@ describe("readEnvironmentFromLoginShell", () => {
       ) => string
     >(() =>
       [
-        "__T3CODE_ENV_CUSTOM_VAR_START__",
+        "__MXCODE_ENV_CUSTOM_VAR_START__",
         "  first\nsecond  ",
-        "__T3CODE_ENV_CUSTOM_VAR_END__",
+        "__MXCODE_ENV_CUSTOM_VAR_END__",
       ].join("\n"),
     );
 
@@ -429,7 +429,7 @@ describe("readEnvironmentFromWindowsShell", () => {
         ) => string
       >(
         () =>
-          "__T3CODE_ENV_PATH_START__\nC:\\Users\\testuser\\AppData\\Roaming\\npm\n__T3CODE_ENV_PATH_END__\n",
+          "__MXCODE_ENV_PATH_START__\nC:\\Users\\testuser\\AppData\\Roaming\\npm\n__MXCODE_ENV_PATH_END__\n",
       );
 
       expect(
@@ -460,7 +460,7 @@ describe("readEnvironmentFromWindowsShell", () => {
         ) => string
       >(
         () =>
-          "__T3CODE_ENV_FNM_DIR_START__\r\nC:\\Users\\testuser\\AppData\\Roaming\\fnm\r\n__T3CODE_ENV_FNM_DIR_END__\r\n",
+          "__MXCODE_ENV_FNM_DIR_START__\r\nC:\\Users\\testuser\\AppData\\Roaming\\fnm\r\n__MXCODE_ENV_FNM_DIR_END__\r\n",
       );
 
       expect(
@@ -477,7 +477,7 @@ describe("readEnvironmentFromWindowsShell", () => {
     "reads a non-ASCII value from the real shell",
     () =>
       Effect.gen(function* () {
-        const name = "T3CODE_TEST_NON_ASCII_PATH";
+        const name = "MXCODE_TEST_NON_ASCII_PATH";
         const value = "C:\\Users\\Jürgen\\Grüße";
         vi.stubEnv(name, value);
         try {
@@ -496,7 +496,7 @@ describe("readEnvironmentFromWindowsShell", () => {
           args: ReadonlyArray<string>,
           options: { encoding: "utf8"; timeout: number },
         ) => string
-      >(() => "__T3CODE_ENV_PATH_START__\nC:\\Tools\n__T3CODE_ENV_PATH_END__\n");
+      >(() => "__MXCODE_ENV_PATH_START__\nC:\\Tools\n__MXCODE_ENV_PATH_END__\n");
 
       expect(
         yield* readEnvironmentFromWindowsShell(["PATH"], { loadProfile: true }, (...args) =>
@@ -526,7 +526,7 @@ describe("readEnvironmentFromWindowsShell", () => {
         if (file === "pwsh.exe") {
           throw new Error("spawn pwsh.exe ENOENT");
         }
-        return "__T3CODE_ENV_PATH_START__\nC:\\Tools\n__T3CODE_ENV_PATH_END__\n";
+        return "__MXCODE_ENV_PATH_START__\nC:\\Tools\n__MXCODE_ENV_PATH_END__\n";
       });
 
       expect(

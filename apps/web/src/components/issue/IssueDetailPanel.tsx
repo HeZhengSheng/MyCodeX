@@ -483,7 +483,7 @@ export function IssueDetailPanel({
         ]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const restoringScroll = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the issue scroller before paint, including when detail loads after a remount
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- restores the issue scroller before paint, including when detail loads after a remount
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
     if (scrollKey === null || scroller === null) return;

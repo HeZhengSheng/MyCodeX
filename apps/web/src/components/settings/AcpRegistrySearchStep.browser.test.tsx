@@ -135,7 +135,7 @@ it("bounds pasted registry searches before debounce and submission", async () =>
   await expect.element(searchbox).toHaveValue("agent".repeat(24));
 });
 
-it("leaves out Registry agents that MyCodeX supports as their own providers", async () => {
+it("leaves out Registry agents that MX Code supports as their own providers", async () => {
   setup();
   state.result = {
     agents: [

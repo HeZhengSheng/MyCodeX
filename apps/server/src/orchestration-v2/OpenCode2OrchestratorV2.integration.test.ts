@@ -65,8 +65,8 @@ const labelled = (entry: ProviderReplayEntry, label: string): ProviderReplayEntr
  * No thread's own MCP servers are allowed, since these threads have none.
  */
 const mcpRules = (name: string) => [
-  { action: "t3-code-*", resource: "*", effect: "deny" },
-  { action: `t3-code-thread_${name}_*`, resource: "*", effect: "allow" },
+  { action: "mx-code-*", resource: "*", effect: "deny" },
+  { action: `mx-code-thread_${name}_*`, resource: "*", effect: "allow" },
   { action: "t3u-*", resource: "*", effect: "deny" },
 ];
 const FULL_ACCESS = [{ action: "*", resource: "*", effect: "allow" }];
@@ -143,7 +143,7 @@ const sessionInfo = (directory: string, permissions: ReadonlyArray<unknown>, tit
 });
 
 const instructionsWritten: ReadonlyArray<ProviderReplayEntry> = [
-  out("session.instructions.entry.put", { sessionID: SESSION, key: "t3-code", value: "<any>" }),
+  out("session.instructions.entry.put", { sessionID: SESSION, key: "mx-code", value: "<any>" }),
   reply("session.instructions.entry.put", null),
 ];
 

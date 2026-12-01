@@ -96,7 +96,7 @@ describe("remote environment authorization", () => {
         credential: "one-time-credential",
         dpopProof: "token-proof",
         clientMetadata: {
-          label: "MyCodeX Mobile",
+          label: "MX Code Mobile",
           deviceType: "mobile",
           os: "iOS",
         },

@@ -65,7 +65,7 @@ export const make = Effect.gen(function* () {
     }
     return yield* new CliError.UserError({
       cause:
-        "Windows is already using every port MyCodeX tried. Pass --port or set T3CODE_PORT to a port Windows is not using.",
+        "Windows is already using every port MX Code tried. Pass --port or set MXCODE_PORT to a port Windows is not using.",
     });
   });
 });

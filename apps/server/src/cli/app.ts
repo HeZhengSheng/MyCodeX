@@ -60,7 +60,7 @@ export class DesktopAppUnreachableError extends Schema.TaggedError<DesktopAppUnr
   },
 ) {
   override get message(): string {
-    return "Could not reach the MyCodeX desktop app. Start or update the desktop app on this machine, then run `t3 app` again. A running MyCodeX server is not enough.";
+    return "Could not reach the MX Code desktop app. Start or update the desktop app on this machine, then run `t3 app` again. A running MX Code server is not enough.";
   }
 }
 
@@ -74,7 +74,7 @@ export class DesktopAppRequestFailedError extends Schema.TaggedError<DesktopAppR
   },
 ) {
   override get message(): string {
-    return `MyCodeX could not open ${this.workspaceRoot} (${this.code}).`;
+    return `MX Code could not open ${this.workspaceRoot} (${this.code}).`;
   }
 }
 
@@ -192,7 +192,7 @@ async function sendDesktopAppActivationRequest(input: {
 }
 
 const appEnvironment = Config.all({
-  t3Home: Config.String("T3CODE_HOME").pipe(Config.option, Config.map(Option.getOrUndefined)),
+  t3Home: Config.String("MXCODE_HOME").pipe(Config.option, Config.map(Option.getOrUndefined)),
   sshConnection: Config.String("SSH_CONNECTION").pipe(Config.option),
   sshTty: Config.String("SSH_TTY").pipe(Config.option),
 });
@@ -266,7 +266,7 @@ const runAppCommand = Effect.fn("cli.app")(function* (flags: {
     });
   }
 
-  yield* Console.log(`Opened ${workspaceRoot} in MyCodeX.`);
+  yield* Console.log(`Opened ${workspaceRoot} in MX Code.`);
 });
 
 export const appCommand = Command.make("app", {
@@ -276,6 +276,6 @@ export const appCommand = Command.make("app", {
     Argument.optional,
   ),
 }).pipe(
-  Command.withDescription("Open a project in the running MyCodeX desktop app."),
+  Command.withDescription("Open a project in the running MX Code desktop app."),
   Command.withHandler(runAppCommand),
 );

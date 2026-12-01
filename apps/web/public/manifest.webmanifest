@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "MyCodeX",
-  "short_name": "MyCodeX",
+  "name": "MX Code",
+  "short_name": "MX Code",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

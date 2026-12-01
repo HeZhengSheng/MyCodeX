@@ -20,7 +20,7 @@
   <svg x="32" y="23" width="37" height="18" viewBox="0 0 117 56" fill="#303034">
     <path d="M0 56V0H12L31 28L50 0H62V35L50 51V19L31 46L12 19V56H0ZM66 0H79L91 17L103 0H116L97 26L117 56H104L90 36L76 56H62L84 26L66 0Z"/>
   </svg>
-  <text x="320" y="104" fill="#303034" font-family="Helvetica" font-size="23" font-weight="700" text-anchor="middle">Drag MyCodeX into Applications.</text>
+  <text x="320" y="104" fill="#303034" font-family="Helvetica" font-size="23" font-weight="700" text-anchor="middle">Drag MX Code into Applications.</text>
   <path d="M270 204Q320 179 370 204M358 190L370 204L351 209" stroke="#505057" stroke-width="2.2" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
   <text x="320" y="367" fill="#626269" font-family="Helvetica" font-size="12" font-weight="400" text-anchor="middle">Once copied, open it from Applications.</text>
 </svg>

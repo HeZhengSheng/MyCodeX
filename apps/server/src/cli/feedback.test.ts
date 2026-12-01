@@ -59,7 +59,7 @@ it("feedback subjects name every listed t3 command", () => {
 
 const hidden = (tool: string) =>
   new McpBridge.AcpMcpBridgeError({
-    message: "MyCodeX MCP tools/call failed.",
+    message: "MX Code MCP tools/call failed.",
     rpcError: { code: -32602, message: `Tool '${tool}' not found` },
   });
 
@@ -113,9 +113,9 @@ it.effect("points to Labs only when the server hides the feedback tool", () =>
           Effect.fail(
             new McpBridge.AcpMcpBridgeError({ message: "fetch failed: connection refused" }),
           ),
-        stderr: `Could not reach the MyCodeX server at ${runtimeState.origin}.`,
+        stderr: `Could not reach the MX Code server at ${runtimeState.origin}.`,
       },
-      { args: submit, running: false, stderr: "No running MyCodeX server uses" },
+      { args: submit, running: false, stderr: "No running MX Code server uses" },
     ];
     for (const { args, running, call, stderr } of cases) {
       yield* running === false
@@ -230,7 +230,7 @@ it.effect("points to Labs only when the server hides the feedback tool", () =>
         NodeServices.layer,
         NodeCrypto.layer,
         NetService.layer,
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { MXCODE_PORT: "3773" } })),
       ),
     ),
   ),

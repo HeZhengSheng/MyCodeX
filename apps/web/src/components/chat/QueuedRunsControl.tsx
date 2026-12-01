@@ -541,9 +541,9 @@ function QueuedMessage(props: {
 
   return (
     <>
-      {attribution === "t3code" ? (
+      {attribution === "mxcode" ? (
         <p className="me-1 text-2xs text-muted-foreground/70">
-          <T>Sent by MyCodeX</T>
+          <T>Sent by MX Code</T>
         </p>
       ) : null}
       {presentation?.guestName === undefined ? null : (

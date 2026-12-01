@@ -191,7 +191,7 @@ export interface TurnDetailMemory {
 }
 
 /** The heading every agent message has in the timeline. */
-const MESSAGE_AUTHOR = "MyCodeX";
+const MESSAGE_AUTHOR = "MX Code";
 
 /**
  * Decides which of the turn's messages and steps a screen reader hears next.

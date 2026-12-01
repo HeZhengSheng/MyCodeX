@@ -975,7 +975,7 @@ describe("Antigravity served reads", () => {
           update: {
             sessionUpdate: "tool_call",
             toolCallId: "call_t3_send",
-            title: "Run mcp_t3-code_send_to_user",
+            title: "Run mcp_mx-code_send_to_user",
             kind: "other",
             status: "in_progress",
             rawInput: { message: "Hello", toolSummary: "Send greeting" },
@@ -992,7 +992,7 @@ describe("Antigravity served reads", () => {
           update: {
             sessionUpdate: "tool_call",
             toolCallId: "call_t3_proxy_send",
-            title: "Run mcp_t3-code_tool_call",
+            title: "Run mcp_mx-code_tool_call",
             kind: "other",
             status: "in_progress",
             rawInput: {
@@ -1020,7 +1020,7 @@ describe("Antigravity served reads", () => {
             kind: "execute",
             status: "in_progress",
             rawInput: {
-              ServerName: "t3-code",
+              ServerName: "mx-code",
               ToolName: "tool_call",
               Arguments: {
                 name: "send_to_user",
@@ -1033,7 +1033,7 @@ describe("Antigravity served reads", () => {
       ).toolCall,
     );
     expect(callMcpProxiedT3Call.data.rawInput).toEqual({
-      ServerName: "t3-code",
+      ServerName: "mx-code",
       ToolName: "tool_call",
       Arguments: {
         name: "send_to_user",

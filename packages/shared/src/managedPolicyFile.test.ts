@@ -187,7 +187,7 @@ describe("readManagedPolicy", () => {
         }
         assert.include(
           yield* win32({}, new WindowsRegistryError({})),
-          "cannot load its registry reader; reinstall MyCodeX",
+          "cannot load its registry reader; reinstall MX Code",
         );
         assert.include(
           yield* win32({}, policyKey([{ name: "Policy", type: "other" }])),
@@ -294,14 +294,14 @@ describe("readManagedPolicy", () => {
       // Anything the template does not write fails closed rather than being ignored.
       for (const [registry, reason] of [
         [policyKey([organization, dword("Telemetry", 2)]), "DWORD of 0 or 1"],
-        [policyKey([organization, text("MaxMode", "auto")]), "not a MyCodeX policy value"],
-        [policyKey([organization], { Other: { x: 1 } }), "Other is not a MyCodeX policy key"],
+        [policyKey([organization, text("MaxMode", "auto")]), "not a MX Code policy value"],
+        [policyKey([organization], { Other: { x: 1 } }), "Other is not a MX Code policy key"],
         [
           {
             ...policyKey([organization, dword("Clients", 1)], { Clients: { desktop: 1 } }),
             Clients: { values: [dword("desktop", 1)], subkeys: ["Nested"] },
           },
-          "Clients\\Nested is not a MyCodeX policy key",
+          "Clients\\Nested is not a MX Code policy key",
         ],
         [policyKey([organization, text("Settings", "{")]), "not valid JSON"],
         [policyKey([organization, dword("Clients", 2)]), "DWORD of 0 or 1"],
@@ -318,7 +318,7 @@ describe("readManagedPolicy", () => {
         [policyKey([{ name: "Organization", type: "other" }]), "Organization must be a string"],
         [
           policyKey([text("MaxRuntimeMode", "auto-accept-edits")]),
-          "set the Organization policy whenever another MyCodeX policy is set",
+          "set the Organization policy whenever another MX Code policy is set",
         ],
       ] as const) {
         assert.include(yield* document(registry), reason);
@@ -338,7 +338,7 @@ describe("readManagedPolicy", () => {
         const product = value("ProductName");
         assert.match(product?.type === "REG_SZ" ? product.data : "", /Windows/);
         assert.equal(value("CurrentMajorVersionNumber")?.type, "REG_DWORD");
-        assert.isUndefined(yield* registry.readMachineKey("SOFTWARE\\T3CodeNoSuchKey"));
+        assert.isUndefined(yield* registry.readMachineKey("SOFTWARE\\MXCodeNoSuchKey"));
         const windows = yield* registry.readMachineKey(
           "SOFTWARE\\Microsoft\\Windows\\CurrentVersion",
         );

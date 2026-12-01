@@ -15,17 +15,17 @@ it("removes URL credentials, query parameters, and fragments from error transpor
 });
 
 it.each([
-  ["git@github.com:T3Tools/t3code.git", "T3Tools/t3code"],
-  ["git@github.com:/T3Tools/t3code.git", "T3Tools/t3code"],
-  ["github.com:T3Tools/t3code.git", "T3Tools/t3code"],
-  ["github.com:/T3Tools/t3code.git", "T3Tools/t3code"],
-  ["gitlab.com:T3Tools/platform/t3code", "T3Tools/platform/t3code"],
+  ["git@github.com:T3Tools/mxcode.git", "T3Tools/mxcode"],
+  ["git@github.com:/T3Tools/mxcode.git", "T3Tools/mxcode"],
+  ["github.com:T3Tools/mxcode.git", "T3Tools/mxcode"],
+  ["github.com:/T3Tools/mxcode.git", "T3Tools/mxcode"],
+  ["gitlab.com:T3Tools/platform/mxcode", "T3Tools/platform/mxcode"],
   ["hg::user@host:Owner/Repo.git", null],
-  ["https://github.com/T3Tools/t3code.git", "T3Tools/t3code"],
-  ["https://github.com/T3Tools/t3code.git?view=compact", "T3Tools/t3code"],
-  ["https://github.com/T3Tools/t3code.git#section", "T3Tools/t3code"],
-  ["C:/repos/t3code", null],
-  ["file:///tmp/T3Tools/t3code.git", null],
+  ["https://github.com/T3Tools/mxcode.git", "T3Tools/mxcode"],
+  ["https://github.com/T3Tools/mxcode.git?view=compact", "T3Tools/mxcode"],
+  ["https://github.com/T3Tools/mxcode.git#section", "T3Tools/mxcode"],
+  ["C:/repos/mxcode", null],
+  ["file:///tmp/T3Tools/mxcode.git", null],
 ])("reads the repository path of %s", (remoteUrl, expected) => {
   assert.strictEqual(repositoryPathFromRemoteUrl(remoteUrl), expected);
 });

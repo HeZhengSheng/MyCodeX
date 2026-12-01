@@ -497,9 +497,9 @@ describe("pullRequestProjectChoices", () => {
   const project = (id: string, environmentId: EnvironmentId) => ({
     id: ProjectId.make(id),
     environmentId,
-    title: "t3code",
+    title: "mxcode",
     workspaceRoot: `/work/${id}`,
-    repositoryIdentity: { canonicalKey: "github.com/pingdotgg/t3code" },
+    repositoryIdentity: { canonicalKey: "github.com/pingdotgg/mxcode" },
   });
   const projects = [project("main", laptop), project("worktree", laptop), project("main", desktop)];
   const choices = (
@@ -518,22 +518,22 @@ describe("pullRequestProjectChoices", () => {
 
   it("lists each repository once per environment that serves pull requests", () => {
     expect(choices(() => true)).toEqual([
-      { id: "main", environmentId: desktop, title: "t3code · desktop" },
-      { id: "main", environmentId: laptop, title: "t3code · laptop" },
+      { id: "main", environmentId: desktop, title: "mxcode · desktop" },
+      { id: "main", environmentId: laptop, title: "mxcode · laptop" },
     ]);
     expect(choices((environmentId) => environmentId === desktop)).toEqual([
-      { id: "main", environmentId: desktop, title: "t3code" },
+      { id: "main", environmentId: desktop, title: "mxcode" },
     ]);
   });
 
   it("keeps the saved scope when its environment stops serving or has not loaded", () => {
     const scope = { projectId: "worktree", projectEnvironmentId: laptop };
     expect(choices((environmentId) => environmentId === desktop, scope)).toEqual([
-      { id: "main", environmentId: desktop, title: "t3code · desktop" },
-      { id: "worktree", environmentId: laptop, title: "t3code · laptop" },
+      { id: "main", environmentId: desktop, title: "mxcode · desktop" },
+      { id: "worktree", environmentId: laptop, title: "mxcode · laptop" },
     ]);
     expect(choices(() => false, scope)).toEqual([
-      { id: "worktree", environmentId: laptop, title: "t3code" },
+      { id: "worktree", environmentId: laptop, title: "mxcode" },
     ]);
   });
 });

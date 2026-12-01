@@ -692,7 +692,7 @@ it("readThread includes completed user input answers in activity text", async ()
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 
-it("readThread does not attribute the /compact MyCodeX sends before a stale send to the user", async () => {
+it("readThread does not attribute the /compact MX Code sends before a stale send to the user", async () => {
   const compactRunId = RunId.make("run-mcp-compact-on-return");
   const sendRunId = RunId.make("run-mcp-held-send");
   const compactMessageId = MessageId.make("message-mcp-compact-on-return");
@@ -916,7 +916,7 @@ it("readThread returns the newest items that fit the response budget", async () 
         thread: undefined,
         client: {
           sessionId: "laptop",
-          label: "MyCodeX · laptop",
+          label: "MX Code · laptop",
           access: "auto",
           linked: true,
         },

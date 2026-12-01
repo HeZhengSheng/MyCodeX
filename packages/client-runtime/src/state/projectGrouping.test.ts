@@ -81,16 +81,16 @@ describe("load balancing shared project machines", () => {
   });
 });
 const repositoryIdentity = {
-  canonicalKey: "github.com/t3tools/t3code",
+  canonicalKey: "github.com/t3tools/mxcode",
   locator: {
     source: "git-remote" as const,
     remoteName: "upstream",
-    remoteUrl: "https://github.com/t3tools/t3code.git",
+    remoteUrl: "https://github.com/t3tools/mxcode.git",
   },
   provider: SourceControlProviderKind.make("github"),
   owner: "t3tools",
-  name: "t3code",
-  displayName: "MyCodeX",
+  name: "mxcode",
+  displayName: "MX Code",
 };
 
 function makeProject(
@@ -250,18 +250,18 @@ describe("buildProjectGroups", () => {
 
   it("preserves every physical clone as a selectable member in repository modes", () => {
     const projects = [
-      makeProject("t3code", "/work/t3code"),
-      makeProject("t3code-2", "/work/t3code-2"),
-      makeProject("t3code-3", "/work/t3code-3"),
+      makeProject("mxcode", "/work/mxcode"),
+      makeProject("mxcode-2", "/work/mxcode-2"),
+      makeProject("mxcode-3", "/work/mxcode-3"),
     ];
 
     for (const mode of ["repository", "repository_path"] as const) {
       const groups = buildProjectGroups({ projects, settings: settings(mode) });
       expect(groups).toHaveLength(1);
       expect(groups[0]?.members.map((member) => member.project.id)).toEqual([
-        "t3code",
-        "t3code-2",
-        "t3code-3",
+        "mxcode",
+        "mxcode-2",
+        "mxcode-3",
       ]);
       expect(groups[0]?.memberProjectRefs).toHaveLength(3);
     }
@@ -316,70 +316,70 @@ describe("buildProjectGroups", () => {
   });
 
   it("keeps a fork apart from its upstream checkout and labels it by its own remote", () => {
-    const fork = makeProject("fork", "/work/t3code-fork", {
+    const fork = makeProject("fork", "/work/mxcode-fork", {
       repositoryIdentity: {
         ...repositoryIdentity,
         origin: {
-          canonicalKey: "github.com/julius/t3code-fork",
-          displayName: "julius/t3code-fork",
+          canonicalKey: "github.com/julius/mxcode-fork",
+          displayName: "julius/mxcode-fork",
         },
       },
     });
-    const forkWorktree = makeProject("fork-2", "/work/t3code-fork-2", {
+    const forkWorktree = makeProject("fork-2", "/work/mxcode-fork-2", {
       repositoryIdentity: fork.repositoryIdentity,
     });
-    const projects = [makeProject("t3code", "/work/t3code"), fork, forkWorktree];
+    const projects = [makeProject("mxcode", "/work/mxcode"), fork, forkWorktree];
 
     const groups = buildProjectGroups({ projects, settings: settings("repository") });
     expect(groups.map((group) => group.key)).toEqual([
-      "github.com/t3tools/t3code",
-      "github.com/julius/t3code-fork",
+      "github.com/t3tools/mxcode",
+      "github.com/julius/mxcode-fork",
     ]);
     expect(groups[1]?.members.map((member) => member.project.id)).toEqual(["fork", "fork-2"]);
-    expect(groups[1]?.label).toBe("julius/t3code-fork");
+    expect(groups[1]?.label).toBe("julius/mxcode-fork");
   });
 
   // regression: #15049 a rename to the repository name snapped back to the display path
   it("labels a renamed group by its title even when it matches the repository name", () => {
     const folderTitles = [
-      makeProject("t3code", "/work/t3code", { title: "t3code" }),
-      makeProject("t3code-2", "/work/t3code-2", { title: "t3code" }),
+      makeProject("mxcode", "/work/mxcode", { title: "mxcode" }),
+      makeProject("mxcode-2", "/work/mxcode-2", { title: "mxcode" }),
     ];
     const renamed = folderTitles.map((project) => ({ ...project, hasCustomTitle: true }));
 
     const label = (projects: ReadonlyArray<EnvironmentProject>) =>
       buildProjectGroups({ projects, settings: settings("repository") })[0]?.label;
-    expect(label(folderTitles)).toBe("MyCodeX");
-    expect(label(renamed)).toBe("t3code");
+    expect(label(folderTitles)).toBe("MX Code");
+    expect(label(renamed)).toBe("mxcode");
   });
 
   it("labels a renamed group by its rename after a checkout with a folder title joins it", () => {
     const checkout = (id: string, root: string, overrides: Partial<EnvironmentProject> = {}) =>
       makeProject(id, root, {
-        title: "t3code",
+        title: "mxcode",
         repositoryIdentity: { ...repositoryIdentity, rootPath: root },
         ...overrides,
       });
-    const renamed = checkout("renamed", "/work/t3code", { title: "T3", hasCustomTitle: true });
-    const joined = checkout("joined", "/remote/t3code", {
+    const renamed = checkout("renamed", "/work/mxcode", { title: "T3", hasCustomTitle: true });
+    const joined = checkout("joined", "/remote/mxcode", {
       environmentId: EnvironmentId.make("remote"),
     });
-    const renamedSubfolder = makeProject("web", "/remote/t3code/apps/web", {
+    const renamedSubfolder = makeProject("web", "/remote/mxcode/apps/web", {
       title: "Web",
       hasCustomTitle: true,
-      repositoryIdentity: { ...repositoryIdentity, rootPath: "/remote/t3code" },
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/remote/mxcode" },
     });
 
     const label = (projects: ReadonlyArray<EnvironmentProject>) =>
       buildProjectGroups({ projects, settings: settings("repository") })[0]?.label;
     expect(label([renamed, joined])).toBe("T3");
-    expect(label([joined, renamedSubfolder])).toBe("MyCodeX");
+    expect(label([joined, renamedSubfolder])).toBe("MX Code");
     // An older server may not send the repository root; like grouping, read that as the root.
     expect(label([{ ...renamed, repositoryIdentity }, joined])).toBe("T3");
 
-    const joinedSubfolder = makeProject("web", "/work/t3code/apps/web", {
+    const joinedSubfolder = makeProject("web", "/work/mxcode/apps/web", {
       title: "web",
-      repositoryIdentity: { ...repositoryIdentity, rootPath: "/work/t3code" },
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/work/mxcode" },
     });
     const folderGroupLabel = buildProjectGroups({
       projects: [renamedSubfolder, joinedSubfolder],
@@ -395,7 +395,7 @@ describe("buildProjectGroups", () => {
     const root = makeProject("NewCo", "/work/NewCo");
     const lowercasedClone = makeProject("NewCo", "/remote/NewCo", {
       environmentId: EnvironmentId.make("remote"),
-      repositoryIdentity: { ...repositoryIdentity, name: "T3CODE", displayName: "t3 code" },
+      repositoryIdentity: { ...repositoryIdentity, name: "MXCODE", displayName: "mx code" },
     });
 
     const groups = buildProjectGroups({
@@ -404,32 +404,32 @@ describe("buildProjectGroups", () => {
       preferredEnvironmentId: environmentId,
     });
     expect(groups).toHaveLength(1);
-    expect(groups[0]?.label).toBe("MyCodeX");
+    expect(groups[0]?.label).toBe("MX Code");
 
     // A subfolder group in repository_path mode keeps its own title.
-    const localIdentity = { ...repositoryIdentity, rootPath: "/work/t3code" };
+    const localIdentity = { ...repositoryIdentity, rootPath: "/work/mxcode" };
     const pathGroups = buildProjectGroups({
       projects: [
-        makeProject("design", "/work/t3code/design", {
+        makeProject("design", "/work/mxcode/design", {
           title: "Design docs",
           hasCustomTitle: true,
           repositoryIdentity: localIdentity,
         }),
-        makeProject("design", "/remote/t3code/design", {
+        makeProject("design", "/remote/mxcode/design", {
           environmentId: EnvironmentId.make("remote"),
           repositoryIdentity: {
             ...repositoryIdentity,
-            rootPath: "/remote/t3code",
-            name: "T3CODE",
-            displayName: "t3 code",
+            rootPath: "/remote/mxcode",
+            name: "MXCODE",
+            displayName: "mx code",
           },
         }),
-        makeProject("t3code", "/work/t3code", { repositoryIdentity: localIdentity }),
+        makeProject("mxcode", "/work/mxcode", { repositoryIdentity: localIdentity }),
       ],
       settings: settings("repository_path"),
       preferredEnvironmentId: environmentId,
     });
-    expect(pathGroups.map((group) => group.label)).toEqual(["Design docs", "t3code"]);
+    expect(pathGroups.map((group) => group.label)).toEqual(["Design docs", "mxcode"]);
   });
 
   it.each([
@@ -487,9 +487,9 @@ describe("buildProjectGroups", () => {
   });
 
   it("applies a physical-project override without dropping its siblings", () => {
-    const first = makeProject("t3code", "/work/t3code");
-    const second = makeProject("t3code-2", "/work/t3code-2");
-    const third = makeProject("t3code-3", "/work/t3code-3");
+    const first = makeProject("mxcode", "/work/mxcode");
+    const second = makeProject("mxcode-2", "/work/mxcode-2");
+    const third = makeProject("mxcode-3", "/work/mxcode-3");
     const groups = buildProjectGroups({
       projects: [first, second, third],
       settings: settings("repository", {
@@ -499,18 +499,18 @@ describe("buildProjectGroups", () => {
 
     expect(groups).toHaveLength(2);
     expect(groups.flatMap((group) => group.members.map((member) => member.project.id))).toEqual([
-      "t3code",
-      "t3code-3",
-      "t3code-2",
+      "mxcode",
+      "mxcode-3",
+      "mxcode-2",
     ]);
   });
 
   it("dedupes stale registrations at one physical path using the freshest project", () => {
-    const stale = makeProject("stale", "/work/t3code", {
+    const stale = makeProject("stale", "/work/mxcode", {
       repositoryIdentity: null,
       updatedAt: "2026-07-01T00:00:00.000Z",
     });
-    const fresh = makeProject("fresh", "/work/t3code/", {
+    const fresh = makeProject("fresh", "/work/mxcode/", {
       updatedAt: "2026-07-02T00:00:00.000Z",
     });
 
@@ -531,14 +531,14 @@ describe("buildProjectGroups", () => {
       name: "old-repository",
       displayName: "Old Repository",
     };
-    const stale = makeProject("stale", "/work/t3code", {
+    const stale = makeProject("stale", "/work/mxcode", {
       repositoryIdentity: staleIdentity,
       updatedAt: "2026-07-01T00:00:00.000Z",
     });
-    const fresh = makeProject("fresh", "/work/t3code/", {
+    const fresh = makeProject("fresh", "/work/mxcode/", {
       updatedAt: "2026-07-02T00:00:00.000Z",
     });
-    const sibling = makeProject("sibling", "/work/t3code-2");
+    const sibling = makeProject("sibling", "/work/mxcode-2");
 
     const groups = buildProjectGroups({
       projects: [stale, fresh, sibling],
@@ -555,18 +555,18 @@ describe("buildProjectGroups", () => {
       name: "old-repository",
       displayName: "Old Repository",
     };
-    const staleIdentified = makeProject("stale-identified", "/work/t3code", {
+    const staleIdentified = makeProject("stale-identified", "/work/mxcode", {
       repositoryIdentity: staleIdentity,
       updatedAt: "2026-07-01T00:00:00.000Z",
     });
-    const freshIdentified = makeProject("fresh-identified", "/work/t3code/", {
+    const freshIdentified = makeProject("fresh-identified", "/work/mxcode/", {
       updatedAt: "2026-07-02T00:00:00.000Z",
     });
-    const winner = makeProject("winner", "/work/t3code", {
+    const winner = makeProject("winner", "/work/mxcode", {
       repositoryIdentity: null,
       updatedAt: "2026-07-03T00:00:00.000Z",
     });
-    const sibling = makeProject("sibling", "/work/t3code-2");
+    const sibling = makeProject("sibling", "/work/mxcode-2");
 
     const groups = buildProjectGroups({
       projects: [staleIdentified, freshIdentified, winner, sibling],
@@ -584,8 +584,8 @@ describe("project pins and archives", () => {
     buildProjectGroups({ projects, settings: settings("repository") })[0]!;
 
   it("keeps a project visible while its machines disagree", () => {
-    const local = makeProject("local", "/work/t3code");
-    const other = makeProject("remote", "/work/t3code", { environmentId: remote });
+    const local = makeProject("local", "/work/mxcode");
+    const other = makeProject("remote", "/work/mxcode", { environmentId: remote });
     const partial = group({ ...local, pinnedAt: at, archivedAt: at }, other);
     expect(partial).toMatchObject({ pinned: true, archived: false });
     expect(group({ ...local, archivedAt: at }, { ...other, archivedAt: at }).archived).toBe(true);
@@ -637,9 +637,9 @@ describe("sortProjectsByGroupOrder", () => {
 describe("groupIconFallbacks", () => {
   it("lists the group's other members in order, leaving out its representative", () => {
     const remote = EnvironmentId.make("remote");
-    const root = makeProject("root", "/work/t3code");
-    const web = makeProject("web", "/work/t3code/apps/web");
-    const remoteRoot = makeProject("root", "/work/t3code", { environmentId: remote });
+    const root = makeProject("root", "/work/mxcode");
+    const web = makeProject("web", "/work/mxcode/apps/web");
+    const remoteRoot = makeProject("root", "/work/mxcode", { environmentId: remote });
     expect(groupIconFallbacks([web, root, remoteRoot], root)).toEqual([web, remoteRoot]);
   });
 });

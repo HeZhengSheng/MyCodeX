@@ -129,9 +129,9 @@ describe("ThreadActivityAnnouncer", () => {
 
     expect(heard).toEqual([
       ["Working", ""],
-      ["Working", "MyCodeX: Checking the repo"],
-      ["Needs approval", "MyCodeX: Checking the repo"],
-      ["Needs approval", "MyCodeX: Checking the repo"],
+      ["Working", "MX Code: Checking the repo"],
+      ["Needs approval", "MX Code: Checking the repo"],
+      ["Needs approval", "MX Code: Checking the repo"],
       ["Needs approval", "Running rg"],
     ]);
   });
@@ -151,7 +151,7 @@ describe("ThreadActivityAnnouncer", () => {
       }),
     );
 
-    await expect.element(detail).toHaveTextContent("MyCodeX: Checking the repo. Needs approval");
+    await expect.element(detail).toHaveTextContent("MX Code: Checking the repo. Needs approval");
     await expect.element(status).toHaveTextContent("Working");
   });
 });

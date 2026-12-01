@@ -1,4 +1,4 @@
-name: MyCodeX Windows Release
+name: MX Code Windows Release
 
 on:
   push:
@@ -72,7 +72,7 @@ jobs:
           $tag = "v$ver"
           "version=$ver" >> $env:GITHUB_OUTPUT
           "tag=$tag" >> $env:GITHUB_OUTPUT
-          Write-Host "Building MyCodeX $ver ($tag)"
+          Write-Host "Building MX Code $ver ($tag)"
 
           $pkgPath = "apps/desktop/package.json"
           $pkgRaw = Get-Content $pkgPath -Raw
@@ -85,7 +85,7 @@ jobs:
       - name: Build Windows x64 NSIS installer
         shell: pwsh
         env:
-          T3CODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
+          MXCODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
         run: vp run dist:desktop:win:x64
 
       - name: List release artifacts
@@ -113,5 +113,5 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @files --clobber
           } else {
-            gh release create $tag @files --title "MyCodeX $tag" --generate-notes
+            gh release create $tag @files --title "MX Code $tag" --generate-notes
           }

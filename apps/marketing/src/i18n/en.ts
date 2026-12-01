@@ -2,13 +2,13 @@
 // `{name}` placeholders are filled at render time and must survive translation.
 export const en = {
   layout: {
-    defaultTitle: "MyCodeX",
-    defaultDescription: "MyCodeX. The open-source control plane for coding agents.",
+    defaultTitle: "MX Code",
+    defaultDescription: "MX Code. The open-source control plane for coding agents.",
     socialImageAlt:
-      "MyCodeX: the open-source control plane for coding agents, with Claude Code, Codex, OpenCode, Grok Build and Antigravity.",
-    homeLabel: "MyCodeX home",
+      "MX Code: the open-source control plane for coding agents, with Claude Code, Codex, OpenCode, Grok Build and Antigravity.",
+    homeLabel: "MX Code home",
     download: "Download",
-    starsLabel: "Star MyCodeX on GitHub, {stars} stars",
+    starsLabel: "Star MX Code on GitHub, {stars} stars",
     githubStars: "{stars} GitHub stars",
     language: "Language",
     mitLicensed: "MIT licensed",
@@ -19,8 +19,8 @@ export const en = {
     security: "Security",
   },
   home: {
-    title: "MyCodeX | The open-source control plane for coding agents",
-    description: "MyCodeX. The open-source control plane for coding agents.",
+    title: "MX Code | The open-source control plane for coding agents",
+    description: "MX Code. The open-source control plane for coding agents.",
     heroTitle: ["The open-source", "control plane", "for coding agents."],
     heroSub:
       "Orchestrate Claude Code, Codex, Antigravity, OpenCode, Grok Build from one surface. Bring your own subscription. Fork the whole thing.",
@@ -31,14 +31,14 @@ export const en = {
     downloadForAndroid: "Download for Android",
     sourceLink: "Steal our code (legally)",
     alsoOnPhone: "Also on your phone:",
-    screenshotAlt: "MyCodeX running Claude, Codex, Muse, and Gemini subagents in one thread",
+    screenshotAlt: "MX Code running Claude, Codex, Muse, and Gemini subagents in one thread",
     endorsementsTitle: "Tolerated by over {users} devs",
     endorsementsSub: "Some of them even tweeted about it.",
     endorsementsLabel: "Developer endorsements",
     readPost: "Read {handle}'s post on X",
     harnessTitle: "Bring your own sub",
     harnessBody:
-      "MyCodeX doesn't resell tokens. Plug in Claude Code, Codex, Antigravity, OpenCode, or Grok Build with the credentials you already have. We orchestrate them, you keep your plan.",
+      "MX Code doesn't resell tokens. Plug in Claude Code, Codex, Antigravity, OpenCode, or Grok Build with the credentials you already have. We orchestrate them, you keep your plan.",
     googleSignIn: "Google sign-in",
     harnessPoints: [
       "No keys resold. No quota caps.",
@@ -46,7 +46,7 @@ export const en = {
       "More harnesses shipping weekly.",
     ],
     gitVisualLabel:
-      "Illustration of the MyCodeX Git workflow: review a diff, commit and push changes, and open a pull request.",
+      "Illustration of the MX Code Git workflow: review a diff, commit and push changes, and open a pull request.",
     prReady: "Ready",
     prCommits: "3 commits",
     viewDiff: "View diff",
@@ -72,15 +72,15 @@ export const en = {
     browseSource: "Browse source",
     ctaTitle: "Your agents deserve better than a terminal.",
     ctaSub:
-      "MyCodeX is free, open source and fast. Install it, plug in the harness you already pay for, and let your agents get to work.",
+      "MX Code is free, open source and fast. Install it, plug in the harness you already pay for, and let your agents get to work.",
     otherPlatforms: "Other platforms",
   },
   download: {
-    title: "Download MyCodeX for macOS, Windows, and Linux | MyCodeX",
+    title: "Download MX Code for macOS, Windows, and Linux | MX Code",
     description:
-      "Download the official MyCodeX desktop app for macOS, Windows, or Linux, or get the iOS and Android apps. t3.codes is the only official download site.",
+      "Download the official MX Code desktop app for macOS, Windows, or Linux, or get the iOS and Android apps. t3.codes is the only official download site.",
     breadcrumb: "Download",
-    heading: "Download MyCodeX",
+    heading: "Download MX Code",
     channelLabel: "Release channel",
     stable: "Stable",
     nightly: "Nightly",

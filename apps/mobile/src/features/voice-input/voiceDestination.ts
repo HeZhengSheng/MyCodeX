@@ -178,7 +178,7 @@ function environmentTranscriber(
       if (!native?.decodeRecording)
         throw new VoiceTranscriptionError({
           code: "unavailable",
-          message: m(msg("Update MyCodeX to transcribe on an environment.")),
+          message: m(msg("Update MX Code to transcribe on an environment.")),
         });
       return native.decodeRecording(uri);
     },

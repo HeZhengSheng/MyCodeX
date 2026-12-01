@@ -40,7 +40,7 @@ type Strained = {
   readonly kinds: ReadonlyArray<HostPressureKind>;
 };
 
-const DISMISSALS_KEY = "t3code:host-pressure-dismissals";
+const DISMISSALS_KEY = "mxcode:host-pressure-dismissals";
 
 /** Only severe pressure earns a warning: a machine that is merely busy is working as intended. */
 export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarning() {
@@ -183,7 +183,7 @@ function kindExplanation(gt: GT, kind: HostPressureKind, pressure: HostPressure 
       return pressure === null || pressure.diskFreeBytes === null
         ? gt("Agents fail once the disk is full. Remove worktrees you no longer need.")
         : gt(
-            "{free} left where MyCodeX keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.",
+            "{free} left where MX Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.",
             { free: formatBytes(pressure.diskFreeBytes) },
           );
     case "cpu":

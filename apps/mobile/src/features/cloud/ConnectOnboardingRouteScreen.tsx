@@ -110,7 +110,7 @@ function ConfiguredConnectOnboardingRouteScreen() {
             </View>
             <Text className="px-2 text-sm leading-normal text-foreground-muted">
               {gt(
-                "Helps the MyCodeX team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About MyCodeX > Diagnostics.",
+                "Helps the MX Code team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About MX Code > Diagnostics.",
               )}
             </Text>
           </View>

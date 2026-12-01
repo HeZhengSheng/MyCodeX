@@ -36,6 +36,6 @@ export function hostFreezeNotice(
               },
             ),
           )
-        : resolve(msg("MyCodeX on {host} was too busy to answer.", { host: hostLabel })),
+        : resolve(msg("MX Code on {host} was too busy to answer.", { host: hostLabel })),
   };
 }

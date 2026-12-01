@@ -341,7 +341,7 @@ function SimlockHostsRow() {
           <Link to="/settings/devices" className="underline underline-offset-2">
             Devices
           </Link>
-          . An alpha that may change or break. MyCodeX never installs Simlock.
+          . An alpha that may change or break. MX Code never installs Simlock.
         </T>
       }
       control={
@@ -405,10 +405,10 @@ const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
 const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
   off: msg("Agents send no feedback to the T3 team."),
   "on-request": msg(
-    "When you ask, agents show you a short report about MyCodeX and send it to the T3 team if you approve.",
+    "When you ask, agents show you a short report about MX Code and send it to the T3 team if you approve.",
   ),
   auto: msg(
-    "Agents also report MyCodeX problems they hit on their own, such as a T3 tool that failed.",
+    "Agents also report MX Code problems they hit on their own, such as a T3 tool that failed.",
   ),
 };
 

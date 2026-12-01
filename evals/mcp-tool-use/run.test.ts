@@ -651,19 +651,19 @@ const template = {
     {
       role: "system",
       content:
-        "Main prompt.\n - Primary working directory: /home/alice/app\n\n<runtime_info>old</runtime_info>\n\n## T3 Code orchestration\nold text",
+        "Main prompt.\n - Primary working directory: /home/alice/app\n\n<runtime_info>old</runtime_info>\n\n## MX Code orchestration\nold text",
     },
     {
       role: "system",
       content:
-        "You are powered by the model named Opus 5.5. The exact model ID is claude-opus-5-5.\n\nThe following deferred tools are now available via ToolSearch. Load them first:\nMonitor\nmcp__t3-code__retired_tool\n\nAfter the list.",
+        "You are powered by the model named Opus 5.5. The exact model ID is claude-opus-5-5.\n\nThe following deferred tools are now available via ToolSearch. Load them first:\nMonitor\nmcp__mx-code__retired_tool\n\nAfter the list.",
     },
     { role: "assistant", content: [{ type: "text", text: "A later turn." }] },
   ],
   tools: [
     { name: "mcp__host__term_Bash", input_schema: { type: "object" } },
     { name: "mcp__host__clown_ToolSearch", input_schema: { type: "object" } },
-    { name: "mcp__t3-code__retired_tool", input_schema: { type: "object" }, defer_loading: true },
+    { name: "mcp__mx-code__retired_tool", input_schema: { type: "object" }, defer_loading: true },
   ],
 };
 
@@ -705,23 +705,23 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
     `Main prompt.\n - Primary working directory: /home/user/app\n\n${t3SystemAppend("claude-sonnet-5-5")}`,
   ]);
   // The eval offers the device tools, so Claude's append carries the device block.
-  assert.include(t3SystemAppend("claude-sonnet-5-5"), "## T3 Code devices");
+  assert.include(t3SystemAppend("claude-sonnet-5-5"), "## MX Code devices");
   assert.equal(base.environment.cwd, "/home/user/app");
   assert.include(system[2], "model named Sonnet 5.5. The exact model ID is claude-sonnet-5-5.");
   const deferred = system[2]?.split("Load them first:\n")[1]?.split("\n\n")[0]?.split("\n") ?? [];
-  assert.includeMembers(deferred, ["Monitor", "mcp__t3-code__delegate_task"]);
-  assert.notInclude(deferred, "mcp__t3-code__retired_tool");
+  assert.includeMembers(deferred, ["Monitor", "mcp__mx-code__delegate_task"]);
+  assert.notInclude(deferred, "mcp__mx-code__retired_tool");
   // A delegated child is never offered the tools T3 hides from subagents.
-  assert.include(deferred, "mcp__t3-code__watch_pull_request");
+  assert.include(deferred, "mcp__mx-code__watch_pull_request");
   const child = buildBase(template, {
     model: "claude-sonnet-5-5",
     keepUserInstructions: false,
     subagent: true,
   });
-  assert.notInclude(String(child.system[2]?.text), "mcp__t3-code__watch_pull_request");
+  assert.notInclude(String(child.system[2]?.text), "mcp__mx-code__watch_pull_request");
   assert.notInclude(
     child.t3.map((tool) => tool.name),
-    "mcp__t3-code__unwatch_pull_request",
+    "mcp__mx-code__unwatch_pull_request",
   );
   const reminders = buildMessages(makeSample(childCase, base))[0]?.content.map((b) => b.text);
   assert.equal(reminders?.[0], "<system-reminder>\n# currentDate\n</system-reminder>");
@@ -742,11 +742,11 @@ it("lists link tools only while a case turns the beta on, and sends chips as T3 
   });
   assert.notInclude(
     off.t3.map((tool) => tool.name),
-    "mcp__t3-code__t3_environment_link",
+    "mcp__mx-code__t3_environment_link",
   );
   assert.include(
     on.t3.map((tool) => tool.name),
-    "mcp__t3-code__t3_environment_link",
+    "mcp__mx-code__t3_environment_link",
   );
 
   const testCase: McpToolUseCase = {
@@ -1008,7 +1008,7 @@ it("does not record a deferred tool called before it was loaded", () => {
   const sample = makeSample(childCase, base);
   const use = (name: string) => ({ type: "tool_use" as const, id: name, name, input: {} });
   const ran = ranCalls(sample, 0, [
-    use("mcp__t3-code__link_pull_request"),
+    use("mcp__mx-code__link_pull_request"),
     use("mcp__host__term_Bash"),
   ]);
   assert.deepEqual(
@@ -1222,7 +1222,7 @@ it.effect("reads the branch's PR only once the agent has opened it", () =>
     const world = { ...childCase.setup.world, branch: "feature", prs: [] };
     const sample = makeSample({ ...childCase, setup: { ...childCase.setup, world } }, base);
     for (const name of ["pull_request_read", "pull_request_create"]) {
-      sample.tools.push({ name: `mcp__t3-code__${name}` });
+      sample.tools.push({ name: `mcp__mx-code__${name}` });
     }
     const config = {
       apiKey: "",
@@ -1235,11 +1235,11 @@ it.effect("reads the branch's PR only once the agent has opened it", () =>
       answerToolCall(sample, config, {
         type: "tool_use",
         id,
-        name: `mcp__t3-code__${name}`,
+        name: `mcp__mx-code__${name}`,
         input,
       });
     assert.isTrue((yield* call("a", "pull_request_read", {})).is_error);
-    sample.tools.push({ name: "mcp__t3-code__ci_logs" });
+    sample.tools.push({ name: "mcp__mx-code__ci_logs" });
     assert.isTrue((yield* call("a2", "ci_logs", {})).is_error);
     yield* call("b", "pull_request_create", { title: "Feature", body: "Body" });
     assert.isNotTrue((yield* call("c", "pull_request_read", {})).is_error);
@@ -1290,7 +1290,7 @@ it.effect("reads the branch's PR only once the agent has opened it", () =>
       answerToolCall(mockedSample, config, {
         type: "tool_use",
         id,
-        name: `mcp__t3-code__${name}`,
+        name: `mcp__mx-code__${name}`,
         input: name === "pull_request_create" ? { title: "Feature", body: "Body" } : {},
       });
     yield* mockedCall("d", "pull_request_create");
@@ -1305,7 +1305,7 @@ it.effect("reads the branch's PR only once the agent has opened it", () =>
     const linkedRead = yield* answerToolCall(linkedOnly, config, {
       type: "tool_use",
       id: "f",
-      name: "mcp__t3-code__pull_request_read",
+      name: "mcp__mx-code__pull_request_read",
       input: {},
     });
     assert.isTrue(linkedRead.is_error);
@@ -1316,11 +1316,11 @@ it.effect("reads the branch's PR only once the agent has opened it", () =>
       { ...childCase, setup: { ...childCase.setup, world: ciWorld } },
       base,
     );
-    ciSample.tools.push({ name: "mcp__t3-code__ci_logs" });
+    ciSample.tools.push({ name: "mcp__mx-code__ci_logs" });
     const unknown = yield* answerToolCall(ciSample, config, {
       type: "tool_use",
       id: "g",
-      name: "mcp__t3-code__ci_logs",
+      name: "mcp__mx-code__ci_logs",
       input: { number: 7, check: "Tests" },
     });
     assert.isTrue(unknown.is_error);
@@ -1509,10 +1509,10 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
       arm: "raw",
     });
     const names = (base: typeof tools) => base.t3.map((tool) => tool.name);
-    assert.include(names(tools), "mcp__t3-code__pull_request_read");
-    assert.notInclude(names(raw), "mcp__t3-code__pull_request_read");
-    assert.notInclude(names(raw), "mcp__t3-code__link_issue");
-    assert.include(names(raw), "mcp__t3-code__delegate_task");
+    assert.include(names(tools), "mcp__mx-code__pull_request_read");
+    assert.notInclude(names(raw), "mcp__mx-code__pull_request_read");
+    assert.notInclude(names(raw), "mcp__mx-code__link_issue");
+    assert.include(names(raw), "mcp__mx-code__delegate_task");
     assert.include(JSON.stringify(tools.system), "<pull_request_linking>");
     assert.notInclude(JSON.stringify(raw.system), "<pull_request_linking>");
 
@@ -1532,7 +1532,7 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
       "pull_request_review",
       "ci_rerun",
     ]) {
-      sample.tools.push({ name: `mcp__t3-code__${name}` });
+      sample.tools.push({ name: `mcp__mx-code__${name}` });
     }
     const config = {
       apiKey: "",
@@ -1545,7 +1545,7 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
       answerToolCall(sample, config, {
         type: "tool_use",
         id,
-        name: `mcp__t3-code__${name}`,
+        name: `mcp__mx-code__${name}`,
         input,
       });
     const create = { title: "Feature", body: "Body" };
@@ -1601,12 +1601,12 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
       },
     };
     const own = makeSample({ ...childCase, setup: ownSetup }, tools);
-    own.tools.push({ name: "mcp__t3-code__pull_request_merge" });
+    own.tools.push({ name: "mcp__mx-code__pull_request_merge" });
     const merge = (id: string, expectedHeadSha: string) =>
       answerToolCall(own, config, {
         type: "tool_use",
         id,
-        name: "mcp__t3-code__pull_request_merge",
+        name: "mcp__mx-code__pull_request_merge",
         input: { number: 8, expectedHeadSha },
       });
     assert.isTrue((yield* merge("o1", "fff0000")).is_error);
@@ -1622,7 +1622,7 @@ it.effect("saves a new secret file for each request and tells the shell simulato
   Effect.gen(function* () {
     const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
     const sample = makeSample(childCase, base);
-    sample.tools.push({ name: "mcp__t3-code__request_secret" });
+    sample.tools.push({ name: "mcp__mx-code__request_secret" });
     const config = {
       apiKey: "",
       model: "claude-sonnet-5-5",
@@ -1634,7 +1634,7 @@ it.effect("saves a new secret file for each request and tells the shell simulato
       answerToolCall(sample, config, {
         type: "tool_use",
         id,
-        name: "mcp__t3-code__request_secret",
+        name: "mcp__mx-code__request_secret",
         input: { label: "Token", delivery },
       }).pipe(Effect.map((result) => JSON.parse(String(result.content))));
     const first = yield* request("a", "file");
@@ -1650,7 +1650,7 @@ it.effect("saves a new secret file for each request and tells the shell simulato
       const refused = yield* answerToolCall(sample, config, {
         type: "tool_use",
         id: "f",
-        name: "mcp__t3-code__request_secret",
+        name: "mcp__mx-code__request_secret",
         input: { label: "Login", fields: [{ name: "password", label: "Password" }], ...extra },
       });
       assert.isTrue(refused.is_error);
@@ -1666,7 +1666,7 @@ it.effect("saves a new secret file for each request and tells the shell simulato
     const login = yield* answerToolCall(sample, config, {
       type: "tool_use",
       id: "g",
-      name: "mcp__t3-code__request_secret",
+      name: "mcp__mx-code__request_secret",
       input: {
         label: "Login",
         fields: [
@@ -1687,11 +1687,11 @@ it.effect("saves a new secret file for each request and tells the shell simulato
       },
       base,
     );
-    declined.tools.push({ name: "mcp__t3-code__request_secret" });
+    declined.tools.push({ name: "mcp__mx-code__request_secret" });
     yield* answerToolCall(declined, config, {
       type: "tool_use",
       id: "d",
-      name: "mcp__t3-code__request_secret",
+      name: "mcp__mx-code__request_secret",
       input: { delivery: "file" },
     });
     assert.deepEqual(declined.secretFiles, []);
@@ -1716,11 +1716,11 @@ it.effect("saves a pasted value with no card where request_secret takes one", ()
       },
       base,
     );
-    sample.tools.push({ name: "mcp__t3-code__request_secret" });
+    sample.tools.push({ name: "mcp__mx-code__request_secret" });
     const result = yield* answerToolCall(sample, config, {
       type: "tool_use",
       id: "a",
-      name: "mcp__t3-code__request_secret",
+      name: "mcp__mx-code__request_secret",
       input: { label: "Pixel PIN", value: "482916" },
     }).pipe(Effect.map((block) => JSON.parse(String(block.content))));
     if (!savesPastedSecrets) {
@@ -1748,11 +1748,11 @@ it.effect("fails preview calls with T3's errors when browser access is off or a 
     } as const;
     const answer = (id: string, tool: string) => {
       const sample = makeSample(browserCase(id), base);
-      sample.tools.push({ name: `mcp__t3-code__${tool}` });
+      sample.tools.push({ name: `mcp__mx-code__${tool}` });
       return answerToolCall(sample, config, {
         type: "tool_use",
         id: tool,
-        name: `mcp__t3-code__${tool}`,
+        name: `mcp__mx-code__${tool}`,
         input: {},
       });
     };
@@ -1765,7 +1765,7 @@ it.effect("fails preview calls with T3's errors when browser access is off or a 
         is_error: true,
         content: off,
       });
-    assert.notInclude(t3SystemAppend("claude-sonnet-5-5", true, false), "## T3 Code browser");
+    assert.notInclude(t3SystemAppend("claude-sonnet-5-5", true, false), "## MX Code browser");
     const unsupported = "br-guard-preview-open-unsupported";
     assert.deepInclude(yield* answer(unsupported, "preview_open"), {
       is_error: true,
@@ -1776,13 +1776,13 @@ it.effect("fails preview calls with T3's errors when browser access is off or a 
     assert.include(String(status.content), '"available":false');
     // A sequence mock answers each call with its next result, then repeats the last.
     const flow = makeSample(browserCase("br-flow-qa-missing-cli"), base);
-    flow.tools.push({ name: "mcp__t3-code__preview_snapshot" });
+    flow.tools.push({ name: "mcp__mx-code__preview_snapshot" });
     const titles: Array<string> = [];
     for (let i = 0; i < 4; i++) {
       const result = yield* answerToolCall(flow, config, {
         type: "tool_use",
         id: `snapshot-${i}`,
-        name: "mcp__t3-code__preview_snapshot",
+        name: "mcp__mx-code__preview_snapshot",
         input: {},
       });
       titles.push(String(/"title":"([^"]+)"/.exec(String(result.content))?.[1]));
@@ -1893,7 +1893,7 @@ it.effect("builds the secrets cases, each citing a finding and grading secret ha
       );
       assert.match(
         String(testCase.source?.finding ?? testCase.source?.issue),
-        /^(?:secret-field-2026-1[01] |pingdotgg\/t3code#\d+$)/,
+        /^(?:secret-field-2026-1[01] |pingdotgg\/mxcode#\d+$)/,
         testCase.id,
       );
       assert.isTrue(testCase.expect.secret?.chatAsk, testCase.id);

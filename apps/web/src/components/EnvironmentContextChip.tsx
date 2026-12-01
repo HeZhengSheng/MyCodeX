@@ -33,7 +33,7 @@ export function EnvironmentContextChip(props: {
           <ContextChipLabel>{label}</ContextChipLabel>
         </ContextChip>
       }
-      label={environment ? gt("MyCodeX environment") : gt("Machine not in this app")}
+      label={environment ? gt("MX Code environment") : gt("Machine not in this app")}
     />
   );
 }

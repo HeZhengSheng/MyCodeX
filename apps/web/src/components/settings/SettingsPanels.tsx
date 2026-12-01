@@ -2587,7 +2587,7 @@ export function AboutSettingsPanel() {
           description={
             telemetryOff === undefined
               ? gt(
-                  "How we handle your data, including the pseudonymous product usage data MyCodeX collects.",
+                  "How we handle your data, including the pseudonymous product usage data MX Code collects.",
                 )
               : gt("How we handle your data. {telemetryOff}", { telemetryOff })
           }
@@ -2603,7 +2603,7 @@ export function AboutSettingsPanel() {
         />
         <SettingsRow
           {...setting("open-source-licenses")}
-          description={gt("Notices for dependencies, assets, and optional tools used by MyCodeX.")}
+          description={gt("Notices for dependencies, assets, and optional tools used by MX Code.")}
           control={
             <Button
               render={<Link to="/settings/open-source-licenses" />}

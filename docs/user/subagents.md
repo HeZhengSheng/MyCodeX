@@ -1,6 +1,6 @@
 # Subagents and delegation
 
-MyCodeX supports running parallel agents—either spawned natively by a provider or delegated through MyCodeX's orchestration tools—so a parent thread can split up research, implementation, or reviews across models, worktrees, or machines.
+MX Code supports running parallel agents—either spawned natively by a provider or delegated through MX Code's orchestration tools—so a parent thread can split up research, implementation, or reviews across models, worktrees, or machines.
 
 ## Two kinds of subagents
 

@@ -201,7 +201,7 @@ export function ImageAnnotationOverlay({
     if (event.key === "d") setTool("draw");
     else if (event.key === "e") setTool("erase");
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for drawing keys anywhere in the preview and moves focus to Done so Enter saves
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- listens for drawing keys anywhere in the preview and moves focus to Done so Enter saves
   useEffect(() => {
     doneButtonRef.current?.focus({ preventScroll: true });
     const onKeyDown = (event: globalThis.KeyboardEvent) => handleKey(event);

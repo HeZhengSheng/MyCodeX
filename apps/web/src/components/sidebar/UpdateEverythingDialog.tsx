@@ -142,7 +142,7 @@ function UpdateEverythingDialogContent({
         <AlertDialogDescription>
           {version !== null ? (
             <>
-              MyCodeX <span className="font-mono text-xs">{version}</span>
+              MX Code <span className="font-mono text-xs">{version}</span>
             </>
           ) : null}
           {version !== null && providerCount > 0 ? " · " : null}
@@ -176,7 +176,7 @@ function UpdateEverythingDialogContent({
               <span role="columnheader">
                 <T>Machine</T>
               </span>
-              <span role="columnheader">MyCodeX</span>
+              <span role="columnheader">MX Code</span>
               <span role="columnheader">
                 <T>Providers</T>
               </span>

@@ -7,8 +7,8 @@ export function authClientMetadata(appVersion?: string): AuthClientPresentationM
   const deviceModel = Device.modelName?.trim();
 
   return {
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
-    label: "MyCodeX Mobile",
+    // oxlint-disable-next-line mxcode/no-untranslated-copy -- product name
+    label: "MX Code Mobile",
     deviceType:
       Device.deviceType === Device.DeviceType.TABLET
         ? "tablet"

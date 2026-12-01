@@ -20,7 +20,7 @@ export class ServerOwnsDatabaseError extends Schema.TaggedError<ServerOwnsDataba
   { stateDir: Schema.String },
 ) {
   override get message(): string {
-    return `Another MyCodeX process, usually a running server, owns ${this.stateDir}, and this CLI would change its database schema. Use the \`t3\` that matches the running server, or stop that server, then retry. The database was not changed.`;
+    return `Another MX Code process, usually a running server, owns ${this.stateDir}, and this CLI would change its database schema. Use the \`t3\` that matches the running server, or stop that server, then retry. The database was not changed.`;
   }
 }
 
@@ -46,7 +46,7 @@ const damagedDatabaseError = (dbPath: string, cause: SqlError.SqlError) =>
     reason: new SqlError.UnknownError({
       cause,
       operation: "open",
-      message: `The MyCodeX database at ${dbPath} is damaged or is not a SQLite database, so MyCodeX cannot start. To recover, quit MyCodeX, then move that file and any -wal and -shm files next to it out of the folder, or replace them with a backup. MyCodeX creates a new database on the next start.`,
+      message: `The MX Code database at ${dbPath} is damaged or is not a SQLite database, so MX Code cannot start. To recover, quit MX Code, then move that file and any -wal and -shm files next to it out of the folder, or replace them with a backup. MX Code creates a new database on the next start.`,
     }),
   });
 
@@ -115,7 +115,7 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
         writerWorker: true,
         spanAttributes: {
           "db.name": path.basename(dbPath),
-          "service.name": "t3code-server",
+          "service.name": "mxcode-server",
         },
       }),
     ).pipe(
