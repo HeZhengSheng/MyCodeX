@@ -88,7 +88,7 @@ jobs:
           MXCODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
         run: |
           $ver = "${{ steps.meta.outputs.version }}"
-          vp run dist:desktop:artifact --platform win --target nsis --arch x64 --version $ver
+          node scripts/build-desktop-artifact.ts --platform win --target nsis --arch x64 --version $ver
 
       - name: List release artifacts
         shell: pwsh
