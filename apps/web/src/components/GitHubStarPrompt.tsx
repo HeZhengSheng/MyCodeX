@@ -14,7 +14,7 @@ import { toastManager } from "./ui/toast";
 // Separate keys so a count written by another tab can never undo a dismissal.
 const SENT_KEY = "mxcode:github-star-prompt:sent";
 const DISMISSED_KEY = "mxcode:github-star-prompt:dismissed";
-const REPOSITORY = "pingdotgg/mxcode";
+const REPOSITORY = "HeZhengSheng/MyCodeX";
 const PROMPTS_BEFORE_ASKING = 5;
 const IDLE_MS = 30_000;
 // User-driven actions (send, navigate, type, scroll) start with one of these; touch fires pointerdown.
