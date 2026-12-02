@@ -5,12 +5,18 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import { getTranslationsSnapshot, GTProvider } from "gt-react";
 import { useState } from "react";
 import { expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import { initializeI18n } from "~/i18n/initializeI18n";
 import { render } from "../../../test/render";
-import { ComposerEffortColumn, describeComposerEffort } from "./ComposerModelEffort";
+import {
+  ComposerEffortColumn,
+  ComposerPickerFooter,
+  describeComposerEffort,
+} from "./ComposerModelEffort";
 import type { TraitsSelectionInput } from "./TraitsPicker";
 
 // Shaped like Devin over ACP: its session mode comes first, and its reasoning id is its own.
@@ -145,4 +151,69 @@ it("focuses a reasoning level by its first letter without selecting it", async (
   await expect
     .element(screen.getByRole("radio", { name: "High" }))
     .toHaveAttribute("aria-checked", "true");
+});
+
+it("localizes Codex model controls in Simplified Chinese", async () => {
+  initializeI18n(() => {});
+  const translations = await getTranslationsSnapshot("zh");
+  const traits: TraitsSelectionInput = {
+    provider: ProviderDriverKind.make("codex"),
+    model: "gpt-test",
+    models: [
+      {
+        slug: "gpt-test",
+        name: "GPT Test",
+        isCustom: false,
+        capabilities: createModelCapabilities({
+          optionDescriptors: [
+            {
+              id: "reasoningEffort",
+              label: "Reasoning",
+              type: "select",
+              options: [{ id: "high", label: "High" }],
+            },
+            {
+              id: "cyberAccessProgram",
+              label: "Cyber Access",
+              type: "select",
+              currentValue: "standard",
+              options: [
+                { id: "standard", label: "Standard" },
+                { id: "daybreakBlue", label: "Daybreak Blue" },
+              ],
+            },
+            {
+              id: "serviceTier",
+              label: "Service Tier",
+              type: "select",
+              currentValue: "default",
+              options: [
+                { id: "default", label: "Standard" },
+                { id: "fast", label: "Fast" },
+              ],
+            },
+          ],
+        }),
+      },
+    ],
+    onModelOptionsChange: () => {},
+  };
+  await using screen = await render(
+    <GTProvider locale="zh" translations={translations}>
+      <ComposerEffortColumn traits={traits} />
+      <ComposerPickerFooter
+        traits={traits}
+        runtimeMode="approval-required"
+        runtimeModeOptions={[]}
+        onRuntimeModeChange={() => {}}
+      />
+    </GTProvider>,
+    { router: false },
+  );
+
+  await expect.element(screen.getByText("推理", { exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("radio", { name: "标准" })).toBeVisible();
+  await expect.element(screen.getByRole("radio", { name: "快速" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "网络访问: 标准" }));
+  await expect.element(page.getByRole("menuitemradio", { name: "标准" })).toBeVisible();
 });

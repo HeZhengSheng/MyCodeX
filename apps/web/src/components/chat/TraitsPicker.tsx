@@ -2,6 +2,7 @@ import {
   buildTraitsTriggerDisplay,
   getDescriptorStringValue,
   getTraitSelectChange,
+  isReasoningControl,
   replaceDescriptorCurrentValue,
   selectableProviderOptionChoices,
   isReasoningSelect,
@@ -56,12 +57,62 @@ export function readPromptUltrathink(prompt: string): PromptUltrathink {
   return isClaudeUltrathinkPrompt(prompt.replace(/^Ultrathink:\s*/i, "")) ? "body" : "prefix";
 }
 
+const REASONING_OPTION_LABEL = msg("Reasoning", { $context: "model option name" });
+const CYBER_ACCESS_OPTION_LABEL = msg("Cyber Access", { $context: "model option name" });
+
 const SAVED_OPTION_LABELS: Readonly<Record<string, string>> = {
   agent: msg("Agent", { $context: "model option name" }),
+  cyberAccessProgram: CYBER_ACCESS_OPTION_LABEL,
   effort: msg("Effort", { $context: "model option name" }),
   reasoningEffort: msg("Reasoning effort"),
-  variant: msg("Reasoning", { $context: "model option name" }),
+  variant: REASONING_OPTION_LABEL,
 };
+
+export function modelOptionLabel(descriptor: ProviderOptionDescriptor, resolve: MessageResolver) {
+  if (isReasoningControl(descriptor) && descriptor.label === "Reasoning") {
+    return resolve(REASONING_OPTION_LABEL);
+  }
+  if (descriptor.id === "cyberAccessProgram" && descriptor.label === "Cyber Access") {
+    return resolve(CYBER_ACCESS_OPTION_LABEL);
+  }
+  return descriptor.label;
+}
+
+export function responseSpeedLabel(label: string, resolve: MessageResolver) {
+  switch (label) {
+    case "Standard":
+      return resolve(msg("Standard", { $context: "response speed" }));
+    case "Fast":
+      return resolve(msg("Fast", { $context: "response speed" }));
+    case "Ultrafast":
+      return resolve(msg("Ultrafast"));
+    default:
+      return label;
+  }
+}
+
+export function modelOptionChoiceLabel(
+  descriptor: ProviderOptionDescriptor,
+  label: string,
+  resolve: MessageResolver,
+) {
+  if (descriptor.id === "serviceTier") return responseSpeedLabel(label, resolve);
+  if (descriptor.id === "cyberAccessProgram" && label === "Standard") {
+    return resolve(msg("Standard", { $context: "network access option" }));
+  }
+  return label;
+}
+
+export function modelOptionChoiceDescription(
+  descriptor: ProviderOptionDescriptor,
+  description: string | undefined,
+  resolve: MessageResolver,
+) {
+  if (descriptor.id === "serviceTier" && description === "Even faster, more expensive") {
+    return resolve(msg("Even faster, more expensive"));
+  }
+  return description;
+}
 
 function savedOptionLabel(id: string, resolve: MessageResolver): string {
   const saved = SAVED_OPTION_LABELS[id];
@@ -434,7 +485,7 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
           {index > 0 ? <MenuDivider /> : null}
           <MenuGroup>
             <div className="px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs">
-              {descriptor.label}
+              {modelOptionLabel(descriptor, resolve)}
             </div>
             {ultrathinkInBodyText && descriptor.id === primarySelectDescriptor?.id ? (
               <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">
@@ -455,12 +506,14 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
                 >
                   <span className="flex w-full min-w-0 flex-col">
                     <span className="flex min-w-0 items-center gap-1">
-                      <span className="min-w-0 truncate">{option.label}</span>
+                      <span className="min-w-0 truncate">
+                        {modelOptionChoiceLabel(descriptor, option.label, resolve)}
+                      </span>
                       {option.isDefault ? <DefaultBadge /> : null}
                     </span>
                     {option.description ? (
                       <span className="max-w-56 text-pretty text-muted-foreground/80 text-xs">
-                        {option.description}
+                        {modelOptionChoiceDescription(descriptor, option.description, resolve)}
                       </span>
                     ) : null}
                   </span>
@@ -475,7 +528,7 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
           {index > 0 || selectDescriptors.length > 0 ? <MenuDivider /> : null}
           <MenuGroup>
             <div className="px-2 py-1.5 font-medium text-muted-foreground text-xs">
-              {descriptor.label}
+              {modelOptionLabel(descriptor, resolve)}
             </div>
             <MenuRadioGroup
               value={descriptor.currentValue === true ? "on" : "off"}
