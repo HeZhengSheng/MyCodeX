@@ -1,3 +1,4 @@
+import type { ThreadToolOverrides } from "@t3tools/contracts";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
@@ -95,6 +96,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     branch,
     selections,
     targets,
+    toolOverrides,
     sendSnapshot,
     createdAt,
     attachmentsPromise,
@@ -109,6 +111,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     readonly branch: string;
     readonly selections: ReadonlyArray<ModelSelection>;
     readonly targets: ReadonlyArray<MultipleModelTarget>;
+    readonly toolOverrides?: ThreadToolOverrides | undefined;
     readonly sendSnapshot: ComposerSendSnapshot;
     readonly createdAt: string;
     readonly attachmentsPromise: ReturnType<typeof prepareTurnAttachments>;
@@ -199,6 +202,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                       branch,
                       worktreePath: null,
                       createdAt: createdAt,
+                      ...(toolOverrides === undefined ? {} : { toolOverrides }),
                     },
                     prepareWorktree: {
                       projectCwd: project.workspaceRoot,

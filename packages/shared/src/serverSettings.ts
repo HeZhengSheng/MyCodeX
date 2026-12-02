@@ -409,6 +409,7 @@ export function applyServerSettingsPatch(
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
     mcpServers: mcpServersPatch,
+    agentTools,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -659,6 +660,44 @@ export function applyServerSettingsPatch(
     ...(automaticGitFetchInterval !== undefined ? { automaticGitFetchInterval } : {}),
     ...(providerHealthRefreshInterval !== undefined ? { providerHealthRefreshInterval } : {}),
   };
+  const { project, skill } = agentTools ?? {};
+  if (project !== undefined) {
+    const entries = { ...nextWithReplacementsBase.projectSettingsOverrides };
+    const entry = { ...entries[project.id] };
+    if (project.mcpServers !== undefined) {
+      const changes = Object.entries(project.mcpServers).map(([name, server]) => {
+        const transport = entry.mcpServers?.[name]?.transport;
+        return [
+          name,
+          server !== null && server.transport === undefined && transport !== undefined
+            ? { ...server, transport }
+            : server,
+        ] as const;
+      });
+      entry.mcpServers = mergeSettingsEntries(entry.mcpServers ?? {}, Object.fromEntries(changes));
+      if (Object.keys(entry.mcpServers).length === 0) delete entry.mcpServers;
+    }
+    if (skill !== undefined) {
+      const skills = Object.fromEntries(
+        Object.entries(entry.disabledSkills ?? {}).filter(
+          ([name]) => name.toLowerCase() !== skill.name.toLowerCase(),
+        ),
+      );
+      if (skill.enabled !== null)
+        entry.disabledSkills = { ...skills, [skill.name]: !skill.enabled };
+      else if (Object.keys(skills).length === 0) delete entry.disabledSkills;
+      else entry.disabledSkills = skills;
+    }
+    if (Object.keys(entry).length === 0) delete entries[project.id];
+    else entries[project.id] = entry;
+    nextWithReplacementsBase.projectSettingsOverrides = entries;
+  } else if (skill !== undefined) {
+    const disabled = nextWithReplacementsBase.disabledSkills.filter(
+      (name) => name.toLowerCase() !== skill.name.toLowerCase(),
+    );
+    if (skill.enabled === false) disabled.push(skill.name);
+    nextWithReplacementsBase.disabledSkills = disabled;
+  }
   const normalizedBackgroundActivity = normalizeBackgroundActivitySettings(
     nextWithReplacementsBase.backgroundActivity,
   );

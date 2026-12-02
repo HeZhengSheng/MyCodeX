@@ -1,3 +1,5 @@
+import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
+import { ThreadToolOverrides } from "@t3tools/contracts";
 import {
   composerFileAttachmentMimeType,
   composerImageDedupKey,
@@ -403,6 +405,8 @@ type LegacyPersistedComposerDraftStoreState = PersistedComposerDraftStoreState &
   LegacyStickyModelFields &
   LegacyV2StoreFields;
 
+const isThreadToolOverrides = Schema.is(ThreadToolOverrides);
+
 const PersistedDraftThreadState = Schema.Struct({
   threadId: ThreadId,
   environmentId: Schema.String,
@@ -422,6 +426,7 @@ const PersistedDraftThreadState = Schema.Struct({
     Schema.Struct({ url: Schema.String, branch: Schema.String }),
   ),
   worktreeRepositories: Schema.optionalKey(Schema.Array(Schema.String)),
+  toolOverrides: Schema.optionalKey(ThreadToolOverrides),
   promotedTo: Schema.optionalKey(
     Schema.NullOr(
       Schema.Struct({
@@ -527,6 +532,7 @@ export interface DraftSessionState {
    * until the user chooses, which leaves the choice to the server's default.
    */
   worktreeRepositories?: ReadonlyArray<string>;
+  toolOverrides?: ThreadToolOverrides;
   promotedTo?: ScopedThreadRef | null;
 }
 
@@ -637,6 +643,7 @@ interface ComposerDraftStoreState {
       loadBalancedEnvironmentId?: EnvironmentId | null;
       checkoutPullRequest?: DraftCheckoutPullRequest | null;
       worktreeRepositories?: ReadonlyArray<string> | null;
+      toolOverrides?: ThreadToolOverrides;
     },
   ) => void;
   clearProjectDraftThreadId: (projectRef: ScopedProjectRef) => void;
@@ -1803,6 +1810,9 @@ function createDraftThreadState(
     ...(!projectChanged && existingThread?.worktreeRepositories !== undefined
       ? { worktreeRepositories: existingThread.worktreeRepositories }
       : {}),
+    ...(!projectChanged && existingThread?.toolOverrides
+      ? { toolOverrides: existingThread.toolOverrides }
+      : {}),
     promotedTo: null,
   };
 }
@@ -1866,6 +1876,7 @@ function draftThreadsEqual(left: DraftThreadState | undefined, right: DraftThrea
     left.workspaceExplicit === right.workspaceExplicit &&
     checkoutPullRequestsEqual(left.checkoutPullRequest, right.checkoutPullRequest) &&
     worktreeRepositoriesEqual(left.worktreeRepositories, right.worktreeRepositories) &&
+    threadToolOverridesEqual(left.toolOverrides, right.toolOverrides) &&
     scopedThreadRefsEqual(left.promotedTo, right.promotedTo)
   );
 }
@@ -2040,6 +2051,9 @@ function normalizePersistedDraftThreads(
             ? { loadBalancedEnvironmentId: null }
             : {}),
         ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
+        ...(isThreadToolOverrides(candidateDraftThread.toolOverrides)
+          ? { toolOverrides: candidateDraftThread.toolOverrides }
+          : {}),
         ...(Array.isArray(candidateDraftThread.worktreeRepositories)
           ? {
               worktreeRepositories: candidateDraftThread.worktreeRepositories.filter(
@@ -2831,6 +2845,9 @@ function toHydratedDraftThreadState(
     ...(persistedDraftThread.checkoutPullRequest
       ? { checkoutPullRequest: persistedDraftThread.checkoutPullRequest }
       : {}),
+    ...(persistedDraftThread.toolOverrides
+      ? { toolOverrides: persistedDraftThread.toolOverrides }
+      : {}),
     ...(persistedDraftThread.worktreeRepositories
       ? { worktreeRepositories: persistedDraftThread.worktreeRepositories }
       : {}),
@@ -3098,6 +3115,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               options.checkoutPullRequest,
               projectChanged,
             );
+            const toolOverrides =
+              options.toolOverrides ?? (projectChanged ? undefined : existing.toolOverrides);
             const worktreeRepositories =
               options.worktreeRepositories === undefined
                 ? projectChanged
@@ -3132,6 +3151,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 : {}),
               ...(checkoutPullRequest ? { checkoutPullRequest } : {}),
               ...(worktreeRepositories ? { worktreeRepositories } : {}),
+              ...(toolOverrides ? { toolOverrides } : {}),
               promotedTo: existing.promotedTo ?? null,
             };
             const isUnchanged =
@@ -3156,6 +3176,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 nextDraftThread.worktreeRepositories,
                 existing.worktreeRepositories,
               ) &&
+              threadToolOverridesEqual(nextDraftThread.toolOverrides, existing.toolOverrides) &&
               scopedThreadRefsEqual(nextDraftThread.promotedTo, existing.promotedTo);
             if (isUnchanged) {
               return state;

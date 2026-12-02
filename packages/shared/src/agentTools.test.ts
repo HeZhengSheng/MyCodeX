@@ -31,6 +31,39 @@ const supabase: McpServerConfig = {
 };
 
 describe("project tools overrides", () => {
+  it("updates tools without replacing project settings or losing the server transport", () => {
+    const original = {
+      ...DEFAULT_SERVER_SETTINGS,
+      disabledSkills: ["Review"],
+      projectSettingsOverrides: {
+        [projectId]: { mcpServers: { supabase, linear }, defaultAutoPull: true },
+      },
+    };
+    const updated = applyServerSettingsPatch(original, {
+      agentTools: {
+        project: { id: projectId, mcpServers: { supabase: { enabled: false } } },
+        skill: { name: "review", enabled: true },
+      },
+    });
+    expect(updated.projectSettingsOverrides[projectId]).toEqual({
+      defaultAutoPull: true,
+      mcpServers: { supabase: { ...supabase, enabled: false }, linear },
+      disabledSkills: { review: false },
+    });
+    expect(resolveProjectSettings(updated, projectId).settings.disabledSkills).toEqual([]);
+    const reset = applyServerSettingsPatch(updated, {
+      agentTools: {
+        project: { id: projectId, mcpServers: { supabase: null } },
+        skill: { name: "REVIEW", enabled: null },
+      },
+    });
+    expect(reset.projectSettingsOverrides[projectId]).toEqual({
+      defaultAutoPull: true,
+      mcpServers: { linear },
+    });
+    expect(resolveProjectSettings(reset, projectId).settings.disabledSkills).toEqual(["Review"]);
+  });
+
   it("merges servers per name so environment servers still reach the project", () => {
     const projectSupabase: McpServerConfig = {
       enabled: true,

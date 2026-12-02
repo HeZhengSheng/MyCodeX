@@ -1,11 +1,16 @@
 # MCP servers and skills
 
-MX Code can add MCP servers to the agent sessions on an environment and hide skills from its
-agents. There's no settings page for this yet. Ask an agent to add a server: it asks you for any key
-in a private card, and MX Code keeps the key in its secret store, never in settings.json. You can also edit
-the environment's `<t3-home>/userdata/settings.json` (`~/.t3/userdata/settings.json` by default)
-yourself. MX Code reads the file as soon as it's saved. Agent sessions get the change when they
-next start.
+Open **Settings ? Agents ? MCP & Skills** to add or edit an MCP server, paste its JSON configuration,
+or switch tools on or off. Select an environment to set the default for its projects, or select a
+project to customize it. Mark a value as secret to keep it in MX Code's secret store.
+
+In the composer, type `/mcp` or `/tools` to manage tools for that conversation. Use
+`@mcp:server-name` to enable a configured server for the conversation when you send a message.
+Changes apply when the agent starts its next session.
+
+You can also ask an agent to add a server, or edit the environment's
+`<t3-home>/userdata/settings.json` (`~/.t3/userdata/settings.json` by default). MX Code reads
+the file as soon as it's saved.
 
 If the file isn't valid JSON or holds a value MX Code can't read, MX Code runs on default settings
 until the file is fixed. The server log says what it couldn't read.
@@ -35,8 +40,7 @@ for the desktop app too. A server that names a variable that isn't set is left o
 and the server log says which variable.
 
 A key an agent saved shows in the file as an empty value with `"valueRedacted": true`. Leave that
-line as it is to keep the key. Keys are stored under the server's name, so after renaming a server,
-ask an agent to set its keys again. MX Code never changes a value you write: a key typed into the
+line as it is to keep the key. Keys are stored under the server's name. Rename the server in Settings to keep its keys. MX Code never changes a value you write: a key typed into the
 file stays there in plain text and reaches the server as written.
 
 Most servers that sign in with OAuth need nothing more: the first agent session that uses one shows

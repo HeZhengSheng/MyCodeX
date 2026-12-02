@@ -1,3 +1,11 @@
+import { useAtomValue } from "@effect/atom-react";
+import { applyThreadToolOverrides, isSkillDisabled } from "@t3tools/shared/agentTools";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { serverEnvironment } from "../../state/server";
+import { threadEnvironment } from "../../state/threads";
+import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { ThreadToolsDialog } from "./ThreadToolsDialog";
 import { copySnapshot } from "./copySnapshot";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
@@ -1272,12 +1280,75 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerPreviewAnnotations.length === 0 &&
     composerReviewComments.length === 0;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsSettings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const draftToolOverrides = useComposerDraftStore((store) =>
+    draftId === null ? undefined : store.draftThreadsByThreadKey[draftId]?.toolOverrides,
+  );
+  const projectId = activeThread?.projectId ?? pullRequestProjectId;
+  const toolOverrides = routeKind === "server" ? activeThread?.toolOverrides : draftToolOverrides;
+  const projectTools =
+    toolsSettings === null ? null : resolveProjectSettings(toolsSettings, projectId).settings;
+  const effectiveTools =
+    projectTools === null ? null : applyThreadToolOverrides(projectTools, toolOverrides);
+  const enabledProviderSkills = selectedProviderSkills.filter(
+    (skill) => !isSkillDisabled(effectiveTools?.disabledSkills ?? [], skill.name),
+  );
+  const mcpServers = Object.entries(effectiveTools?.mcpServers ?? {}).map(([name, config]) => ({
+    name,
+    enabled: config.enabled,
+  }));
+  const toolList = useEnvironmentQuery(
+    toolsOpen
+      ? serverEnvironment.toolsList({
+          environmentId,
+          input:
+            routeKind === "server" && activeThreadId
+              ? { threadId: activeThreadId }
+              : projectId
+                ? { projectId }
+                : {},
+        })
+      : null,
+  );
+  const setToolOverrides = useOrchestrationCommand(threadEnvironment.setToolOverrides, {
+    reportFailure: false,
+  });
+  const toolsAvailable = activeThreadId !== null && toolsSettings !== null;
+  const toolDialog =
+    toolsOpen && toolsAvailable ? (
+      <ThreadToolsDialog
+        query={toolList}
+        overrides={toolOverrides}
+        writable={
+          props.canOperateThread && phase !== "running" && phase !== "connecting" && !isSendBusy
+        }
+        close={() => setToolsOpen(false)}
+        save={async (toolOverrides) => {
+          if (routeKind === "draft" && draftId !== null) {
+            useComposerDraftStore.getState().setDraftThreadContext(draftId, { toolOverrides });
+            return null;
+          }
+          const result = await setToolOverrides({
+            environmentId,
+            input: { threadId: activeThreadId, toolOverrides },
+          });
+          return result._tag === "Success"
+            ? null
+            : result._tag === "Failure"
+              ? formatEnvironmentQueryError(result.cause)
+              : gt("Changes could not be saved.");
+        }}
+      />
+    ) : null;
   const {
     items: composerMenuItems,
     isLoading: isComposerMenuLoading,
     emptyState: composerMenuEmptyState,
   } = useComposerMenuItems({
     composerTrigger,
+    mcpServers,
+    toolsAvailable,
     environmentId,
     linkedEnvironments,
     gitCwd,
@@ -1290,8 +1361,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     freshSessionAvailable: props.onFreshSession !== undefined,
     compactSlashCommandAvailable,
     selectedProvider,
-    selectedProviderSkills,
-    selectedProviderSlashCommands,
+    selectedProviderSkills: enabledProviderSkills,
+    selectedProviderSlashCommands: selectedProviderSlashCommands.filter(
+      (command) =>
+        !isSkillDisabled(effectiveTools?.disabledSkills ?? [], command.name) ||
+        !selectedProviderSkills.some(
+          (skill) => skill.name.toLowerCase() === command.name.toLowerCase(),
+        ),
+    ),
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
     workspaceSkillsScanning,
     questionAttachmentTarget,
@@ -2168,7 +2245,34 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       return;
     }
+    if (item.type === "mcp") {
+      const replacement = `@mcp:${item.name} `;
+      const end = extendReplacementRangeForTrailingSpace(
+        snapshot.value,
+        trigger.rangeEnd,
+        replacement,
+      );
+      if (
+        applyPromptReplacement(trigger.rangeStart, end, replacement, {
+          expectedText: snapshot.value.slice(trigger.rangeStart, end),
+        })
+      )
+        setComposerHighlightedItemId(null);
+      return;
+    }
     if (item.type === "slash-command") {
+      if (item.command === "mcp" || item.command === "tools") {
+        if (
+          applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
+            expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+            focusEditorAfterReplace: false,
+          })
+        ) {
+          setComposerHighlightedItemId(null);
+          setToolsOpen(true);
+        }
+        return;
+      }
       if (item.command === "model") {
         const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
           expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
@@ -2498,6 +2602,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event?.preventDefault();
       if (isSendBusy || environmentUnavailable !== null) return false;
       onResume();
+      return true;
+    }
+    if (
+      !activePendingProgress &&
+      !isEditingQueuedMessage &&
+      toolsAvailable &&
+      /^\/(mcp|tools)$/i.test(promptRef.current.trim()) &&
+      composerImages.length + composerFiles.length + composerDraft.persistedAttachments.length === 0
+    ) {
+      event?.preventDefault();
+      setPrompt("");
+      promptRef.current = "";
+      setToolsOpen(true);
       return true;
     }
     const submission = submitComposerDraft({
@@ -3904,6 +4021,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       data-chat-composer-form="true"
       {...threadContextDropTargetProps()}
     >
+      {toolDialog}
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
@@ -3980,7 +4098,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   {prompt.trim() ? (
                     <CollapsedComposerPromptPreview
                       prompt={prompt}
-                      skills={selectedProviderSkills}
+                      skills={enabledProviderSkills}
                       contextRecords={composerContextRecords}
                       theme={resolvedTheme}
                     />
@@ -4158,7 +4276,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     contextRecords={composerContextRecords}
                     buildContextClipboardFragment={buildContextClipboardFragmentStable}
                     importContextFragment={importContextFragmentStable}
-                    skills={selectedProviderSkills}
+                    skills={enabledProviderSkills}
                     className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}
                     onChange={onPromptChangeStable}
                     onCommandKeyDown={onComposerCommandKeyStable}

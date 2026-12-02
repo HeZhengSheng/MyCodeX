@@ -68,6 +68,7 @@ import {
   DisabledSkillsProjectOverride,
   McpServerConfig,
   McpServerName,
+  McpServerProjectOverride,
   McpServerProjectOverrides,
   McpServers,
 } from "./agentTools.ts";
@@ -2073,6 +2074,24 @@ export const ServerSettingsPatch = Schema.Struct({
    */
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  agentTools: Schema.optionalKey(
+    Schema.Struct({
+      skill: Schema.optionalKey(
+        Schema.Struct({
+          name: TrimmedNonEmptyString,
+          enabled: Schema.NullOr(Schema.Boolean),
+        }),
+      ),
+      project: Schema.optionalKey(
+        Schema.Struct({
+          id: ProjectId,
+          mcpServers: Schema.optionalKey(
+            Schema.Record(McpServerName, Schema.NullOr(McpServerProjectOverride)),
+          ),
+        }),
+      ),
+    }),
+  ),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
@@ -2115,6 +2134,13 @@ export function requiredScopesForServerSettingsPatch(
     } else {
       changesSettings = true;
     }
+  }
+  if (
+    Object.values(patch.agentTools?.project?.mcpServers ?? {}).some(
+      (server) => server === null || server.transport !== undefined,
+    )
+  ) {
+    changesProviders = true;
   }
   // A reference can name any secret the store holds; choosing where one goes is provider authority.
   if (containsSecretReference(patch)) changesProviders = true;

@@ -50,6 +50,13 @@ export type ComposerCommandItem =
     }
   | {
       id: string;
+      type: "mcp";
+      name: string;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
       type: "slash-command";
       command: ComposerSlashCommand;
       label: string;

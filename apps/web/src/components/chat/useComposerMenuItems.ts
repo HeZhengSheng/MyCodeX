@@ -65,6 +65,8 @@ const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<Pull
 /** Builds the @, /, $ and # suggestion lists, running the searches each trigger needs. */
 export function useComposerMenuItems({
   composerTrigger,
+  mcpServers = [],
+  toolsAvailable = false,
   environmentId,
   linkedEnvironments,
   gitCwd,
@@ -85,6 +87,8 @@ export function useComposerMenuItems({
   modelMentions,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
+  readonly mcpServers?: readonly { name: string; enabled: boolean }[];
+  readonly toolsAvailable?: boolean;
   readonly environmentId: EnvironmentId;
   readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
   readonly gitCwd: string | null;
@@ -235,6 +239,21 @@ export function useComposerMenuItems({
               messages,
             )
           : []),
+        ...(questionAttachmentTarget === null
+          ? mcpServers
+              .filter(({ name }) =>
+                name.includes(pathTriggerQuery.toLowerCase().replace(/^mcp:/, "")),
+              )
+              .map(({ name, enabled }) => ({
+                id: `mcp:${name}`,
+                type: "mcp" as const,
+                name,
+                label: `@mcp:${name}`,
+                description: enabled
+                  ? gt("MCP server enabled")
+                  : gt("Enable this MCP server when sending"),
+              }))
+          : []),
         ...matchComposerModelItems({
           instanceEntries: modelMentions.instanceEntries,
           modelOptionsByInstance: modelMentions.modelOptionsByInstance,
@@ -255,6 +274,13 @@ export function useComposerMenuItems({
     }
     if (composerTrigger.kind === "slash-command") {
       const builtInSlashCommandItems = [
+        ...(toolsAvailable ? (["mcp", "tools"] as const) : []).map((command) => ({
+          id: `slash:${command}`,
+          type: "slash-command" as const,
+          command,
+          label: `/${command}`,
+          description: gt("Manage MCP servers and skills for this conversation"),
+        })),
         {
           id: "slash:model",
           type: "slash-command",
@@ -323,7 +349,8 @@ export function useComposerMenuItems({
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
         (item) =>
           (item.command.name !== "compact" || compactSlashCommandAvailable) &&
-          (item.command.name !== "clear" || !freshSessionAvailable),
+          (item.command.name !== "clear" || !freshSessionAvailable) &&
+          (!toolsAvailable || (item.command.name !== "mcp" && item.command.name !== "tools")),
       );
       const slashCommandItems = slashCommandItemsForPromptPosition(
         [...builtInSlashCommandItems, ...visibleProviderSlashCommandItems, ...skillItems],

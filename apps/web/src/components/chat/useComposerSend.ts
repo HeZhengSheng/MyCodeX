@@ -1,3 +1,5 @@
+import { applyThreadToolOverrides, withThreadToolOverride } from "@t3tools/shared/agentTools";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -393,6 +395,9 @@ export function useComposerSend(input: ComposerSendInput) {
   const handleNewThread = useNewThreadHandler();
   const navigate = useNavigate();
   const clientSettingsHydrated = useClientSettingsHydrated();
+  const setToolOverrides = useOrchestrationCommand(threadEnvironment.setToolOverrides, {
+    reportFailure: false,
+  });
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
@@ -1151,6 +1156,43 @@ export function useComposerSend(input: ComposerSendInput) {
     );
     const messageIdForSend = newMessageId();
     const messageCreatedAt = new Date().toISOString();
+    const configuredSettings = readEnvironmentPresentation(environmentId)?.serverConfig?.settings;
+    const projectTools =
+      configuredSettings === undefined
+        ? null
+        : resolveProjectSettings(configuredSettings, activeProject.id).settings;
+    const priorToolOverrides = isServerThread
+      ? activeThread.toolOverrides
+      : draftId === null
+        ? undefined
+        : useComposerDraftStore.getState().getDraftSession(draftId)?.toolOverrides;
+    let toolOverrides = priorToolOverrides;
+    const effectiveTools =
+      projectTools === null ? null : applyThreadToolOverrides(projectTools, priorToolOverrides);
+    for (const [, name] of (messageTextForSend ?? "").matchAll(
+      /(?:^|\s)@mcp:([a-z][a-z0-9_-]{0,47})(?=$|[\s.,!?])/g,
+    )) {
+      if (name !== undefined && effectiveTools?.mcpServers[name]?.enabled === false) {
+        toolOverrides = withThreadToolOverride(
+          toolOverrides,
+          "mcpServers",
+          name,
+          true,
+          projectTools?.mcpServers[name]?.enabled === true,
+        );
+      }
+    }
+    if (
+      isServerThread &&
+      toolOverrides !== priorToolOverrides &&
+      (phase === "running" || phase === "connecting" || sendQueuesBehindSetup)
+    ) {
+      setThreadError(
+        threadIdForSend,
+        m(msg("Wait for the current turn to finish before enabling an MCP server.")),
+      );
+      return;
+    }
     const outgoingMessageText = formatOutgoingPrompt({
       provider: ctxSelectedProvider,
       model: ctxSelectedModel,
@@ -1456,6 +1498,7 @@ export function useComposerSend(input: ComposerSendInput) {
         branch: activeThreadBranch!,
         selections: multipleModelSelections,
         targets: multipleTargets,
+        toolOverrides,
         sendSnapshot,
         createdAt: messageCreatedAt,
         attachmentsPromise: turnAttachmentsPromise,
@@ -1533,6 +1576,13 @@ export function useComposerSend(input: ComposerSendInput) {
 
     let failure: AtomCommandResult<unknown, unknown> | null = null;
 
+    if (isServerThread && toolOverrides !== undefined && toolOverrides !== priorToolOverrides) {
+      const result = await setToolOverrides({
+        environmentId,
+        input: { threadId: threadIdForSend, toolOverrides },
+      });
+      if (result._tag === "Failure") failure = result;
+    }
     if (failure === null && isServerThread) {
       const settingsResult = await persistThreadSettingsForNextTurn({
         threadId: threadIdForSend,
@@ -1599,6 +1649,7 @@ export function useComposerSend(input: ComposerSendInput) {
                       branch: activeThreadBranch,
                       worktreePath: activeThread.worktreePath,
                       createdAt: activeThread.createdAt,
+                      ...(toolOverrides === undefined ? {} : { toolOverrides }),
                     },
                   }
                 : {}),
