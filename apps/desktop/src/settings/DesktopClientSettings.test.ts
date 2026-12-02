@@ -38,7 +38,6 @@ const clientSettings: ClientSettings = {
   diffFilesCollapsed: true,
   diffIgnoreWhitespace: true,
   diffLayout: "stacked",
-  environmentIdentificationMode: "artwork",
   favorites: [],
   fontFamilyCode: "",
   fontFamilyComposer: "",
@@ -253,7 +252,8 @@ describe("DesktopClientSettings", () => {
           environment.clientSettingsPath,
           `{
             "settings": {
-              "timestampFormat": "12-hour"
+              "timestampFormat": "12-hour",
+              "environmentIdentificationMode": "nightly-artwork"
             }
           }\n`,
         );
@@ -262,6 +262,7 @@ describe("DesktopClientSettings", () => {
         assert.isTrue(Option.isSome(persisted));
         if (Option.isSome(persisted)) {
           assert.equal(persisted.value.timestampFormat, "12-hour");
+          assert.notProperty(persisted.value, "environmentIdentificationMode");
         }
       }),
     ),
