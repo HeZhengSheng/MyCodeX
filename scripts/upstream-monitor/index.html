@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>上游更新 · MX Code</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" type="module"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <span class="brand-icon" aria-hidden="true">MX</span><span>MX Code</span>
+        </div>
+        <span class="topbar-divider" aria-hidden="true"></span>
+        <span class="topbar-label">上游监测</span>
+        <a
+          class="repo-link"
+          href="https://github.com/pingdotgg/t3code"
+          target="_blank"
+          rel="noopener noreferrer"
+          >pingdotgg/t3code <span aria-hidden="true">↗</span></a
+        >
+      </div>
+    </header>
+
+    <main>
+      <section class="heading" aria-labelledby="page-title">
+        <div>
+          <h1 id="page-title">T3 Code 上游更新</h1>
+          <p>从 MyCodeX 初始源码的上游基线开始，逐条查看提交改了什么。</p>
+        </div>
+        <button id="refresh" class="button primary" type="button">检查更新</button>
+      </section>
+
+      <section class="overview" aria-label="监测范围">
+        <div>
+          <span class="metric-label">基线提交</span
+          ><a
+            class="metric-value mono"
+            id="baseline"
+            href="https://github.com/pingdotgg/t3code/commit/179e6c3e518662488f01df22ce6d9fbaf7941a40"
+            target="_blank"
+            rel="noopener noreferrer"
+            >179e6c3e ↗</a
+          ><span id="baseline-time" class="metric-note">按初始源码匹配</span>
+        </div>
+        <div>
+          <span class="metric-label">上游提交</span><span class="metric-value" id="total">—</span
+          ><span class="metric-note">main 分支 · 基线之后</span>
+        </div>
+        <div>
+          <span class="metric-label">最近检查</span><span class="metric-value" id="checked">—</span
+          ><span class="metric-note" id="interval">监测服务运行时每 10 分钟拉取</span>
+        </div>
+      </section>
+
+      <section class="timeline" aria-labelledby="timeline-title">
+        <div class="timeline-header">
+          <div class="timeline-heading">
+            <h2 id="timeline-title">提交时间线</h2>
+            <p>北京时间 · 展开记录可核对实际代码增删</p>
+          </div>
+          <div class="controls">
+            <label class="visually-hidden" for="query">搜索提交</label>
+            <input id="query" type="search" placeholder="搜索标题、作者或提交号" maxlength="160" />
+            <label class="visually-hidden" for="order">提交排序</label>
+            <select id="order">
+              <option value="oldest">最早优先</option>
+              <option value="newest">最新优先</option>
+            </select>
+          </div>
+        </div>
+        <p id="status" class="status" role="status" aria-live="polite">正在读取上游提交…</p>
+        <div id="commits"></div>
+        <nav id="pagination" class="pagination" aria-label="提交分页" hidden>
+          <span id="items-count"></span>
+          <div>
+            <button id="previous" class="button" type="button">上一页</button><span id="page"></span
+            ><button id="next" class="button" type="button">下一页</button>
+          </div>
+        </nav>
+      </section>
+    </main>
+  </body>
+</html>
