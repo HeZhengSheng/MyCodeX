@@ -37,13 +37,13 @@ MX Code 不绑定单一模型或厂商，只要本地安装并登录好对应工
 - **支持远程访问**：以同一套 Node WebSocket 服务端为核心，支持桌面端（Electron）、Web 端协同工作，并支持局域网、SSH 或 Tailscale 等远程连接方式。
 - **去遥测、本地可控**：移除了外发遥测埋点与中继追踪请求，代码完全开放可审计。
 
-### 内置浏览器自动化（Computer Use 能力与边界）
+### AI 操作电脑与浏览器（现状与边界）
 
-MX Code 已内置面向上下文开发的网页自动化能力，同时清晰界定其与 Codex / Antigravity 桌面端自带 Computer Use 的差异：
+简单来说：**MX Code 已经能让 AI 直接操作内置浏览器，但还做不到像 Codex / Antigravity 桌面端那样控制整个电脑或无缝接手登录。**
 
-- **已具备的内置浏览器自动化能力**：代理可通过内置 `preview_*` 工具打开标签页、导航网址或本地/远端开发端口、点击、输入、拖拽、滚动、读取无障碍树（accessibility snapshot）与截图、执行页面脚本并录制操作过程；界面支持浮动预览、代理实时操作光标与**接管控制 / 释放控制**人工交接（详见 [内置浏览器指南](./docs/user/browser.md)），并支持多套隔离的浏览器配置（Profile）及一次性导入其他浏览器的已登录 Cookie（详见 [导入浏览器会话](./docs/user/browser-import.md)）。
-- **操作范围聚焦内置浏览器**：目前主要在 MX Code 内置预览浏览器中完成网页操作，暂不提供类似 Codex `@Computer` 针对任意 Windows 原生桌面应用的通用前台控制，也不内置后台接管普通 Chrome 已登录标签页的专用扩展链路（若在 Codex 会话中使用 OpenAI Chrome 扩展，需按 [Codex 指南](./docs/user/providers-codex.md#openai-chrome-extension) 另行建立浏览器连接）。
-- **会话复用与登录交接方式**：内置浏览器使用独立 Profile，Windows 端 Cookie 导入目前支持 Firefox、Zen 与 Helium（采用应用绑定加密的 Chromium 浏览器无法直接导入）。遇到登录或人机校验时，需通过**接管控制 / 释放控制**手动暂停并交还代理继续执行，暂不支持像 Antigravity 内置浏览器那样自动识别登录暂停并在原标签页登录后自动接续。
+- **现在能做什么**：AI 可以在 MX Code 的[内置浏览器](./docs/user/browser.md)里自动打开网页、点击、输入、滚动、截图和录屏，界面上也能看到它的实时光标；需要人工插手时，点击**接管控制**自己操作完，再点**释放控制**交还给 AI。
+- **和 Codex 桌面端的差距**：目前 AI 主要只能操作这个内置浏览器，还不能像 Codex 那样直接操作电脑上的其他桌面软件，也没有自带 Chrome 插件去后台操作你平时已经登录好的 Chrome 标签页。
+- **和 Antigravity 桌面端的差距**：内置浏览器用的是独立账号环境，Windows 上平时使用的 Chrome 登录状态没法直接导进来（目前支持从 Firefox、Zen、Helium [导入 Cookie](./docs/user/browser-import.md)）；遇到需要登录的网页时，也需要你手动点**接管控制**去登录，不会像 Antigravity 那样自动暂停等你登完再继续。
 
 ## 安装与使用
 
