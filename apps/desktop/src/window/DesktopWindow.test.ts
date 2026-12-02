@@ -1,7 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
-import { DesktopSnapShotId } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, DesktopSnapShotId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -46,6 +46,7 @@ import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts"
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
+import * as ElectronTray from "../electron/ElectronTray.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
@@ -117,6 +118,7 @@ function makeFakeBrowserWindow() {
 
   const window = {
     close: vi.fn(),
+    hide: vi.fn(),
     focus: vi.fn(),
     getBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
     getNormalBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
@@ -147,6 +149,7 @@ function makeFakeBrowserWindow() {
 
   return {
     window: window as unknown as Electron.BrowserWindow,
+    hide: window.hide,
     getBounds: window.getBounds,
     getNormalBounds: window.getNormalBounds,
     isDestroyed: window.isDestroyed,
@@ -174,12 +177,16 @@ function makeFakeBrowserWindow() {
   };
 }
 
-const layerDesktopClientSettings = Layer.mock(DesktopClientSettings.DesktopClientSettings)({
-  get: Effect.succeedNone,
+const layerDesktopClientSettings = DesktopClientSettings.layerTest();
+const layerNoTray = Layer.mock(ElectronTray.ElectronTray, {
+  isAvailable: () => false,
+  setWindowVisible: () => {},
+  onWindowVisibilityChange: () => () => {},
 });
 
 const layerElectronApp = Layer.mock(ElectronApp.ElectronApp)({
   quit: Effect.void,
+  preferredSystemLanguages: Effect.succeed(["en-US"]),
 });
 
 const layerDesktopAssets = Layer.succeed(DesktopAssets.DesktopAssets, {
@@ -266,11 +273,17 @@ function layerTest(input: {
   }>;
   readonly primaryPasteEnabled?: boolean;
   readonly previewPasskeyBridgeEnabled?: boolean;
+  readonly tray?: { readonly showHint: Effect.Effect<void>; readonly startMinimized: boolean };
 }) {
   let desktopSettings = input.desktopSettings ?? DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS;
   const layerDesktopAppSettings = Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
     get: Effect.sync(() => desktopSettings),
     load: Effect.sync(() => desktopSettings),
+    markTrayMinimizeHintShown: Effect.sync(() => {
+      const changed = !desktopSettings.trayMinimizeHintShown;
+      desktopSettings = { ...desktopSettings, trayMinimizeHintShown: true };
+      return { settings: desktopSettings, changed };
+    }),
     setMainWindowBounds: (bounds, isMaximized) =>
       Effect.gen(function* () {
         if (input.beforeMainWindowBoundsUpdate) {
@@ -336,7 +349,7 @@ function layerTest(input: {
   } satisfies ElectronWindow.ElectronWindow["Service"]);
 
   return DesktopWindow.layer.pipe(
-    Layer.provide(
+    Layer.provideMerge(
       Layer.mergeAll(
         layerDesktopAssets,
         Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
@@ -348,7 +361,22 @@ function layerTest(input: {
           ? layerDesktopEnvironment
           : layerDesktopEnvironmentFor(input.platform),
         layerDesktopAppSettings,
-        layerDesktopClientSettings,
+        input.tray
+          ? DesktopClientSettings.layerTest(
+              Option.some({
+                ...DEFAULT_CLIENT_SETTINGS,
+                startMinimizedToTray: input.tray.startMinimized,
+              }),
+            )
+          : layerDesktopClientSettings,
+        input.tray
+          ? Layer.mock(ElectronTray.ElectronTray, {
+              isAvailable: () => true,
+              setWindowVisible: () => {},
+              onWindowVisibilityChange: () => () => {},
+              showHint: () => input.tray!.showHint,
+            })
+          : layerNoTray,
         layerDesktopServerExposure,
         DesktopState.layer,
         layerElectronApp,
@@ -390,7 +418,6 @@ function layerTest(input: {
         }),
       ),
     ),
-    Layer.merge(DesktopState.layer),
   );
 }
 
@@ -472,6 +499,7 @@ const makeSplashScenario = (createOutcomes: readonly (Electron.BrowserWindow | n
           layerDesktopEnvironment,
           DesktopAppSettings.layerTest(),
           layerDesktopClientSettings,
+          layerNoTray,
           layerDesktopServerExposure,
           DesktopState.layer,
           layerElectronApp,
@@ -968,6 +996,98 @@ describe("DesktopWindow", () => {
         ),
       );
     }),
+  );
+
+  it.effect(
+    "hides a main window once per close and lets quit or a disabled preference close it",
+    () =>
+      Effect.gen(function* () {
+        const fake = makeFakeBrowserWindow();
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const createCount = yield* Ref.make(0);
+        const hint = yield* Deferred.make<void>();
+        const showHint = vi.fn();
+        yield* Effect.gen(function* () {
+          const windows = yield* DesktopWindow.DesktopWindow;
+          const state = yield* DesktopState.DesktopState;
+          const settings = yield* DesktopClientSettings.DesktopClientSettings;
+          const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
+          yield* windows.ensureMain;
+          const preventDefault = vi.fn();
+          const close = fake.windowListeners.get("close")!;
+          close({ preventDefault });
+          close({ preventDefault });
+          yield* Deferred.await(hint);
+          assert.equal(preventDefault.mock.calls.length, 2);
+          assert.equal(fake.hide.mock.calls.length, 2);
+          assert.equal(showHint.mock.calls.length, 1);
+          assert.isTrue((yield* desktopSettings.get).trayMinimizeHintShown);
+          assert.strictEqual(yield* windows.ensureMain, fake.window);
+
+          yield* settings.set({ ...DEFAULT_CLIENT_SETTINGS, closeToTray: false });
+          close({ preventDefault });
+          yield* settings.set(DEFAULT_CLIENT_SETTINGS);
+          yield* Ref.set(state.quitting, true);
+          close({ preventDefault });
+          assert.equal(preventDefault.mock.calls.length, 2);
+          assert.equal(fake.hide.mock.calls.length, 2);
+        }).pipe(
+          Effect.provide(
+            layerTest({
+              window: fake.window,
+              createCount,
+              mainWindow,
+              platform: "win32",
+              tray: {
+                startMinimized: false,
+                showHint: Effect.sync(showHint).pipe(
+                  Effect.andThen(Deferred.succeed(hint, undefined)),
+                ),
+              },
+            }),
+          ),
+        );
+      }),
+  );
+
+  it.effect(
+    "starts in the tray and restores the saved maximized state on the first activation",
+    () =>
+      Effect.gen(function* () {
+        const fake = makeFakeBrowserWindow();
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const createCount = yield* Ref.make(0);
+        const reveal = vi.fn();
+        yield* Effect.gen(function* () {
+          const windows = yield* DesktopWindow.DesktopWindow;
+          yield* windows.showConnectingSplash;
+          assert.equal(yield* Ref.get(createCount), 0);
+          yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          fake.windowListeners.get("ready-to-show")!();
+          assert.equal(fake.openDevTools.mock.calls.length, 0);
+          assert.equal(fake.maximize.mock.calls.length, 0);
+          assert.equal(reveal.mock.calls.length, 0);
+          yield* windows.activate;
+          assert.equal(fake.maximize.mock.calls.length, 1);
+          assert.deepEqual(reveal.mock.calls, [[fake.window]]);
+          assert.equal(yield* Ref.get(createCount), 1);
+        }).pipe(
+          Effect.provide(
+            layerTest({
+              window: fake.window,
+              createCount,
+              mainWindow,
+              onReveal: reveal,
+              platform: "win32",
+              tray: { startMinimized: true, showHint: Effect.void },
+              desktopSettings: {
+                ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+                mainWindowMaximized: true,
+              },
+            }),
+          ),
+        );
+      }),
   );
 
   it.effect("recreates main for Settings when only an unregistered popup survives", () =>

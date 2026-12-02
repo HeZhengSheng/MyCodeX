@@ -504,6 +504,7 @@ const layerTest = (
           DesktopClientSettings.DesktopClientSettings,
           DesktopClientSettings.DesktopClientSettings.of({
             get: settingsGet,
+            trayPreferences: () => DEFAULT_CLIENT_SETTINGS,
             set: () => Effect.void,
           }),
         ),

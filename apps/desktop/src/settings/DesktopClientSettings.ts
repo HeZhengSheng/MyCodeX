@@ -1,4 +1,8 @@
-import { ClientSettingsSchema, type ClientSettings } from "@t3tools/contracts";
+import {
+  ClientSettingsSchema,
+  DEFAULT_CLIENT_SETTINGS,
+  type ClientSettings,
+} from "@t3tools/contracts";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import * as Context from "effect/Context";
@@ -10,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Ref from "effect/Ref";
+import * as Semaphore from "effect/Semaphore";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 
@@ -66,6 +71,7 @@ export class DesktopClientSettings extends Context.Service<
   DesktopClientSettings,
   {
     readonly get: Effect.Effect<Option.Option<ClientSettings>, DesktopClientSettingsReadError>;
+    readonly trayPreferences: () => Pick<ClientSettings, "closeToTray" | "startMinimizedToTray">;
     readonly set: (
       settings: ClientSettings,
     ) => Effect.Effect<void, DesktopClientSettingsWriteError>;
@@ -191,23 +197,44 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
+  const mutex = yield* Semaphore.make(1);
+  let trayPreferences = DEFAULT_CLIENT_SETTINGS;
 
   return DesktopClientSettings.of({
     get: readClientSettings(fileSystem, environment.clientSettingsPath).pipe(
+      Effect.tap((settings) =>
+        Effect.sync(() => {
+          trayPreferences = Option.getOrElse(settings, () => DEFAULT_CLIENT_SETTINGS);
+        }),
+      ),
+      mutex.withPermits(1),
       Effect.withSpan("desktop.clientSettings.get"),
     ),
-    set: Effect.fn("desktop.clientSettings.set")(function (settings) {
-      return random.uuidV4().pipe(
-        Effect.map((uuid) => uuid.replace(/-/g, "")),
-        Effect.flatMap((suffix) =>
-          writeClientSettings({
-            fileSystem,
-            path,
-            settingsPath: environment.clientSettingsPath,
-            settings,
-            suffix,
-          }),
-        ),
+    trayPreferences: () => trayPreferences,
+    set: Effect.fn("desktop.clientSettings.set")(function* (settings) {
+      yield* mutex.withPermits(1)(
+        Effect.gen(function* () {
+          const previous = trayPreferences;
+          // The Electron close listener must see the new choice synchronously, even during the write.
+          trayPreferences = settings;
+          yield* random.uuidV4().pipe(
+            Effect.map((uuid) => uuid.replace(/-/g, "")),
+            Effect.flatMap((suffix) =>
+              writeClientSettings({
+                fileSystem,
+                path,
+                settingsPath: environment.clientSettingsPath,
+                settings,
+                suffix,
+              }),
+            ),
+            Effect.onExit((exit) =>
+              Effect.sync(() => {
+                if (exit._tag === "Failure") trayPreferences = previous;
+              }),
+            ),
+          );
+        }),
       );
     }),
   });
@@ -222,6 +249,8 @@ export const layerTest = (initialSettings: Option.Option<ClientSettings> = Optio
       const settingsRef = yield* Ref.make(initialSettings);
       return DesktopClientSettings.of({
         get: Ref.get(settingsRef),
+        trayPreferences: () =>
+          Option.getOrElse(Ref.getUnsafe(settingsRef), () => DEFAULT_CLIENT_SETTINGS),
         set: Effect.fn("DesktopClientSettings.set")(function (settings) {
           return Ref.set(settingsRef, Option.some(settings));
         }),

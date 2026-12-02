@@ -28,6 +28,7 @@ import * as ElectronMenu from "../electron/ElectronMenu.ts";
 import { getDesktopOrigin, getDesktopUrl } from "../electron/ElectronProtocol.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
+import * as ElectronTray from "../electron/ElectronTray.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
   MENU_ACTION_CHANNEL,
@@ -401,6 +402,7 @@ export const make = Effect.gen(function* () {
   const electronMenu = yield* ElectronMenu.ElectronMenu;
   const electronShell = yield* ElectronShell.ElectronShell;
   const electronTheme = yield* ElectronTheme.ElectronTheme;
+  const electronTray = yield* ElectronTray.ElectronTray;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const previewManager = yield* PreviewManager.PreviewManager;
   const previewPasskeys = yield* PreviewPasskeys.PreviewPasskeys;
@@ -417,9 +419,18 @@ export const make = Effect.gen(function* () {
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
   const mainWindowMutex = yield* Semaphore.make(1);
+  let startupRevealDecided = false;
+  let trayHintRequested = false;
+  const shouldStartInTray = () =>
+    !startupRevealDecided &&
+    electronTray.isAvailable() &&
+    clientSettings.trayPreferences().startMinimizedToTray;
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
-    Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)),
+    Effect.suspend(() => {
+      startupRevealDecided = true;
+      return pendingMainReveals.get(window) ?? electronWindow.reveal(window);
+    }),
   );
   let flushMainWindowBounds: Effect.Effect<void> = Effect.void;
   let remoteRequestHeaderOwner: Electron.BrowserWindow | null = null;
@@ -895,9 +906,39 @@ export const make = Effect.gen(function* () {
     window.on("move", scheduleBoundsPersist);
     window.on("maximize", scheduleBoundsPersist);
     window.on("unmaximize", scheduleBoundsPersist);
-    window.on("close", () => {
+    window.on("close", (event) => {
+      const shouldHide =
+        electronTray.isAvailable() &&
+        !Ref.getUnsafe(desktopState.quitting) &&
+        clientSettings.trayPreferences().closeToTray;
+      if (shouldHide) event.preventDefault();
       runFork(flushBoundsPersist);
+      if (!shouldHide) return;
+      window.hide();
+      if (trayHintRequested || persistedSettings.trayMinimizeHintShown) return;
+      trayHintRequested = true;
+      runFork(
+        desktopSettings.markTrayMinimizeHintShown.pipe(
+          Effect.catch((error) =>
+            logWindowWarning("failed to save the tray hint state", { error }),
+          ),
+          Effect.andThen(
+            electronTray.showHint({
+              title: environment.displayName,
+              body: m(msg("MX Code is still running. Select its system tray icon to reopen it.")),
+            }),
+          ),
+        ),
+      );
     });
+    if (electronTray.isAvailable()) {
+      const syncTrayVisibility = () =>
+        electronTray.setWindowVisible(window.isVisible() && !window.isMinimized());
+      window.on("show", syncTrayVisibility);
+      window.on("hide", syncTrayVisibility);
+      window.on("minimize", () => electronTray.setWindowVisible(false));
+      window.on("restore", syncTrayVisibility);
+    }
 
     if (environment.platform === "darwin") {
       // Mouse drivers can deliver Back/Forward as macOS swipe gestures instead of buttons.
@@ -1061,7 +1102,6 @@ export const make = Effect.gen(function* () {
         return;
       firstRevealComplete = true;
       pendingMainReveals.delete(window);
-      window.webContents.setBackgroundThrottling(true);
       if (persistedSettings.mainWindowMaximized) window.maximize();
       yield* electronWindow.reveal(window);
       yield* dismissConnectingSplash;
@@ -1069,7 +1109,11 @@ export const make = Effect.gen(function* () {
     pendingMainReveals.set(window, revealWhenReady);
     bindFirstRevealTrigger(revealSubscribers, () => {
       rendererReady = true;
-      void runPromise(revealWhenReady);
+      if (window.isDestroyed()) return;
+      window.webContents.setBackgroundThrottling(true);
+      const startInTray = shouldStartInTray();
+      startupRevealDecided = true;
+      void runPromise(startInTray ? dismissConnectingSplash : revealWhenReady);
     });
 
     // Desktop IPC only answers the main window, so register it before its renderer can call in.
@@ -1088,11 +1132,12 @@ export const make = Effect.gen(function* () {
       },
     );
     loadApplication();
-    if (environment.isDevelopment) {
+    if (environment.isDevelopment && !shouldStartInTray()) {
       window.webContents.openDevTools({ mode: "detach" });
     }
 
     window.on("closed", () => {
+      electronTray.setWindowVisible(false);
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();
       clearBoundsPersist();
@@ -1148,7 +1193,7 @@ export const make = Effect.gen(function* () {
   }).pipe(Effect.withSpan("desktop.window.createMainIfBackendReady"));
 
   const showConnectingSplash = Effect.gen(function* () {
-    if (yield* Ref.get(desktopState.quitting)) return;
+    if (shouldStartInTray() || (yield* Ref.get(desktopState.quitting))) return;
     const existingSplash = yield* Ref.get(splashWindowRef);
     if (Option.isSome(existingSplash)) return;
     const existingWindow = yield* electronWindow.currentMainOrFirst;
@@ -1255,6 +1300,8 @@ export const make = Effect.gen(function* () {
     }),
     activate: Effect.gen(function* () {
       if (yield* Ref.get(desktopState.quitting)) return;
+      const wasStartingInTray = shouldStartInTray();
+      startupRevealDecided = true;
       const existingWindow = yield* currentMainWindow;
       if (Option.isSome(existingWindow)) {
         yield* revealMain(existingWindow.value);
@@ -1271,6 +1318,7 @@ export const make = Effect.gen(function* () {
           yield* electronWindow.reveal(splash.value);
           return;
         }
+        if (wasStartingInTray && (yield* waitingForBackend)) yield* showConnectingSplash;
       }
       yield* createMainIfBackendReady;
     }).pipe(Effect.withSpan("desktop.window.activate")),

@@ -39,6 +39,7 @@ import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
 import { AboutVersionTitle } from "./AboutVersionTitle";
 import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
+import { DesktopStartupSettingsRows } from "./DesktopStartupSettingsRows";
 import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
 import {
   canCheckForUpdate,
@@ -80,7 +81,7 @@ import {
 } from "../../modelSelection";
 import { useTextGenerationTargets } from "../../textGenerators";
 import { ensureLocalApi, readLocalApi } from "../../localApi";
-import { isMacPlatform } from "../../lib/utils";
+import { isDesktopTrayPlatform, isMacPlatform } from "../../lib/utils";
 import {
   useEnvironmentProviders,
   useEnvironments,
@@ -642,6 +643,12 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt("Delete confirmation")]
       : []),
     ...(settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? [gt("Quit shortcut")] : []),
+    ...(settings.closeToTray !== DEFAULT_UNIFIED_SETTINGS.closeToTray
+      ? [gt("Close to system tray")]
+      : []),
+    ...(settings.startMinimizedToTray !== DEFAULT_UNIFIED_SETTINGS.startMinimizedToTray
+      ? [gt("Start minimized to system tray")]
+      : []),
     ...(isTextGenerationModelDirty ? [gt("Text generation model")] : []),
     ...(settings.threadTitleInstructions !== DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions
       ? [gt("Thread title instructions")]
@@ -757,6 +764,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
       confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
       confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,
+      closeToTray: DEFAULT_UNIFIED_SETTINGS.closeToTray,
+      startMinimizedToTray: DEFAULT_UNIFIED_SETTINGS.startMinimizedToTray,
       textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
       threadTitleInstructions: DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
       fontFamilySans: DEFAULT_UNIFIED_SETTINGS.fontFamilySans,
@@ -1127,6 +1136,9 @@ export function GeneralSettingsPanel() {
               </Select>
             }
           />
+        ) : null}
+        {isElectron && isDesktopTrayPlatform(navigator.platform) ? (
+          <DesktopStartupSettingsRows />
         ) : null}
       </SettingsSection>
 

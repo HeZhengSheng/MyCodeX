@@ -130,5 +130,8 @@
   "d8d5fbd2529b6bd3": "macOS zablokował MX Code możliwość korzystania z kamery i mikrofonu",
   "65dff766a75b43d5": "macOS zablokował MX Code możliwość korzystania z mikrofonu",
   "39e3d7326db9af25": "macOS zablokował MX Code możliwość korzystania z kamery",
-  "fb7c135eaced773b": "Zezwól MX Code w Ustawieniach systemowych › Prywatność i ochrona, a następnie uruchom MX Code ponownie."
+  "fb7c135eaced773b": "Zezwól MX Code w Ustawieniach systemowych › Prywatność i ochrona, a następnie uruchom MX Code ponownie.",
+  "a4115a76378631f2": "Hide to system tray",
+  "7fba2829db0e6b71": "Open {appName}",
+  "25a49baf1fa247ad": "MX Code is still running. Select its system tray icon to reopen it."
 }

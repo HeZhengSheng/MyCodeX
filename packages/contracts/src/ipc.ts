@@ -358,6 +358,13 @@ export const DesktopCliCommandStateSchema = Schema.Struct({
 });
 export type DesktopCliCommandState = typeof DesktopCliCommandStateSchema.Type;
 
+export const DesktopAutoStartStateSchema = Schema.Struct({
+  supported: Schema.Boolean,
+  enabled: Schema.Boolean,
+  reason: Schema.optionalKey(Schema.Literals(["unsupported-platform", "unpackaged"])),
+});
+export type DesktopAutoStartState = typeof DesktopAutoStartStateSchema.Type;
+
 export interface DesktopUpdateActionResult {
   accepted: boolean;
   completed: boolean;
@@ -1249,6 +1256,10 @@ export interface DesktopBridge {
     install: () => Promise<DesktopCliCommandState>;
     uninstall: () => Promise<DesktopCliCommandState>;
     addToPath: () => Promise<DesktopCliCommandState>;
+  };
+  autoStart: {
+    getState: () => Promise<DesktopAutoStartState>;
+    setEnabled: (enabled: boolean) => Promise<DesktopAutoStartState>;
   };
   webLinks: {
     setReady: (ready: boolean) => Promise<void>;

@@ -13275,5 +13275,18 @@
   "fe58cbefbe807434": "Tente novamente ou remova os uploads de arquivos que falharam antes de guardar este prompt",
   "9a2cdf78f681ac6a": "Cyber Access",
   "e7ab87401d92763d": "Standard",
-  "9520e92c2fdeabab": "Even faster, more expensive"
+  "9520e92c2fdeabab": "Even faster, more expensive",
+  "8743018e2692ae8b": "Keep MX Code running in the background when you close the main window.",
+  "88ef1f5d746e4853": "Keep the main window hidden until you open MX Code from the tray.",
+  "cca5ee867d894c3f": "Could not change launch at login.",
+  "a4dc003f681c2a91": "Could not read the system startup setting.",
+  "213c58a9219293e0": "Available in installed builds of MX Code.",
+  "68ae1f714665d1fa": "Open MX Code automatically when you sign in to this computer.",
+  "04a46a486a32538a": "Reset {setting} to default",
+  "101902c85fd6a37a": "Launch at login",
+  "dd2e0c88ac9c9641": "Close to system tray",
+  "d85478189912e4e9": "Start minimized to system tray",
+  "c4d21cefc1f8c72d": "tray close minimize background notification area",
+  "fcc7d8fa0ff8b7b7": "tray startup minimize background",
+  "2e9473b2c3c45669": "autostart startup boot login"
 }

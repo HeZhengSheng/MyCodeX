@@ -1,6 +1,11 @@
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
-import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
+import {
+  isDesktopTrayPlatform,
+  isMacPlatform,
+  isWindowsPlatform,
+  normalizeSearchText,
+} from "~/lib/utils";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
@@ -58,6 +63,7 @@ export interface SettingsSearchItem {
   readonly searchTerms?: ReadonlyArray<string>;
   readonly scope?: SettingsSearchScope;
   readonly desktopOnly?: boolean;
+  readonly trayPlatformOnly?: boolean;
   readonly macOnly?: boolean;
   readonly windowsOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
@@ -967,6 +973,30 @@ export const SETTINGS_SEARCH_ITEMS = [
     desktopOnly: true,
   },
   {
+    id: "close-to-tray",
+    title: msg("Close to system tray"),
+    to: "/settings/general",
+    searchTerms: [msg("tray close minimize background notification area")],
+    desktopOnly: true,
+    trayPlatformOnly: true,
+  },
+  {
+    id: "start-minimized-to-tray",
+    title: msg("Start minimized to system tray"),
+    to: "/settings/general",
+    searchTerms: [msg("tray startup minimize background")],
+    desktopOnly: true,
+    trayPlatformOnly: true,
+  },
+  {
+    id: "launch-at-login",
+    title: msg("Launch at login"),
+    to: "/settings/general",
+    searchTerms: [msg("autostart startup boot login")],
+    desktopOnly: true,
+    trayPlatformOnly: true,
+  },
+  {
     id: "text-generation-model",
     title: msg("Text generation model"),
     to: "/settings/threads",
@@ -1734,6 +1764,7 @@ export function settingsForThisPlatform(
   return items.filter(
     (item) =>
       (isElectron || item.desktopOnly !== true) &&
+      (!item.trayPlatformOnly || isDesktopTrayPlatform(platform)) &&
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
       (!item.macOnly || isMacPlatform(platform)) &&
       (!item.windowsOnly || isWindowsPlatform(platform)),

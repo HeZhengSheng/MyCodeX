@@ -1,6 +1,7 @@
 import { it as effectIt } from "@effect/vitest";
 import {
   DEFAULT_BROWSER_PROFILE_ID,
+  DEFAULT_CLIENT_SETTINGS,
   INCOGNITO_BROWSER_PROFILE_ID,
   PreviewCaptureFailure,
 } from "@t3tools/contracts";
@@ -64,6 +65,7 @@ describe("preview IPC methods", () => {
         ),
         Effect.provideService(DesktopClientSettings.DesktopClientSettings, {
           get: Effect.succeedNone,
+          trayPreferences: () => DEFAULT_CLIENT_SETTINGS,
           set: () => Effect.void,
         }),
       ),
