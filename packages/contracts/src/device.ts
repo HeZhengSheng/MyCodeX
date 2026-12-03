@@ -426,7 +426,6 @@ export type DeviceDetail = typeof DeviceDetail.Type;
 
 export const DevicePermission = Schema.Literals([
   "camera",
-  "microphone",
   "photos",
   "contacts",
   "calendar",

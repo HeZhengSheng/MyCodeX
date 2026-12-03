@@ -816,7 +816,6 @@ function toAuthAccessStreamEvent(
   }
 }
 
-
 function hasCompatibleOrchestrationProtocol(url: URL): boolean {
   return (
     url.searchParams.get(ORCHESTRATION_PROTOCOL_QUERY_PARAM) ===

@@ -268,6 +268,46 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("cleans up retired voice settings, credentials, and downloaded models on startup", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      const modelDirectory = path.join(config.stateDir, "speech", "models");
+      yield* fs.makeDirectory(modelDirectory, { recursive: true });
+      yield* fs.writeFileString(path.join(modelDirectory, "model.gguf"), "fixture");
+      yield* secrets.set("voice-cloud-openai", new Uint8Array([1]));
+      yield* secrets.set("unrelated-key", new Uint8Array([2]));
+      yield* fs.writeFileString(
+        config.settingsPath,
+        JSON.stringify({
+          speechModelId: "model",
+          cloudSpeechCredentials: { openai: "fixture" },
+          defaultAutoPull: true,
+          projectSettingsOverrides: {
+            project: { speechProjectCustomWords: [], defaultAutoPull: false },
+          },
+        }),
+      );
+
+      yield* service.start;
+      const settings = yield* service.getSettings;
+      assert.isTrue(settings.defaultAutoPull);
+      assert.deepEqual(settings.projectSettingsOverrides[ProjectId.make("project")], {
+        defaultAutoPull: false,
+      });
+      const persisted = JSON.parse(yield* fs.readFileString(config.settingsPath));
+      assert.notProperty(persisted, "speechModelId");
+      assert.notProperty(persisted, "cloudSpeechCredentials");
+      assert.notProperty(persisted.projectSettingsOverrides.project, "speechProjectCustomWords");
+      assert.isFalse(yield* fs.exists(modelDirectory));
+      assert.isTrue(Option.isNone(yield* secrets.get("voice-cloud-openai")));
+      assert.isTrue(Option.isSome(yield* secrets.get("unrelated-key")));
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
   it.effect("keeps an override key a newer server saved when a project setting is edited", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -1822,7 +1862,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         const quota = UsageLimitSourceId.make("quota");
         const router = ProviderInstanceId.make("openrouter");
         const withUsage = yield* serverSettings.updateSettings({
-          cloudSpeechCredentials: { openai: usageReference, xai: "literal-fixture" },
           textGenerators: {
             [router]: {
               kind: "openaiCompatible",
@@ -1882,11 +1921,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           secretReferences: false,
         });
         assert.notInclude(JSON.stringify(legacy), "op://");
-        assert.deepEqual(legacy.cloudSpeechCredentials, {
-          openai: SECRET_REDACTED,
-          xai: SECRET_REDACTED,
-          openrouter: "",
-        });
         assert.equal(legacy.sourceControlHosts.bitbucket?.accessToken, SECRET_REDACTED);
         assert.equal(legacy.usageLimitSources[hub]?.managementKey, SECRET_REDACTED);
         assert.deepEqual(
@@ -1910,7 +1944,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         assert.equal(configOf(legacy, antigravity)?.apiKey, SECRET_REDACTED);
         assert.equal(configOf(legacy, openCode)?.serverPassword, SECRET_REDACTED);
         const echoed = yield* serverSettings.updateSettings({
-          cloudSpeechCredentials: legacy.cloudSpeechCredentials,
           sourceControlHosts: legacy.sourceControlHosts,
           usageLimitSources: legacy.usageLimitSources,
           textGenerators: legacy.textGenerators,
@@ -1926,11 +1959,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         assert.deepEqual(echoed.usageLimitSources[hub]?.managementKey, usageReference);
         assert.equal(echoed.usageLimitSources[quota]?.kind, "http");
         assert.deepEqual(echoed.textGenerators[router]?.apiKey, usageReference);
-        assert.deepEqual(echoed.cloudSpeechCredentials, {
-          openai: usageReference,
-          xai: "literal-fixture",
-          openrouter: "",
-        });
         assert.deepEqual(echoed.easDeviceHosts[0]?.accessToken, easReference);
         assert.deepEqual(echoed.simlockDeviceHosts[0]?.agentToken, simlockReference);
         assert.deepEqual(configOf(echoed, antigravity)?.apiKey, antigravityReference);
@@ -2120,7 +2148,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           bitbucket: { accessToken: personal("Bitbucket/token") },
           github: { tokens: { "github.com": personal("GitHub/token"), "ghe.acme.test": work } },
         },
-        cloudSpeechCredentials: { openai: personal("Voice/key"), xai: work },
         usageLimitSources: {
           [hub]: {
             kind: "cliproxy",
@@ -2165,7 +2192,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         "ghe.acme.test": work,
       });
       assert.equal(removed.usageLimitSources[hub]?.managementKey, "");
-      assert.deepEqual(removed.cloudSpeechCredentials, { openai: "", xai: work, openrouter: "" });
       assert.equal(removed.easDeviceHosts[0]?.accessToken, "");
       assert.deepEqual(Object.keys(removed.secretProviders), ["work"]);
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
@@ -2175,9 +2201,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     Effect.sync(() => {
       // Shipped clients decode these as strings. Each must be covered by the older-client case above.
       assert.deepEqual(strictSecretReferencePaths(ServerSettings.ast), [
-        "cloudSpeechCredentials.openai",
-        "cloudSpeechCredentials.xai",
-        "cloudSpeechCredentials.openrouter",
         "easDeviceHosts.[].accessToken",
         "simlockDeviceHosts.[].agentToken",
         "usageLimitSources.*.managementKey",

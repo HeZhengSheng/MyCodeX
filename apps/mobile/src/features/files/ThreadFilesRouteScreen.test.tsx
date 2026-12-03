@@ -102,7 +102,6 @@ vi.mock("../../lib/attachmentDocument", () => ({
 }));
 vi.mock("../../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: () => {} }));
 vi.mock("./DelimitedFilePreview", () => ({ DelimitedFilePreview: stub }));
-vi.mock("./AudioFilePreview", () => ({ AudioFilePreview: stub }));
 vi.mock("./EpubFilePreview", () => ({ EpubFilePreview: stub }));
 vi.mock("./FilePreviewFeedback", () => ({ FilePreviewLoading: stub, FilePreviewNotice: stub }));
 vi.mock("./FileMarkdownPreview", () => ({ FileMarkdownPreview: stub }));

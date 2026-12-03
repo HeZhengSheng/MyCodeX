@@ -46,7 +46,6 @@ const ORIENTATIONS = [
 
 const IOS_PERMISSIONS: ReadonlyArray<{ value: DevicePermission; label: string }> = [
   { value: "camera", label: msg("Camera") },
-  { value: "microphone", label: msg("Microphone") },
   { value: "photos", label: msg("Photos") },
   { value: "contacts", label: msg("Contacts") },
   { value: "calendar", label: msg("Calendar") },
@@ -60,7 +59,6 @@ const IOS_PERMISSIONS: ReadonlyArray<{ value: DevicePermission; label: string }>
 
 const ANDROID_PERMISSIONS: ReadonlyArray<{ value: DevicePermission; label: string }> = [
   { value: "camera", label: msg("Camera") },
-  { value: "microphone", label: msg("Microphone") },
   { value: "photos", label: msg("Photos") },
   { value: "contacts", label: msg("Contacts") },
   { value: "calendar", label: msg("Calendar") },

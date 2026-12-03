@@ -33,7 +33,7 @@ function LoadedMediaVideo(props: {
     player.staysActiveInBackground = false;
     player.bufferOptions = { preferredForwardBufferDuration: 5 };
   });
-  const playback = createAudioPlaybackSession(player, true);
+  const playback = createAudioPlaybackSession(player);
   const { active, fullscreen, createPlayRequest, onFullscreenEnter, onFullscreenExit } =
     useMediaVideoPlayback(player, props, playback);
   const previousPlaybackRequested = useRef(false);

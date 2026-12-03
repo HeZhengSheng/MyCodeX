@@ -539,14 +539,49 @@ function readMcpServerSnippets(file: unknown): unknown {
  * A settings file as the server reads it: its settings, or the defaults when the file or its
  * legacy fields are rejected, with the cause. Pure, so the CLI reads files as the server does.
  */
+const RETIRED_VOICE_SETTING_KEYS = [
+  "cloudSpeechCredentials",
+  "speechModelId",
+  "speechAcceleration",
+  "speechModelUnloadTimeout",
+  "speechProjectCustomWords",
+  "speechPostProcessingModelSelection",
+] as const;
+
+function removeRetiredVoiceSettings(input: unknown) {
+  if (!Predicate.isObject(input)) return { input, changed: false };
+  const settings = { ...input };
+  let changed = false;
+  for (const key of RETIRED_VOICE_SETTING_KEYS) {
+    if (Object.hasOwn(settings, key)) {
+      delete settings[key];
+      changed = true;
+    }
+  }
+  if (Predicate.isObject(settings.projectSettingsOverrides)) {
+    settings.projectSettingsOverrides = Object.fromEntries(
+      Object.entries(settings.projectSettingsOverrides).map(([id, entry]) => {
+        if (!Predicate.isObject(entry) || !Object.hasOwn(entry, "speechProjectCustomWords")) {
+          return [id, entry];
+        }
+        changed = true;
+        const { speechProjectCustomWords: _retired, ...overrides } = entry;
+        return [id, overrides];
+      }),
+    );
+  }
+  return { input: settings, changed };
+}
+
 function decodeSettingsFile(
   raw: string,
   managed: ManagedPolicy.ManagedPolicy["Service"]["settings"],
 ) {
   const parsed = decodeSettingsFileJsonExit(raw);
+  const cleaned = removeRetiredVoiceSettings(Exit.isSuccess(parsed) ? parsed.value : undefined);
   const decoded = Exit.isFailure(parsed)
     ? parsed
-    : decodePersistedServerSettingsExit(managed.withDefaults(readMcpServerSnippets(parsed.value)));
+    : decodePersistedServerSettingsExit(managed.withDefaults(readMcpServerSnippets(cleaned.input)));
   const legacy = decodeLegacyProviderSettingsJsonExit(raw);
   const failure = Exit.isFailure(decoded)
     ? decoded.cause
@@ -568,7 +603,12 @@ function decodeSettingsFile(
           sidebarAutoSettleAfterDays: null,
           sidebarAutoSettleOnMerge: false,
         };
-  return { settings, legacy: Exit.isSuccess(legacy) ? legacy.value : undefined, failure };
+  return {
+    settings,
+    legacy: Exit.isSuccess(legacy) ? legacy.value : undefined,
+    failure,
+    removedVoiceSettings: cleaned.changed,
+  };
 }
 
 const LEGACY_BITBUCKET_SECRET_NAMES: Readonly<Record<string, string>> = {
@@ -840,7 +880,7 @@ function foldLegacyProjectSettings(
 }
 
 const make = Effect.gen(function* () {
-  const { settingsPath } = yield* ServerConfig.ServerConfig;
+  const { settingsPath, stateDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
@@ -977,6 +1017,7 @@ const make = Effect.gen(function* () {
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
     let parseFailure = Option.none<unknown>();
+    let removedVoiceSettings = false;
 
     if (yield* readConfigExists) {
       const file = decodeSettingsFile(yield* readRawConfig, managed);
@@ -985,6 +1026,7 @@ const make = Effect.gen(function* () {
         legacySourceControl = { bitbucket: file.legacy.bitbucket, github: file.legacy.github };
       }
       settings = file.settings;
+      removedVoiceSettings = file.removedVoiceSettings;
       if (file.failure !== undefined) {
         parseFailure = Option.some(Cause.squash(file.failure));
         yield* Effect.logWarning("failed to parse settings.json, using defaults", {
@@ -1090,7 +1132,7 @@ const make = Effect.gen(function* () {
       : folded;
     if (
       migrated !== loaded ||
-      (settingsFileTrusted && legacyProviders !== undefined) ||
+      (settingsFileTrusted && (legacyProviders !== undefined || removedVoiceSettings)) ||
       hasLegacySourceControl
     ) {
       yield* writeSettingsAtomically(migrated);
@@ -1622,7 +1664,22 @@ const make = Effect.gen(function* () {
 
     const startup = Effect.gen(function* () {
       yield* startWatcher;
-      yield* reloadSettings;
+      yield* writeSemaphore.withPermits(1)(reloadSettings);
+      for (const provider of ["openai", "xai", "openrouter"]) {
+        yield* secretStore
+          .remove(`voice-cloud-${provider}`)
+          .pipe(
+            Effect.catch(() =>
+              Effect.logWarning("failed to remove a retired voice credential", { provider }),
+            ),
+          );
+      }
+      // This directory belongs to the retired feature. Recursive removal unlinks imported models.
+      yield* fs
+        .remove(pathService.join(stateDir, "speech"), { force: true, recursive: true })
+        .pipe(
+          Effect.catch(() => Effect.logWarning("failed to remove the retired speech model cache")),
+        );
     });
 
     const startupExit = yield* Effect.exit(startup);

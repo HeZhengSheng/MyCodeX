@@ -123,7 +123,6 @@ const IOS_TOGGLE_OPTIONS: Record<string, string> = {
 
 const IOS_TCC_SERVICES: Record<string, string> = {
   camera: "camera",
-  microphone: "microphone",
   photos: "photos",
   contacts: "contacts",
   calendar: "calendar",
@@ -135,7 +134,6 @@ const IOS_TCC_SERVICES: Record<string, string> = {
 
 const ANDROID_PERMISSIONS: Record<string, ReadonlyArray<string>> = {
   camera: ["android.permission.CAMERA"],
-  microphone: ["android.permission.RECORD_AUDIO"],
   photos: ["android.permission.READ_MEDIA_IMAGES", "android.permission.READ_EXTERNAL_STORAGE"],
   contacts: ["android.permission.READ_CONTACTS", "android.permission.WRITE_CONTACTS"],
   calendar: ["android.permission.READ_CALENDAR", "android.permission.WRITE_CALENDAR"],

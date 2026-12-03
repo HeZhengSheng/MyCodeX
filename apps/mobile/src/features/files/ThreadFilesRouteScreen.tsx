@@ -34,7 +34,6 @@ import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { DelimitedFilePreview } from "./DelimitedFilePreview";
-import { AudioFilePreview } from "./AudioFilePreview";
 import { EpubFilePreview } from "./EpubFilePreview";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -286,10 +285,7 @@ function FileContent(props: {
   const isAudioFile = isAudioPreviewFile(props.relativePath);
   const isEpubFile = filePreviewKind({ name: props.relativePath }) === "epub";
   const needsAssetUrl =
-    isVideoFile ||
-    isAudioFile ||
-    isEpubFile ||
-    (props.activeMode === "preview" && (isImageFile || isBrowserFile));
+    isVideoFile || isEpubFile || (props.activeMode === "preview" && (isImageFile || isBrowserFile));
 
   if (needsAssetUrl && props.previewFailure !== null) {
     return (
@@ -314,10 +310,13 @@ function FileContent(props: {
   }
 
   if (isAudioFile) {
-    return props.previewUri === null ? (
-      <FilePreviewLoading message={gt("Loading file...")} />
-    ) : (
-      <AudioFilePreview uri={props.previewUri} onRetry={props.onRetryPreview} />
+    return (
+      <View className="flex-1 items-center justify-center px-6">
+        <EmptyState
+          title={gt("No preview for this file")}
+          detail={gt("Save or share it to open it elsewhere.")}
+        />
+      </View>
     );
   }
 
@@ -720,7 +719,6 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       isBrowserFile ||
       isImageFile ||
       isVideoFile ||
-      isAudioFile ||
       isEpubFile ||
       filePreviewDelimiter({ name: relativePath }) !== null);
   const activeMode =
@@ -763,7 +761,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const assetPreviewPath =
     !metadataPending &&
     directoryPath === null &&
-    (isBrowserFile || isImageFile || isVideoFile || isAudioFile || isEpubFile)
+    (isBrowserFile || isImageFile || isVideoFile || isEpubFile)
       ? relativePath
       : null;
   const assetPreview = useWorkspaceFileAssetUrlState({
@@ -1032,14 +1030,14 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           } as const)
         : null,
       resolvedActiveMode === "preview" &&
-      (isBrowserFile || isImageFile || isVideoFile || isAudioFile || isEpubFile)
+      (isBrowserFile || isImageFile || isVideoFile || isEpubFile)
         ? ({
             id: "refresh",
             title: gt("Refresh", { $context: "verb, reloads the file" }),
             icon: "arrow.clockwise",
             inline: false,
             onPress: async () => {
-              if (isVideoFile || isAudioFile || isEpubFile) await assetPreview.refresh();
+              if (isVideoFile || isEpubFile) await assetPreview.refresh();
               setPreviewRevision((current) => current + 1);
             },
           } as const)

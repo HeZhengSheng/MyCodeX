@@ -181,52 +181,16 @@ interface CertificateTrust {
   revocations: number;
 }
 
-type MediaDevice = "camera" | "microphone";
-
-const mediaDeviceFor = (mediaType: string | undefined): MediaDevice | null =>
-  mediaType === "video" ? "camera" : mediaType === "audio" ? "microphone" : null;
-
-// Whole sentences per device set, so each language can phrase them its own way.
-const mediaRequestMessage = (devices: ReadonlyArray<MediaDevice>, origin: string): string =>
-  devices.length === 2
-    ? m(msg("{origin} wants to use your camera and microphone"), { origin })
-    : devices[0] === "microphone"
-      ? m(msg("{origin} wants to use your microphone"), { origin })
-      : m(msg("{origin} wants to use your camera"), { origin });
-
-const mediaBlockedMessage = (devices: ReadonlyArray<MediaDevice>): string =>
-  devices.length === 2
-    ? m(msg("macOS blocked MX Code from using your camera and microphone"))
-    : devices[0] === "microphone"
-      ? m(msg("macOS blocked MX Code from using your microphone"))
-      : m(msg("macOS blocked MX Code from using your camera"));
-
-/**
- * macOS gates capture devices per app and lists an app under Privacy & Security
- * only after it asks, so ask the OS once the user allowed the page.
- */
-/** Returns the devices macOS blocks, so the recovery message names only those; empty means allowed. */
-const ensureSystemMediaAccess = async (
-  platform: NodeJS.Platform,
-  devices: ReadonlyArray<MediaDevice>,
-): Promise<ReadonlyArray<MediaDevice>> => {
-  if (platform !== "darwin") return [];
-  const statuses = devices.map((device) => systemPreferences.getMediaAccessStatus(device));
-  const refused = devices.filter(
-    (_device, index) => statuses[index] !== "granted" && statuses[index] !== "not-determined",
+const ensureSystemCameraAccess = async (platform: NodeJS.Platform): Promise<boolean> => {
+  if (platform !== "darwin") return true;
+  const status = systemPreferences.getMediaAccessStatus("camera");
+  return (
+    status === "granted" ||
+    (status === "not-determined" &&
+      (await systemPreferences.askForMediaAccess("camera").catch(() => false)))
   );
-  if (refused.length > 0) return refused;
-  const results = await Promise.all(
-    devices.map((device, index) =>
-      statuses[index] === "granted"
-        ? true
-        : systemPreferences.askForMediaAccess(device).catch(() => false),
-    ),
-  );
-  return devices.filter((_device, index) => !results[index]);
 };
 
-/** The camera and microphone answers given in one preview Session. */
 interface MediaConsent {
   readonly decisions: Map<string, boolean>;
   /** Bumped by each reset, so an answer to an older prompt cannot restore a decision. */
@@ -674,7 +638,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
     }
   });
 
-  /** Camera and microphone answers by Session; clearing a profile's cookies forgets them too. */
+  /** Camera answers by Session; clearing a profile's cookies forgets them too. */
   const mediaConsentBySession = new WeakMap<Session, MediaConsent>();
   const forgetMediaDecisions = (browserSession: Session): void => {
     const consent = mediaConsentBySession.get(browserSession);
@@ -780,11 +744,10 @@ export const make = Effect.gen(function* BrowserSessionMake() {
               },
             );
           };
-          // Camera and microphone ask once per origin and device, like clipboard reads.
+          // Camera access asks once per origin, like clipboard reads.
           const mediaConsent: MediaConsent = { decisions: new Map(), resets: 0 };
           mediaConsentBySession.set(browserSession, mediaConsent);
           const mediaDecisions = mediaConsent.decisions;
-          const mediaKey = (origin: string, device: MediaDevice) => `${device} ${origin}`;
           const confirmMedia = (
             requester: WebContents,
             rawUrl: string | undefined,
@@ -792,10 +755,11 @@ export const make = Effect.gen(function* BrowserSessionMake() {
             callback: (granted: boolean) => void,
           ): void => {
             const origin = permissionOrigin(rawUrl);
-            const devices = [
-              ...new Set((mediaTypes ?? []).map(mediaDeviceFor).filter((d) => d !== null)),
-            ];
-            if (origin === null || devices.length === 0) {
+            if (
+              origin === null ||
+              !mediaTypes?.length ||
+              mediaTypes.some((type) => type !== "video")
+            ) {
               callback(false);
               return;
             }
@@ -808,9 +772,8 @@ export const make = Effect.gen(function* BrowserSessionMake() {
                 callback(false);
                 return;
               }
-              void ensureSystemMediaAccess(platform, devices).then(
-                (blocked) => {
-                  const systemGranted = blocked.length === 0;
+              void ensureSystemCameraAccess(platform).then(
+                (systemGranted) => {
                   if (isStale()) {
                     callback(false);
                     return;
@@ -823,7 +786,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
                           {
                             type: "info",
                             buttons: [m(msg("OK"))],
-                            message: mediaBlockedMessage(blocked),
+                            message: m(msg("macOS blocked MX Code from using your camera")),
                             detail: m(
                               msg(
                                 "Allow MX Code in System Settings › Privacy & Security, then restart MX Code.",
@@ -847,20 +810,11 @@ export const make = Effect.gen(function* BrowserSessionMake() {
                 () => callback(false),
               );
             };
-            const remembered = devices.map((device) =>
-              mediaDecisions.get(mediaKey(origin, device)),
-            );
-            if (remembered.some((answer) => answer === false)) {
-              callback(false);
+            const remembered = mediaDecisions.get(origin);
+            if (remembered !== undefined) {
+              finish(remembered);
               return;
             }
-            if (remembered.every((answer) => answer === true)) {
-              finish(true);
-              return;
-            }
-            const undecided = devices.filter(
-              (device) => !mediaDecisions.has(mediaKey(origin, device)),
-            );
             promptPermission(
               requester,
               {
@@ -868,12 +822,13 @@ export const make = Effect.gen(function* BrowserSessionMake() {
                   m(msg("Allow", { $context: "button, grants a site permission" })),
                   m(msg("Block", { $context: "button, denies a site permission" })),
                 ],
-                message: mediaRequestMessage(undecided, truncateForPrompt(origin)),
+                message: m(msg("{origin} wants to use your camera"), {
+                  origin: truncateForPrompt(origin),
+                }),
               },
               (answer) => {
                 if (answer !== undefined && !isStale()) {
-                  for (const device of undecided)
-                    mediaDecisions.set(mediaKey(origin, device), answer);
+                  mediaDecisions.set(origin, answer);
                 }
                 finish(answer === true);
               },
@@ -921,13 +876,12 @@ export const make = Effect.gen(function* BrowserSessionMake() {
               }
               if (permission === "media") {
                 const origin = permissionOrigin(requestingOrigin);
-                const device = mediaDeviceFor(details?.mediaType);
                 return (
                   origin !== null &&
-                  device !== null &&
-                  mediaDecisions.get(mediaKey(origin, device)) === true &&
+                  details?.mediaType === "video" &&
+                  mediaDecisions.get(origin) === true &&
                   (platform !== "darwin" ||
-                    systemPreferences.getMediaAccessStatus(device) === "granted")
+                    systemPreferences.getMediaAccessStatus("camera") === "granted")
                 );
               }
               return ALLOWED_PREVIEW_PERMISSIONS.has(permission);

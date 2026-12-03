@@ -77,7 +77,7 @@ function NativeVideoPreview(props: {
       token = null;
     };
     const acquire = () => {
-      const next = acquireAudioSession("playback", () => {
+      const next = acquireAudioSession(() => {
         release();
         void NativeControls.dismissVideo(identifier).catch(() => {});
       });
@@ -108,11 +108,7 @@ function NativeVideoPreview(props: {
         return;
       }
       const current = acquire();
-      if (
-        !current ||
-        !(await activateAudioSession(current, { nativePlayback: true })) ||
-        controller.signal.aborted
-      ) {
+      if (!current || !(await activateAudioSession(current)) || controller.signal.aborted) {
         release();
         file?.dispose();
         if (!controller.signal.aborted) onRequestClose();

@@ -10,16 +10,9 @@ import {
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { inlineFilePreviewKind, isPdfFile } from "./filePreview";
-import { ThreadInlineFilePreview } from "../features/threads/ThreadInlineFilePreview";
-import {
-  ThreadMediaRetainContext,
-  ThreadMediaVisibleContext,
-} from "../features/threads/ThreadMarkdownVideo";
-import { AudioFilePreview } from "../features/files/AudioFilePreview";
+import { isPdfFile } from "./filePreview";
 import { MediaVideoPlayer } from "../components/MediaVideoPlayer";
 import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
-import { acquireAudioSession, activateAudioSession, releaseAudioSession } from "./audioSession";
 import { ThreadFeed } from "../features/threads/ThreadFeed";
 import type { ThreadFeedEntry } from "./threadActivity";
 import type { MarkdownImageRenderer } from "../native/SelectableMarkdownText";
@@ -345,7 +338,7 @@ vi.mock("@react-navigation/elements", async () => {
   return { HeaderHeightContext: createContext(0) };
 });
 
-describe("ThreadInlineFilePreview playback", () => {
+describe("Thread video playback", () => {
   let root: ReturnType<typeof createRoot> | undefined;
   beforeEach(() => {
     audio.sessionOwned = false;
@@ -426,30 +419,24 @@ describe("ThreadInlineFilePreview playback", () => {
   it.each(
     (["user", "assistant"] as const).flatMap((role) =>
       (["attachment", "markdown"] as const).flatMap((origin) =>
-        (["audio", "video"] as const).flatMap((kind) =>
-          (kind === "video"
-            ? ["initial play", "native resume", "continued playback"]
-            : ["initial play"]
-          ).map((playback) => ({
-            role,
-            origin,
-            kind,
-            playback,
-            outcome: playback === "continued playback" ? "preserves" : "cancels",
-          })),
-        ),
+        ["initial play", "native resume", "continued playback"].map((playback) => ({
+          role,
+          origin,
+          playback,
+          outcome: playback === "continued playback" ? "preserves" : "cancels",
+        })),
       ),
     ),
   )(
-    "$outcome a pending file lookup on $role $origin $kind $playback",
-    async ({ role, origin, kind, playback }) => {
+    "$outcome a pending file lookup on $role $origin video $playback",
+    async ({ role, origin, playback }) => {
       (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
       const environmentId = EnvironmentId.make("environment-1");
       const threadId = ThreadId.make("thread-1");
       const messageId = MessageId.make("message-1");
       const timestamp = "2026-10-20T00:00:00.000Z";
-      const name = kind === "audio" ? "clip.mp3" : "clip.mp4";
-      const mimeType = kind === "audio" ? "audio/mpeg" : "video/mp4";
+      const name = "clip.mp4";
+      const mimeType = "video/mp4";
       const uri = `https://example.com/${name}`;
       const feed: ThreadFeedEntry[] = [
         {
@@ -511,7 +498,7 @@ describe("ThreadInlineFilePreview playback", () => {
       const link = Array.from(container.querySelectorAll("button")).find((button) =>
         button.textContent?.startsWith("open target.ts"),
       )!;
-      const playLabel = kind === "audio" ? "Play audio" : `Play ${name}`;
+      const playLabel = `Play ${name}`;
       const play = () =>
         container.querySelector<HTMLButtonElement>(`[aria-label="${playLabel}"]`)!.click();
       if (playback !== "initial play") {
@@ -548,7 +535,7 @@ describe("ThreadInlineFilePreview playback", () => {
           expect(signal.aborted).toBe(false);
         } else play();
       });
-      expect(kind === "audio" ? audio.played : audio.video.play).toHaveBeenCalled();
+      expect(audio.video.play).toHaveBeenCalled();
       expect(audio.sessionOwned).toBe(true);
       await act(async () =>
         finishLookup({
@@ -568,388 +555,16 @@ describe("ThreadInlineFilePreview playback", () => {
         expect(signal.aborted).toBe(true);
       }
       expect(container.querySelector(`[aria-label="${playLabel}"]`)).toBeNull();
-      if (kind === "audio")
-        expect(container.querySelector('[aria-label="Pause audio"]')).not.toBeNull();
-      else {
-        if (playback === "native resume") {
-          audio.video.playing = true;
-          for (const listener of audio.videoListeners) listener({ isPlaying: true });
-        }
-        expect(audio.video.playing).toBe(true);
+      if (playback === "native resume") {
+        audio.video.playing = true;
+        for (const listener of audio.videoListeners) listener({ isPlaying: true });
       }
-    },
-  );
-
-  it.each(
-    ["takeover", "pause", "finish"].flatMap((release) => [
-      ["inline", "video", release],
-      ["viewer", "video", release],
-      ["inline", "native video controls", release],
-      ["viewer", "native video controls", release],
-      ["inline", "recording", release],
-      ["viewer", "recording", release],
-    ]),
-  )(
-    "keeps the shared session active when %s audio yields to %s after %s",
-    async (source, successor, release) => {
-      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-      audio.status = { ...audio.status, isLoaded: true };
-      const container = document.createElement("div");
-      root = createRoot(container);
-      const render = (playVideo = false, showAudio = true) =>
-        root!.render(
-          createElement(
-            "div",
-            null,
-            showAudio
-              ? source === "inline"
-                ? createElement(ThreadInlineFilePreview, {
-                    source: {
-                      kind: "document",
-                      name: "sound.mp3",
-                      uri: "https://example.com/sound.mp3",
-                    },
-                    onOpen() {},
-                  })
-                : createElement(AudioFilePreview, {
-                    uri: "https://example.com/sound.mp3",
-                    onRetry() {},
-                  })
-              : null,
-            createElement(MediaVideoPlayer, {
-              uri: "https://example.com/clip.mp4",
-              name: "clip.mp4",
-              thumbnailKey: "clip",
-              expanded: true,
-              autoPlay: playVideo,
-            }),
-          ),
-        );
-      await act(async () => render());
-      await act(async () =>
-        [...container.querySelectorAll("button")]
-          .find(
-            (button) =>
-              button.getAttribute("aria-label") === "Play audio" || button.textContent === "Play",
-          )!
-          .click(),
-      );
-      expect(audio.played).toHaveBeenCalledOnce();
-      let sessionActive = true;
-      const deactivated = vi.fn();
-      // Match expo-audio iOS: the queued callback checks ownership at execution time.
-      const queueDeactivation = () =>
-        setTimeout(() => {
-          if (audio.sessionOwned) return;
-          sessionActive = false;
-          audio.video.playing = false;
-          deactivated();
-        }, 100);
-      audio.setSessionOwner.mockImplementation((owned) => {
-        audio.sessionOwned = owned;
-        if (!owned) queueDeactivation();
-      });
-      audio.player.pause.mockImplementation((deactivateSession) => {
-        if (deactivateSession !== false) queueDeactivation();
-      });
-      vi.useFakeTimers();
-      let recording: ReturnType<typeof acquireAudioSession> | undefined;
-      try {
-        if (release === "pause") {
-          await act(async () =>
-            [...container.querySelectorAll("button")]
-              .find(
-                (button) =>
-                  button.getAttribute("aria-label") === "Pause audio" ||
-                  button.textContent === "Pause",
-              )!
-              .click(),
-          );
-        } else if (release === "finish") {
-          // Native completion queues deactivation before JS receives didJustFinish.
-          queueDeactivation();
-          audio.status = { ...audio.status, playing: false, didJustFinish: true };
-          await act(async () => render());
-        }
-        if (release !== "takeover") {
-          expect(vi.getTimerCount()).toBeGreaterThan(0);
-          await vi.advanceTimersByTimeAsync(50);
-        }
-        await act(async () => {
-          if (successor === "recording") {
-            recording = acquireAudioSession("recording");
-            await activateAudioSession(recording);
-          } else if (successor === "native video controls") audio.video.play();
-          else render(true);
-        });
-        if (successor !== "recording") expect(audio.video.playing).toBe(true);
-        expect(audio.player.pause).toHaveBeenCalled();
-        // Cleanup of the old native ref must not interrupt the successor either.
-        await act(async () => render(successor === "video", false));
-        await vi.advanceTimersByTimeAsync(200);
-        expect(sessionActive).toBe(true);
-        expect(deactivated).not.toHaveBeenCalled();
-        expect(audio.setActive).not.toHaveBeenCalledWith(false);
-        if (successor !== "recording") expect(audio.video.playing).toBe(true);
-        else
-          expect(audio.setAudioMode).toHaveBeenLastCalledWith(
-            expect.objectContaining({ allowsRecording: true }),
-          );
-        await act(async () => root!.unmount());
-        root = undefined;
-        if (recording) await releaseAudioSession(recording);
-        recording = undefined;
-        await vi.advanceTimersByTimeAsync(200);
-        expect(sessionActive).toBe(false);
-      } finally {
-        if (recording) await releaseAudioSession(recording);
-        vi.clearAllTimers();
-        vi.useRealTimers();
-        audio.player.pause.mockReset();
-      }
-    },
-  );
-
-  it.each(["inline", "viewer"])("stops video before starting %s audio", async (source) => {
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    audio.status = { ...audio.status, isLoaded: true };
-    const container = document.createElement("div");
-    root = createRoot(container);
-    await act(async () =>
-      root!.render(
-        createElement(
-          "div",
-          null,
-          createElement(MediaVideoPlayer, {
-            uri: "https://example.com/clip.mp4",
-            name: "clip.mp4",
-            thumbnailKey: "clip",
-            expanded: true,
-            autoPlay: true,
-          }),
-          source === "inline"
-            ? createElement(ThreadInlineFilePreview, {
-                source: {
-                  kind: "document",
-                  name: "sound.mp3",
-                  uri: "https://example.com/sound.mp3",
-                },
-                onOpen() {},
-              })
-            : createElement(AudioFilePreview, {
-                uri: "https://example.com/sound.mp3",
-                onRetry() {},
-              }),
-        ),
-      ),
-    );
-    expect(audio.video.playing).toBe(true);
-    audio.video.pause.mockClear();
-    await act(async () =>
-      [...container.querySelectorAll("button")]
-        .find(
-          (button) =>
-            button.getAttribute("aria-label") === "Play audio" || button.textContent === "Play",
-        )!
-        .click(),
-    );
-    expect(audio.video.playing).toBe(false);
-    expect(audio.video.pause.mock.invocationCallOrder[0]).toBeLessThan(
-      audio.player.play.mock.invocationCallOrder[0]!,
-    );
-    expect(audio.played).toHaveBeenCalledOnce();
-    expect(audio.setActive).toHaveBeenLastCalledWith(true);
-  });
-
-  it("plays inline, opens the file viewer, and yields viewer playback to recording", async () => {
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    audio.status = { ...audio.status, isLoaded: true };
-    const container = document.createElement("div");
-    root = createRoot(container);
-    const openViewer = () =>
-      root!.render(
-        createElement(AudioFilePreview, { uri: "https://example.com/sound.mp3", onRetry() {} }),
-      );
-    await act(async () =>
-      root!.render(
-        createElement(ThreadInlineFilePreview, {
-          source: { kind: "document", name: "sound.mp3", uri: "https://example.com/sound.mp3" },
-          onOpen: openViewer,
-        }),
-      ),
-    );
-    await act(async () =>
-      container.querySelector<HTMLButtonElement>('button[aria-label="Play audio"]')!.click(),
-    );
-    expect(audio.played).toHaveBeenCalledOnce();
-    await act(async () =>
-      container.querySelector<HTMLButtonElement>('button[aria-label="Open sound.mp3"]')!.click(),
-    );
-    expect(audio.enabled).toBe(true);
-    const play = [...container.querySelectorAll("button")].find(
-      (button) => button.textContent === "Play",
-    )!;
-    await act(async () => play.click());
-    expect(audio.played).toHaveBeenCalledTimes(2);
-    audio.player.pause.mockClear();
-    let recording!: ReturnType<typeof acquireAudioSession>;
-    await act(async () => {
-      recording = acquireAudioSession("recording");
-    });
-    expect(audio.player.pause).toHaveBeenCalledOnce();
-    await activateAudioSession(recording);
-    await act(async () => play.click());
-    expect(audio.played).toHaveBeenCalledTimes(2);
-    await releaseAudioSession(recording);
-    await act(async () => play.click());
-    expect(audio.played).toHaveBeenCalledTimes(3);
-    expect(audio.enabled).toBe(true);
-  });
-
-  it.each(["pause", "unmount", "recording"])(
-    "does not restart the file viewer after %s during replay seeking",
-    async (action) => {
-      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-      audio.status = { ...audio.status, isLoaded: true, didJustFinish: true, currentTime: 10 };
-      const seek = Promise.withResolvers<void>();
-      audio.player.seekTo.mockReturnValueOnce(seek.promise);
-      const container = document.createElement("div");
-      root = createRoot(container);
-      await act(async () =>
-        root!.render(
-          createElement(AudioFilePreview, { uri: "https://example.com/sound.mp3", onRetry() {} }),
-        ),
-      );
-      const play = [...container.querySelectorAll("button")].find(
-        (button) => button.textContent === "Play",
-      )!;
-      await act(async () => play.click());
-      expect(play.textContent).toBe("Pause");
-      let recording: ReturnType<typeof acquireAudioSession> | undefined;
-      if (action === "pause") await act(async () => play.click());
-      else if (action === "recording") {
-        await act(async () => {
-          recording = acquireAudioSession("recording");
-        });
-        expect(play.textContent).toBe("Play");
-        await activateAudioSession(recording!);
-      } else {
-        await act(async () => root!.unmount());
-        root = undefined;
-      }
-      await act(async () => seek.resolve());
-      expect(audio.played).not.toHaveBeenCalled();
-      if (recording) await releaseAudioSession(recording);
+      expect(audio.video.playing).toBe(true);
     },
   );
 
   it.each(["buffering", "seek"])(
-    "keeps file viewer ownership through %s and native resume",
-    async (transition) => {
-      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-      audio.status = { ...audio.status, isLoaded: true };
-      const container = document.createElement("div");
-      root = createRoot(container);
-      const render = () =>
-        root!.render(
-          createElement(AudioFilePreview, {
-            uri: "https://example.com/sound.mp3",
-            onRetry() {},
-          }),
-        );
-      await act(async () => render());
-      await act(async () =>
-        [...container.querySelectorAll("button")]
-          .find((button) => button.textContent === "Play")!
-          .click(),
-      );
-      audio.status = { ...audio.status, playing: true };
-      await act(async () => render());
-      audio.player.pause.mockClear();
-      if (transition === "seek") {
-        await act(async () =>
-          [...container.querySelectorAll("button")]
-            .find((button) => button.textContent === "+15s")!
-            .click(),
-        );
-        expect(audio.player.seekTo).toHaveBeenCalledWith(10);
-      }
-      audio.status = { ...audio.status, playing: false, isBuffering: transition === "buffering" };
-      await act(async () => render());
-      expect(audio.player.pause).not.toHaveBeenCalled();
-      expect(
-        [...container.querySelectorAll("button")].map((button) => button.textContent),
-      ).toContain("Pause");
-      audio.status = { ...audio.status, playing: true, isBuffering: false };
-      await act(async () => render());
-      expect(audio.played).toHaveBeenCalledOnce();
-      let recording!: ReturnType<typeof acquireAudioSession>;
-      await act(async () => {
-        recording = acquireAudioSession("recording");
-      });
-      expect(audio.player.pause).toHaveBeenCalledOnce();
-      await releaseAudioSession(recording);
-    },
-  );
-
-  it.each(["pause", "pause while buffering", "pause while loading", "end", "error"])(
-    "releases file viewer ownership on %s",
-    async (action) => {
-      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-      audio.status = { ...audio.status, isLoaded: true };
-      const container = document.createElement("div");
-      root = createRoot(container);
-      const render = () =>
-        root!.render(
-          createElement(AudioFilePreview, {
-            uri: "https://example.com/sound.mp3",
-            onRetry() {},
-          }),
-        );
-      await act(async () => render());
-      await act(async () =>
-        [...container.querySelectorAll("button")]
-          .find((button) => button.textContent === "Play")!
-          .click(),
-      );
-      audio.status = { ...audio.status, playing: true };
-      await act(async () => render());
-      if (action.startsWith("pause")) {
-        if (action !== "pause") {
-          audio.status = {
-            ...audio.status,
-            playing: false,
-            isBuffering: true,
-            isLoaded: action !== "pause while loading",
-          };
-          await act(async () => render());
-        }
-        await act(async () =>
-          [...container.querySelectorAll("button")]
-            .find((button) => button.textContent === "Pause")!
-            .click(),
-        );
-      } else {
-        audio.status = { ...audio.status, playing: false, didJustFinish: action === "end" };
-        if (action === "error") Object.assign(audio.status, { error: "Playback failed" });
-        await act(async () => render());
-      }
-      expect(audio.player.pause).toHaveBeenLastCalledWith();
-      audio.status = { ...audio.status, playing: false, isBuffering: false, isLoaded: true };
-      await act(async () => render());
-      expect(
-        [...container.querySelectorAll("button")].map((button) => button.textContent),
-      ).toContain("Play");
-      audio.player.pause.mockClear();
-      const recording = acquireAudioSession("recording");
-      expect(audio.player.pause).not.toHaveBeenCalled();
-      expect(audio.setActive).not.toHaveBeenCalledWith(false);
-      await releaseAudioSession(recording);
-    },
-  );
-
-  it.each(["buffering", "seek"])(
-    "keeps video ownership through %s and resume, including recording takeover during the next wait",
+    "keeps video ownership through %s and resume",
     async (transition) => {
       (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
       root = createRoot(document.createElement("div"));
@@ -982,13 +597,6 @@ describe("ThreadInlineFilePreview playback", () => {
       expect(audio.video.play).toHaveBeenCalledOnce();
       audio.video.playing = false;
       for (const listener of audio.videoListeners) listener({ isPlaying: false });
-      const recording = acquireAudioSession("recording");
-      expect(audio.video.pause).toHaveBeenCalledOnce();
-      audio.video.play();
-      expect(audio.video.playing).toBe(false);
-      await releaseAudioSession(recording);
-      audio.video.play();
-      expect(audio.video.playing).toBe(true);
     },
   );
 
@@ -1024,17 +632,12 @@ describe("ThreadInlineFilePreview playback", () => {
         }
       });
       audio.video.pause.mockClear();
-      const recording = acquireAudioSession("recording");
-      expect(audio.video.pause).not.toHaveBeenCalled();
-      await releaseAudioSession(recording);
+      expect(audio.sessionOwned).toBe(false);
     },
   );
 
-  it("keeps thread video playback and native controls working after audio releases", async () => {
+  it("plays thread video through native controls", async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    const recording = acquireAudioSession("recording");
-    await activateAudioSession(recording);
-    await releaseAudioSession(recording);
     const modes = audio.setAudioMode.mock.calls.length;
     const activations = audio.setActive.mock.calls.length;
     const container = document.createElement("div");
@@ -1056,338 +659,9 @@ describe("ThreadInlineFilePreview playback", () => {
     audio.video.pause();
     audio.video.play();
     expect(audio.video.playing).toBe(true);
-    const takeover = acquireAudioSession("recording");
-    expect(audio.video.playing).toBe(false);
-    await activateAudioSession(takeover);
-    audio.video.play();
-    expect(audio.video.playing).toBe(false);
-    await releaseAudioSession(takeover);
-    audio.video.play();
-    expect(audio.video.playing).toBe(true);
     await act(async () => root!.unmount());
     root = undefined;
     expect(audio.video.playing).toBe(false);
-  });
-
-  it.each(["play", "cancel", "unmount", "mode failure", "activation failure"])(
-    "reactivates audio after voice release and honors %s during activation",
-    async (intent) => {
-      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-      const recording = acquireAudioSession("recording");
-      await activateAudioSession(recording);
-      await releaseAudioSession(recording);
-      vi.clearAllMocks();
-      let activate: () => void = () => {};
-      if (intent === "mode failure") {
-        audio.setAudioMode.mockRejectedValueOnce(new Error("Playback mode unavailable"));
-      } else if (intent === "activation failure") {
-        audio.setActive.mockRejectedValueOnce(new Error("Audio session unavailable"));
-      } else {
-        audio.setActive.mockImplementationOnce(
-          () => new Promise((resolve) => (activate = resolve)),
-        );
-      }
-      audio.status = { ...audio.status, isLoaded: true };
-      const container = document.createElement("div");
-      root = createRoot(container);
-      act(() =>
-        root!.render(
-          createElement(ThreadInlineFilePreview, {
-            source: { kind: "document", name: "sound.mp3", uri: "https://example.com/sound.mp3" },
-            onOpen() {},
-          }),
-        ),
-      );
-      const button = container.querySelector<HTMLButtonElement>('button[aria-label="Play audio"]')!;
-      await act(async () => button.click());
-      expect(audio.setAudioMode).toHaveBeenLastCalledWith({
-        allowsRecording: false,
-        playsInSilentMode: true,
-        interruptionMode: "doNotMix",
-        shouldPlayInBackground: false,
-      });
-      expect(audio.player.play).not.toHaveBeenCalled();
-      if (intent.endsWith("failure")) {
-        expect(container.textContent).toContain("Unavailable · tap play to retry");
-        expect(button.getAttribute("aria-label")).toBe("Retry audio");
-        expect(audio.setActive).not.toHaveBeenCalledWith(false);
-        return;
-      }
-      expect(audio.setActive).toHaveBeenLastCalledWith(true);
-      expect(audio.setAudioMode.mock.invocationCallOrder[0]).toBeLessThan(
-        audio.setActive.mock.invocationCallOrder[0]!,
-      );
-      if (intent === "cancel") await act(async () => button.click());
-      else if (intent === "unmount") {
-        act(() => root!.unmount());
-        root = undefined;
-        expect(audio.player.release).not.toHaveBeenCalled();
-      }
-      await act(async () => activate());
-      if (intent === "play") {
-        expect(audio.player.play).toHaveBeenCalledOnce();
-        expect(button.getAttribute("aria-label")).toBe("Pause audio");
-      } else {
-        expect(audio.player.play).not.toHaveBeenCalled();
-        expect(audio.setActive).toHaveBeenLastCalledWith(true);
-        expect(audio.player.pause).toHaveBeenCalled();
-        if (intent === "unmount") {
-          expect(audio.player.release).toHaveBeenCalledOnce();
-          expect(audio.player.pause.mock.invocationCallOrder[0]).toBeLessThan(
-            audio.player.release.mock.invocationCallOrder[0]!,
-          );
-        }
-        if (intent === "cancel") expect(button.getAttribute("aria-label")).toBe("Play audio");
-      }
-    },
-  );
-
-  it.each(["playing", "URL pending", "mode pending", "activation pending"])(
-    "yields to recording while %s and plays again after recording stops",
-    async (phase) => {
-      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-      const url = Promise.withResolvers<string>();
-      const native = Promise.withResolvers<void>();
-      audio.refresh.mockReturnValueOnce(url.promise);
-      audio.status = { ...audio.status, isLoaded: phase !== "URL pending" };
-      if (phase === "mode pending") audio.setAudioMode.mockReturnValueOnce(native.promise);
-      if (phase === "activation pending") audio.setActive.mockReturnValueOnce(native.promise);
-      const container = document.createElement("div");
-      root = createRoot(container);
-      act(() =>
-        root!.render(
-          createElement(ThreadInlineFilePreview, {
-            source: {
-              kind: "document",
-              name: "sound.mp3",
-              environmentId: EnvironmentId.make("environment-1"),
-              resource: {
-                _tag: "workspace-file",
-                threadId: ThreadId.make("thread-1"),
-                path: "/repo/sound.mp3",
-              },
-            },
-            onOpen() {},
-          }),
-        ),
-      );
-      const button = container.querySelector<HTMLButtonElement>('button[aria-label="Play audio"]')!;
-      await act(async () => button.click());
-      expect(audio.player.play).toHaveBeenCalledTimes(phase === "playing" ? 1 : 0);
-      expect(audio.refresh).toHaveBeenCalledTimes(phase === "URL pending" ? 1 : 0);
-      let recording!: ReturnType<typeof acquireAudioSession>;
-      await act(async () => {
-        recording = acquireAudioSession("recording");
-      });
-      expect(audio.player.pause).toHaveBeenCalled();
-      expect(button.getAttribute("aria-label")).toBe("Play audio");
-      native.resolve();
-      await activateAudioSession(recording);
-      expect(audio.setAudioMode).toHaveBeenLastCalledWith({
-        allowsRecording: true,
-        interruptionMode: "doNotMix",
-        playsInSilentMode: true,
-        shouldPlayInBackground: false,
-      });
-      const modeCalls = audio.setAudioMode.mock.calls.length;
-      const activationCalls = audio.setActive.mock.calls.length;
-      await act(async () => url.resolve("https://example.com/sound.mp3"));
-      await act(async () => button.click());
-      expect(audio.setAudioMode).toHaveBeenCalledTimes(modeCalls);
-      expect(audio.setActive).toHaveBeenCalledTimes(activationCalls);
-      expect(audio.setActive).not.toHaveBeenCalledWith(false);
-      expect(audio.player.play).toHaveBeenCalledTimes(phase === "playing" ? 1 : 0);
-      await releaseAudioSession(recording);
-      audio.status = { ...audio.status, isLoaded: true };
-      // Refresh the native status before the next tap.
-      await act(async () =>
-        root!.render(
-          createElement(ThreadInlineFilePreview, {
-            source: { kind: "document", name: "sound.mp3", uri: "https://example.com/sound.mp3" },
-            onOpen() {},
-          }),
-        ),
-      );
-      const replay = container.querySelector<HTMLButtonElement>('button[aria-label="Play audio"]')!;
-      await act(async () => replay.click());
-      expect(audio.player.play).toHaveBeenCalledTimes(phase === "playing" ? 2 : 1);
-      expect(audio.setAudioMode).toHaveBeenLastCalledWith({
-        allowsRecording: false,
-        interruptionMode: "doNotMix",
-        playsInSilentMode: true,
-        shouldPlayInBackground: false,
-      });
-      expect(audio.setActive).toHaveBeenLastCalledWith(true);
-    },
-  );
-
-  it.each(["cancel", "unmount", "replay, stale first", "replay, latest first"])(
-    "honors the latest audio intent after %s during URL resolution",
-    async (intent) => {
-      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-      const container = document.createElement("div");
-      root = createRoot(container);
-      const resolutions: Array<(uri: string) => void> = [];
-      audio.refresh.mockImplementation(() => new Promise((resolve) => resolutions.push(resolve)));
-      act(() =>
-        root!.render(
-          createElement(ThreadInlineFilePreview, {
-            source: {
-              kind: "document",
-              name: "sound.mp3",
-              environmentId: EnvironmentId.make("environment-1"),
-              resource: {
-                _tag: "workspace-file",
-                threadId: ThreadId.make("thread-1"),
-                path: "/repo/sound.mp3",
-              },
-            },
-            onOpen() {},
-          }),
-        ),
-      );
-      const button = container.querySelector<HTMLButtonElement>('button[aria-label="Play audio"]')!;
-      await act(async () => button.click());
-      if (intent !== "unmount") {
-        await act(async () => button.click());
-        expect(button.getAttribute("aria-label")).toBe("Play audio");
-      }
-      const replay = intent.startsWith("replay");
-      if (replay) {
-        await act(async () => button.click());
-        expect(button.getAttribute("aria-label")).toBe("Pause audio");
-        expect(audio.refresh).toHaveBeenCalledTimes(2);
-      } else if (intent === "unmount") {
-        act(() => root!.unmount());
-        root = undefined;
-      }
-      const latestFirst = intent === "replay, latest first";
-      if (latestFirst) await act(async () => resolutions[1]!("https://example.com/latest.mp3"));
-      await act(async () => resolutions[0]!("https://example.com/stale.mp3"));
-      expect(audio.player.play).toHaveBeenCalledTimes(latestFirst ? 1 : 0);
-      expect(audio.player.replace).toHaveBeenCalledTimes(latestFirst ? 1 : 0);
-      if (replay) {
-        expect(button.getAttribute("aria-label")).toBe("Pause audio");
-        if (!latestFirst) {
-          expect(container.textContent).toContain("Loading…");
-          await act(async () => resolutions[1]!("https://example.com/latest.mp3"));
-        }
-        expect(audio.player.replace).toHaveBeenCalledExactlyOnceWith({
-          uri: "https://example.com/latest.mp3",
-        });
-        expect(audio.player.play).toHaveBeenCalledOnce();
-      }
-    },
-  );
-
-  it.each([false, true])(
-    "cancels a second tap while buffering with isLoaded=%s",
-    async (isLoaded) => {
-      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-      const container = document.createElement("div");
-      root = createRoot(container);
-      audio.status = { ...audio.status, isLoaded, isBuffering: isLoaded };
-      let resolve: (uri: string) => void = () => {};
-      audio.refresh.mockImplementation(
-        () =>
-          new Promise((done) => {
-            resolve = done;
-          }),
-      );
-      const preview = createElement(ThreadInlineFilePreview, {
-        source: {
-          kind: "document",
-          name: "sound.mp3",
-          environmentId: EnvironmentId.make("environment-1"),
-          resource: {
-            _tag: "workspace-file",
-            threadId: ThreadId.make("thread-1"),
-            path: "/repo/sound.mp3",
-          },
-        },
-        onOpen() {},
-      });
-      act(() => root!.render(preview));
-      const button = container.querySelector<HTMLButtonElement>('button[aria-label="Play audio"]')!;
-      await act(async () => button.click());
-      expect(audio.player.play).toHaveBeenCalledTimes(isLoaded ? 1 : 0);
-      expect(button.disabled).toBe(false);
-      expect(button.getAttribute("aria-label")).toBe("Pause audio");
-      expect(button.getAttribute("aria-busy")).toBe("true");
-      await act(async () => button.click());
-      expect(audio.player.pause).toHaveBeenCalled();
-      expect(button.getAttribute("aria-label")).toBe("Play audio");
-      expect(button.getAttribute("aria-busy")).toBe("false");
-      if (!isLoaded) await act(async () => resolve("https://example.com/sound.mp3"));
-      expect(audio.player.play).toHaveBeenCalledTimes(isLoaded ? 1 : 0);
-      if (!isLoaded) {
-        expect(audio.player.replace).not.toHaveBeenCalled();
-        audio.refresh.mockResolvedValue("https://example.com/sound.mp3");
-      }
-      await act(async () => button.click());
-      expect(audio.player.play).toHaveBeenCalledTimes(isLoaded ? 2 : 1);
-      audio.status = { ...audio.status, isLoaded: true, didJustFinish: true, currentTime: 10 };
-      await act(async () =>
-        root!.render(createElement(ThreadInlineFilePreview, { ...preview.props })),
-      );
-      expect(button.getAttribute("aria-label")).toBe("Play audio");
-      await act(async () => button.click());
-      expect(audio.player.seekTo).toHaveBeenCalledWith(0);
-      expect(audio.player.play).toHaveBeenCalledTimes(isLoaded ? 3 : 2);
-    },
-  );
-
-  it("keeps a started inline audio player mounted when its row scrolls out of view", async () => {
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    audio.status = { ...audio.status, isLoaded: true };
-    const container = document.createElement("div");
-    root = createRoot(container);
-    const retainRow = vi.fn();
-    const render = (visible: boolean) =>
-      root!.render(
-        createElement(
-          ThreadMediaRetainContext,
-          { value: retainRow },
-          createElement(
-            ThreadMediaVisibleContext,
-            { value: visible },
-            createElement(ThreadInlineFilePreview, {
-              source: { kind: "document", name: "sound.mp3", uri: "https://example.com/sound.mp3" },
-              onOpen() {},
-            }),
-          ),
-        ),
-      );
-    await act(async () => render(true));
-    const playButton = () =>
-      container.querySelector<HTMLButtonElement>('button[aria-label="Play audio"]');
-    const pauseButton = () =>
-      container.querySelector<HTMLButtonElement>('button[aria-label="Pause audio"]');
-    expect(playButton()).not.toBeNull();
-    // An idle preview still unmounts off-screen, so off-screen rows stay cheap.
-    await act(async () => render(false));
-    expect(playButton()).toBeNull();
-    await act(async () => render(true));
-    await act(async () => playButton()!.click());
-    expect(audio.player.play).toHaveBeenCalledOnce();
-    expect(pauseButton()).not.toBeNull();
-    // The feed list recycles rows beyond its draw distance, so the row itself is pinned too.
-    expect(retainRow).toHaveBeenLastCalledWith(true);
-    audio.player.release.mockClear();
-    audio.player.pause.mockClear();
-    // Scrolling the playing chip out of view (or a new reply pushing it out)
-    // must not unmount it: unmounting disposes the native player mid-playback.
-    await act(async () => render(false));
-    expect(pauseButton()).not.toBeNull();
-    expect(audio.player.release).not.toHaveBeenCalled();
-    expect(audio.player.pause).not.toHaveBeenCalled();
-    // Once playback finishes, the off-screen preview can unmount again.
-    audio.status = { ...audio.status, didJustFinish: true, currentTime: 10 };
-    await act(async () => render(false));
-    expect(pauseButton()).toBeNull();
-    expect(playButton()).toBeNull();
-    expect(audio.player.release).toHaveBeenCalledOnce();
-    expect(retainRow).toHaveBeenLastCalledWith(false);
   });
 });
 
@@ -1399,28 +673,6 @@ describe("PDF preview detection", () => {
     [{ name: "https://example.com/page?download=report.pdf" }, false],
   ])("classifies %j as %s", (file, expected) => {
     expect(isPdfFile(file)).toBe(expected);
-  });
-});
-
-describe("inline file previews", () => {
-  it.each([
-    [{ name: "sound.MP3" }, "audio"],
-    [{ name: "sound", mimeType: "audio/wav" }, "audio"],
-    [{ name: "report.PDF", mimeType: "text/plain" }, null],
-    [{ name: "report.csv" }, null],
-    [{ name: "report.tsv" }, null],
-    [{ name: "report", mimeType: "text/csv; charset=utf-8" }, null],
-    [{ name: "report.csv", mimeType: "image/png" }, null],
-    [{ name: "image.png" }, null],
-    [{ name: "clip.mp4" }, null],
-    [{ name: "file.zip" }, null],
-    [{ name: "report.docx" }, null],
-    [{ name: "report.xlsx" }, null],
-    [{ name: "report.pptx" }, null],
-    [{ name: "download", mimeType: "application/pdf" }, null],
-    [{ name: "sound.mp3", mimeType: "application/pdf" }, null],
-  ])("classifies %j as %s", (file, expected) => {
-    expect(inlineFilePreviewKind(file)).toBe(expected);
   });
 });
 

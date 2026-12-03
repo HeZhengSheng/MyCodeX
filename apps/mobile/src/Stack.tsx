@@ -132,8 +132,6 @@ import {
 } from "./features/settings/ScheduledTaskPickerScreens";
 import { SettingsKeyboardRouteScreen } from "./features/settings/SettingsKeyboardRouteScreen";
 import { SettingsLegalRouteScreen } from "./features/settings/SettingsLegalRouteScreen";
-import { SettingsVoiceRouteScreen } from "./features/settings/SettingsVoiceRouteScreen";
-import { SettingsVoiceModelsRouteScreen } from "./features/settings/SettingsVoiceModelsRouteScreen";
 import {
   SettingsOpenSourceLicenseRouteScreen,
   SettingsOpenSourceLicensesRouteScreen,
@@ -196,7 +194,6 @@ const ROUTE_TITLES: Readonly<Record<string, string>> = {
   SettingsLanguage: msg("Language"),
   SettingsProjectOverview: msg("Projects"),
   SettingsKeyboard: msg("Keyboard"),
-  SettingsVoice: msg("Voice"),
   SettingsFollowUp: msg("Chat", { $context: "noun, settings page title" }),
   SettingsScheduledTasks: msg("Scheduled tasks"),
   SettingsScheduledTaskNew: msg("New scheduled task"),
@@ -363,15 +360,6 @@ const SETTINGS_SCREENS = {
     screen: SettingsKeyboardRouteScreen,
     linking: "settings/keyboard",
     options: settingsPage(),
-  }),
-  SettingsVoice: createNativeStackScreen({
-    screen: SettingsVoiceRouteScreen,
-    linking: { path: "settings/voice", alias: ["settings/microphone"] },
-    options: settingsPage(),
-  }),
-  SettingsVoiceModels: createNativeStackScreen({
-    screen: SettingsVoiceModelsRouteScreen,
-    options: SEARCH_SHEET_ROUTE,
   }),
   SettingsFollowUp: createNativeStackScreen({
     screen: SettingsFollowUpRouteScreen,

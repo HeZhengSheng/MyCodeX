@@ -95,25 +95,25 @@ describe("searchSettings", () => {
 
   it("ranks a setting by its displayed title in the active language", () => {
     const items: ReadonlyArray<SettingsSearchItem> = [
-      { id: "dictation", title: "Dictation", to: "/settings/general", searchTerms: ["language"] },
+      { id: "locale", title: "Locale", to: "/settings/general", searchTerms: ["language"] },
       {
-        id: "speech-language",
-        title: "Speech language",
+        id: "interface-language",
+        title: "Interface language",
         to: "/settings/general",
-        searchTerms: ["dictation"],
+        searchTerms: ["locale"],
       },
       { id: "language", title: "Language", to: "/settings/general" },
     ];
     const german: Record<string, string> = {
-      "Speech language": "Diktiersprache",
+      "Interface language": "Oberflachensprache",
       language: "Sprache",
       Language: "Sprache",
     };
     const ids = (query: string) =>
       searchSettings(query, items, (message) => german[message] ?? message).map((item) => item.id);
 
-    expect(ids("Sprache")).toEqual(["language", "speech-language", "dictation"]);
-    expect(ids("Language")).toEqual(["language", "speech-language", "dictation"]);
+    expect(ids("Sprache")).toEqual(["language", "interface-language", "locale"]);
+    expect(ids("Language")).toEqual(["language", "interface-language", "locale"]);
   });
 
   it("shows the Secrets page in nav and search only when an environment enables secret providers", () => {
@@ -305,7 +305,6 @@ describe("searchSettings", () => {
       ["Top Span Names", "diagnostics"],
       ["Slowest Spans", "diagnostics"],
       ["Third-party notices", "open-source-licenses"],
-      ["Your dictionary", "speech-dictionary"],
     ] as const) {
       expect(searchSettings(title)[0]?.id, title).toBe(id);
     }
@@ -348,7 +347,7 @@ describe("settings search targets", () => {
     expect(isSettingsSearchScopeAvailable(fallback.scope, "environment")).toBe(true);
     expect(isSettingsSearchScopeAvailable(fallback.scope, "all")).toBe(true);
     expect(isSettingsSearchScopeAvailable(fallback.scope, "project")).toBe(false);
-    for (const id of ["response-streaming", "speech-project-dictionary", "project-actions"]) {
+    for (const id of ["response-streaming", "project-actions"]) {
       expect(getSettingsSearchTargetScope(id)?.scope).toBe("project-defaults");
     }
     for (const scope of ["all", "environment", "project"] as const) {

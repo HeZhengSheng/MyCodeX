@@ -323,18 +323,6 @@ export const make = Effect.gen(function* () {
           { role: "delete", label: m(msg("Delete", { $context: "Edit menu item" })) },
           { type: "separator" },
           { role: "selectAll", label: m(msg("Select All", { $context: "Edit menu item" })) },
-          ...(environment.platform === "darwin"
-            ? [
-                { type: "separator" as const },
-                {
-                  label: m(msg("Speech", { $context: "menu, text-to-speech" })),
-                  submenu: [
-                    { role: "startSpeaking" as const, label: m(msg("Start Speaking")) },
-                    { role: "stopSpeaking" as const, label: m(msg("Stop Speaking")) },
-                  ],
-                },
-              ]
-            : []),
         ],
       },
       {

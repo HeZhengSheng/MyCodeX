@@ -14,11 +14,7 @@ import { ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation } from "@t3t
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
-import {
-  ThreadMarkdownVideo,
-  ThreadMediaRetainContext,
-  ThreadMediaVisibleContext,
-} from "./ThreadMarkdownVideo";
+import { ThreadMarkdownVideo, ThreadMediaVisibleContext } from "./ThreadMarkdownVideo";
 import { useMarkdownImageSource } from "../../native/useMarkdownImageSource";
 import {
   enrichedContextLinkCustomization,
@@ -128,7 +124,7 @@ import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { textDirection } from "@t3tools/shared/textDirection";
-import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType } from "../../native/native-layout-metrics";
 import { isDuoDevice } from "../../lib/device-type";
@@ -144,10 +140,8 @@ import {
   useSyncExternalStore,
   useId,
   type ComponentPropsWithRef,
-  type Dispatch,
   type ReactNode,
   type RefObject,
-  type SetStateAction,
 } from "react";
 import {
   Image,
@@ -186,8 +180,7 @@ import {
 import { messageImageGallery } from "./messageImageGallery";
 import { MARKDOWN_IMAGE_MAX_WIDTH, resolveMarkdownImageDisplaySize } from "./markdownImageSize";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
-import { inlineFilePreviewKind, isPdfFile } from "../../lib/filePreview";
-import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
+import { isPdfFile } from "../../lib/filePreview";
 import { flattenThemeColor, themeColorWithContrast } from "../../lib/mobileTheme";
 import { PresentationSource } from "../../components/ui/NativePresentation";
 import { NativeScrollViewMarker } from "../../native/NativeScrollViewMarker";
@@ -864,33 +857,6 @@ function MessageAttachmentFile(props: {
           mimeType: attachment.mimeType,
           sizeBytes: String(attachment.sizeBytes),
         });
-  const inlineKind = inlineFilePreviewKind(attachment);
-  if (inlineKind) {
-    return (
-      <PresentationSource identifier={sourceIdentifier}>
-        <ThreadInlineFilePreview
-          key={attachment.id}
-          source={{
-            kind: "document",
-            name: attachment.name,
-            mimeType: attachment.mimeType,
-            environmentId: props.environmentId,
-            resource: {
-              _tag: "attachment",
-              attachmentId: attachment.id,
-              fileName: attachment.name,
-              mimeType: attachment.mimeType,
-              disposition: "inline",
-            },
-          }}
-          sizeBytes={attachment.sizeBytes}
-          onOpen={openAttachment}
-          onPlaybackStart={props.onPlaybackStart}
-          onLongPress={() => shareFile(sourceIdentifier)}
-        />
-      </PresentationSource>
-    );
-  }
 
   if (videoType !== null) {
     return (
@@ -1248,26 +1214,12 @@ function ThreadFeedScrollView(props: ComponentPropsWithRef<typeof Animated.Scrol
   );
 }
 
-function ThreadMediaVisibility(props: {
-  readonly rowId: string;
-  readonly setRetainedRowId: Dispatch<SetStateAction<string | null>>;
-  readonly children: ReactNode;
-}) {
-  const { rowId, setRetainedRowId } = props;
+function ThreadMediaVisibility(props: { readonly children: ReactNode }) {
   const [visible, setVisible] = useState(false);
   useViewabilityAmount<ThreadFeedEntry>(
     useCallback((token) => setVisible(token.sizeVisible > 0), []),
   );
-  const retain = useCallback(
-    (retained: boolean) =>
-      setRetainedRowId((current) => (retained ? rowId : current === rowId ? null : current)),
-    [rowId, setRetainedRowId],
-  );
-  return (
-    <ThreadMediaRetainContext value={retain}>
-      <ThreadMediaVisibleContext value={visible}>{props.children}</ThreadMediaVisibleContext>
-    </ThreadMediaRetainContext>
-  );
+  return <ThreadMediaVisibleContext value={visible}>{props.children}</ThreadMediaVisibleContext>;
 }
 
 /** The reply a link sits in; a file it cites may be where the agent worked before writing it. */
@@ -3207,10 +3159,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // Without the tunnel, loopback links fall through to the system browser like any other link.
   const deviceLoopbackUrl = (href: string) =>
     previewTunnelOff ? null : loopbackUrlForDevice(href);
-  // Recycling a row disposes its native audio player, so a started clip's row stays rendered.
-  const [retainedMediaRowId, setRetainedMediaRowId] = useState<string | null>(null);
-  const focused = useIsFocused();
-  if (!focused && retainedMediaRowId !== null) setRetainedMediaRowId(null);
   const { themeAppearance } = useAppearancePreferences();
   const copyFeedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const headerMaterialVisibleRef = useRef(false);
@@ -3710,19 +3658,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         />
       );
     }
-    if (media?.kind === "audio") {
-      return (
-        <ThreadInlineFilePreview
-          key={image.href}
-          source={media.source}
-          onOpen={() => onMarkdownLinkPress(image.href, true)}
-          onPlaybackStart={onInlinePlaybackStart}
-        />
-      );
-    }
     const fileLink = resolveMarkdownLinkPresentation(image.href);
     if (
-      (media && (media.kind === "pdf" || media.kind === "document" || media.kind === "file")) ||
+      (media &&
+        (media.kind === "pdf" ||
+          media.kind === "document" ||
+          media.kind === "file" ||
+          media.kind === "audio")) ||
       (fileLink.kind === "file" && fileLink.line !== undefined)
     ) {
       const name =
@@ -4298,7 +4240,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         threadId={props.threadId}
         workspaceRoot={props.workspaceRoot}
       >
-        <ThreadMediaVisibility rowId={info.item.id} setRetainedRowId={setRetainedMediaRowId}>
+        <ThreadMediaVisibility>
           {info.item.type === "message" &&
           info.item.message.projectedItem?.item.type === "user_message" &&
           info.item.message.projectedItem.item.freshContext ? (
@@ -4454,7 +4396,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             }}
             getFixedItemSize={getFixedItemSize}
             drawDistance={500}
-            {...(retainedMediaRowId ? { alwaysRender: { keys: [retainedMediaRowId] } } : {})}
             keyboardShouldPersistTaps="always"
             keyboardDismissMode="none"
             // Android scrolls a tapped selectable message into view when it takes focus, which reads

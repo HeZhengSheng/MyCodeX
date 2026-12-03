@@ -297,6 +297,27 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       }).pipe(Effect.provide(layerKeybindings())),
   );
 
+  it.effect("removes retired dictation bindings while keeping other custom shortcuts", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const keybindings = yield* Keybindings.Keybindings;
+      const fs = yield* FileSystem.FileSystem;
+      const custom = { key: "alt+j", command: "terminal.toggle" } as const;
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [custom]);
+      yield* fs.writeFileString(
+        keybindingsConfigPath,
+        JSON.stringify([custom, { key: "mod+shift+d", command: "composer.dictation" }]),
+      );
+
+      const runtime = yield* keybindings.loadConfigState;
+      assert.deepEqual(runtime.issues, []);
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+      const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+      assert.includeDeepMembers([...persisted], [custom]);
+      assert.notInclude(yield* fs.readFileString(keybindingsConfigPath), "composer.dictation");
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
   it.effect("adds a late default to an existing command once", () =>
     Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;

@@ -6,7 +6,6 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import type { useAttachmentDocument } from "../../lib/attachmentDocument";
 import { HtmlRenderWebView } from "../threads/HtmlRenderWebView";
-import { AudioFilePreview } from "./AudioFilePreview";
 import { DelimitedFilePreview } from "./DelimitedFilePreview";
 import { EpubFilePreview } from "./EpubFilePreview";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
@@ -17,7 +16,7 @@ import { WorkspaceFileWebPreview } from "./WorkspaceFileWebPreview";
 export function nativeViewerKind(kind: ReturnType<typeof useAttachmentDocument>["kind"]) {
   if (kind === "image") return "image" as const;
   if (kind === "pdf") return "pdf" as const;
-  if (kind === "video" || kind === "unsupported") return "document" as const;
+  if (kind === "video" || kind === "audio" || kind === "unsupported") return "document" as const;
   return null;
 }
 
@@ -92,9 +91,6 @@ export function AttachmentDocumentBody(props: {
   if (!document.uri) return null;
   if (document.kind === "epub")
     return <EpubFilePreview key={document.uri} uri={document.uri} name={props.name} />;
-  if (document.kind === "audio") {
-    return <AudioFilePreview key={document.revision} uri={document.uri} onRetry={document.retry} />;
-  }
   if (document.kind === "html") {
     return props.htmlRender ? (
       <HtmlRenderWebView key={document.uri} uri={document.uri} title={props.name} nested={false} />

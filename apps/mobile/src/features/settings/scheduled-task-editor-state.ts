@@ -92,11 +92,11 @@ export function markScheduledTaskEditorSaved(): void {
 }
 
 export function readScheduledTaskEditor(
-  voiceOwnerKey: string,
+  editorSessionKey: string,
   defaultEditor: ScheduledTaskEditor | null,
 ): ScheduledTaskEditor | null {
   const session = appAtomRegistry.get(scheduledTaskEditorSessionAtom);
-  if (`scheduled-task:${session?.id ?? 0}` !== voiceOwnerKey) return null;
+  if (`scheduled-task:${session?.id ?? 0}` !== editorSessionKey) return null;
   return session ? session.current : defaultEditor;
 }
 

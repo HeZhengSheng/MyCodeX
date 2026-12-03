@@ -558,7 +558,7 @@ describe("BrowserSession", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("asks once per origin and device before a page uses the camera", () =>
+  it.effect("asks once per origin before a page uses the camera", () =>
     Effect.gen(function* () {
       const browserSessions = yield* BrowserSession.BrowserSession;
       const partition = yield* browserSessions.getPartition("scope-a");
@@ -581,7 +581,7 @@ describe("BrowserSession", () => {
         checkHandler(null, "media", origin, { mediaType }) as boolean;
 
       showMessageBox.mockReset();
-      showMessageBox.mockReturnValueOnce(0).mockReturnValueOnce(1).mockReturnValueOnce(1);
+      showMessageBox.mockReturnValueOnce(0).mockReturnValueOnce(1);
       getMediaAccessStatus.mockReturnValue("granted");
 
       assert.isFalse(checkMedia("https://allowed.test", "video"));
@@ -595,16 +595,11 @@ describe("BrowserSession", () => {
       assert.isFalse(checkMedia("https://allowed.test", "audio"));
       assert.strictEqual(showMessageBox.mock.calls.length, 1);
 
-      assert.isFalse(yield* requestMedia("https://blocked.test/", ["video", "audio"]));
-      assert.isFalse(yield* requestMedia("https://blocked.test/", ["audio"]));
+      assert.isFalse(yield* requestMedia("https://blocked.test/", ["video"]));
       assert.isFalse(checkMedia("https://blocked.test", "video"));
-      assert.strictEqual(showMessageBox.mock.calls.length, 2);
-
+      assert.isFalse(yield* requestMedia("https://allowed.test/", ["audio"]));
       assert.isFalse(yield* requestMedia("https://allowed.test/", ["video", "audio"]));
-      assert.strictEqual(
-        showMessageBox.mock.calls[2]?.[0].message,
-        "https://allowed.test wants to use your microphone",
-      );
+      assert.strictEqual(showMessageBox.mock.calls.length, 2);
       assert.isTrue(yield* requestMedia("https://allowed.test/", ["video"]));
       assert.isTrue(checkMedia("https://allowed.test", "video"));
       assert.isFalse(yield* requestMedia("https://allowed.test/", []));
@@ -641,11 +636,9 @@ describe("BrowserSession", () => {
       assert.deepStrictEqual(askForMediaAccess.mock.calls, [["camera"]]);
       assert.strictEqual(showMessageBox.mock.calls.length, 1);
 
-      // macOS denied one of two devices: the page gets nothing and the user learns where to fix it.
+      // A denied camera request tells the user where to grant access.
       askForMediaAccess.mockReset();
-      getMediaAccessStatus.mockImplementation((device) =>
-        device === "camera" ? "not-determined" : "denied",
-      );
+      getMediaAccessStatus.mockReturnValue("denied");
       const recoveryShown = yield* Deferred.make<void>();
       const recoveryAnswer = Promise.withResolvers<number>();
       showMessageBox.mockImplementation((options) => {
@@ -655,63 +648,25 @@ describe("BrowserSession", () => {
         }
         return 0;
       });
-      assert.isFalse(yield* requestMedia("https://second.test/", ["video", "audio"]));
+      assert.isFalse(yield* requestMedia("https://second.test/", ["video"]));
       assert.strictEqual(askForMediaAccess.mock.calls.length, 0);
       yield* Deferred.await(recoveryShown);
       assert.strictEqual(showMessageBox.mock.calls.length, 3);
       assert.strictEqual(
         showMessageBox.mock.calls[1]?.[0].message,
-        "https://second.test wants to use your camera and microphone",
+        "https://second.test wants to use your camera",
       );
-      // Only the microphone is blocked, so the message does not send the user looking for Camera.
       assert.strictEqual(
         showMessageBox.mock.calls[2]?.[0].message,
-        "macOS blocked MX Code from using your microphone",
+        "macOS blocked MX Code from using your camera",
       );
-      assert.isFalse(yield* requestMedia("https://second.test/", ["video", "audio"]));
+      assert.isFalse(yield* requestMedia("https://second.test/", ["video"]));
       assert.strictEqual(showMessageBox.mock.calls.length, 3);
       recoveryAnswer.resolve(0);
       const checkHandler = sessions.get(partition)?.setPermissionCheckHandler.mock.calls[0]?.[0];
-      assert.isFalse(checkHandler(null, "media", "https://second.test", { mediaType: "audio" }));
+      assert.isFalse(checkHandler(null, "media", "https://second.test", { mediaType: "video" }));
       getMediaAccessStatus.mockReturnValue("granted");
-      assert.isTrue(checkHandler(null, "media", "https://second.test", { mediaType: "audio" }));
-    }).pipe(Effect.provide(layerDarwin)),
-  );
-
-  it.effect("names both devices when macOS blocks both", () =>
-    Effect.gen(function* () {
-      const browserSessions = yield* BrowserSession.BrowserSession;
-      const partition = yield* browserSessions.getPartition("scope-a");
-      yield* browserSessions.getSession("scope-a");
-      const requestHandler =
-        sessions.get(partition)?.setPermissionRequestHandler.mock.calls[0]?.[0];
-      assert.isFunction(requestHandler);
-
-      askForMediaAccess.mockReset();
-      getMediaAccessStatus.mockReset();
-      getMediaAccessStatus.mockReturnValue("denied");
-      const recoveryShown = yield* Deferred.make<string>();
-      showMessageBox.mockReset();
-      showMessageBox.mockImplementation((options) => {
-        if (options.message.startsWith("macOS blocked")) {
-          Deferred.doneUnsafe(recoveryShown, Effect.succeed(options.message));
-        }
-        return 0;
-      });
-
-      const granted = yield* Effect.callback<boolean>((resume) => {
-        requestHandler(null, "media", (value: boolean) => resume(Effect.succeed(value)), {
-          requestingUrl: "https://both.test/",
-          mediaTypes: ["video", "audio"],
-          isMainFrame: true,
-        });
-      });
-      assert.isFalse(granted);
-      assert.strictEqual(askForMediaAccess.mock.calls.length, 0);
-      assert.strictEqual(
-        yield* Deferred.await(recoveryShown),
-        "macOS blocked MX Code from using your camera and microphone",
-      );
+      assert.isTrue(checkHandler(null, "media", "https://second.test", { mediaType: "video" }));
     }).pipe(Effect.provide(layerDarwin)),
   );
 
