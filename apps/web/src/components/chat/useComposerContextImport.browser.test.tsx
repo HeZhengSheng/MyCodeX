@@ -199,13 +199,6 @@ it.each([
       : {
           ...attachmentFields,
           kind: "image" as const,
-          source: {
-            kind: "snap-shot" as const,
-            appName: "Finder",
-            windowTitle: "Downloads",
-            capturedAt: "2026-01-01T00:00:00.000Z",
-            accessibleText: "Downloads",
-          },
         }
   ) satisfies ComposerContextRecord;
   const annotation = {
@@ -293,10 +286,6 @@ it.each([
     edit === "delete" || edit === "delete-annotation" ? "Keep this edit" : pastedPrompt,
   );
   const attachments = kind === "file" ? draft.files : draft.images;
-  if (kind === "image" && edit === "retain")
-    expect(draft.images[0]?.source).toEqual(
-      attachment.kind === "image" ? attachment.source : undefined,
-    );
   expect(attachments.map((file) => file.name)).toEqual(
     edit === "undo" ||
       edit === "retain" ||

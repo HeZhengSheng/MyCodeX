@@ -229,7 +229,6 @@ export function useComposerContextImport(input: {
             sizeBytes: file.size,
             previewUrl: "",
             file,
-            ...(record.source ? { source: record.source } : {}),
           }
         : null;
     const ownsAttachment = () => {
