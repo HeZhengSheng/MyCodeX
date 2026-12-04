@@ -10,7 +10,7 @@ MX Code runs Google's official Antigravity ACP agent on your selected environmen
 
 - **Remote sign-in**: Paste the temporary code (or full URL) from Google's completion page into MX Code's code field.
 - **Manual binary**: Install [Antigravity CLI](https://antigravity.google/docs/getting-started) and set **Binary path** to `agy`. Leave blank to use the managed runtime (or `PATH`).
-- **Updates**: Click **Update Antigravity** in provider settings. MX Code requires Antigravity **1.5.1+** (1.5.12+ recommended); running threads finish on their original runtime.
+- **Updates**: Click **Update Antigravity** in provider settings. MX Code requires Antigravity **1.5.1+** (1.5.22+ recommended); running threads finish on their original runtime.
 
 ### Sign-in methods
 
@@ -38,7 +38,8 @@ API keys are stored outside `settings.json`, and ambient `GEMINI_API_KEY` / Goog
 
 - **Project skills**: Loaded in priority order from `.gemini/skills`, `.agents/skills`, then `.agent/skills`.
 - **Global skills**: Loaded from `~/.gemini/config/skills` or `~/.gemini/antigravity-cli/skills` (list `~/.agents/skills` in `~/.gemini/config/skills.json` or `.agents/skills.json` to include it).
-- **Attachments**: Images and audio go directly to the model; PDFs and text files load as documents; videos and other files pass a saved file path (supported videos go natively to Gemini models).
+- **MCP**: Antigravity uses servers configured in MX Code and global servers from `~/.gemini/config/mcp_config.json`. New sessions wait up to five seconds for the global servers before the first prompt. MX Code uses another available provider for titles and commit messages when the global file lists MCP servers.
+- **Attachments**: Images and audio go directly to the model. PDFs and text files load as documents. Word and Excel attachments retain completed text and rows when extraction reaches its limit. Videos and other files pass a saved file path (supported videos go natively to Gemini models).
 
 ## Multiple accounts and removal
 
@@ -52,6 +53,6 @@ Add a separate Antigravity instance in **Settings → Providers** for each Googl
 
 ## Usage and troubleshooting
 
-- MX Code does not read your Google account's Antigravity allowances; **Usage** shows tokens and cost from Antigravity's local history.
+- With a Google sign-in and Antigravity 1.5.22+, **Usage → Limits** shows the Gemini and Claude/GPT subscription allowances. **Usage** shows tokens and cost from Antigravity's local history.
 - Use **Refresh provider status** (web/desktop) or **Refresh models** (mobile) to reload models and access.
 - For `SUBSCRIPTION_REQUIRED` or account restriction errors, see [Google's account plans](https://antigravity.google/docs/plans).

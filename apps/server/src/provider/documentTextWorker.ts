@@ -3,7 +3,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import { characterEntities } from "character-entities";
-import { SaxesParser } from "saxes";
+import { SaxesParser, type SaxesTagPlain } from "saxes";
 import * as Yauzl from "yauzl";
 import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
 
@@ -117,6 +117,8 @@ interface XmlNode {
   name: string;
   attrs: Record<string, string>;
   children: Array<XmlNode | string>;
+  /** Set on the root of a partial part that passed the node limit; the rest was not read. */
+  truncated?: boolean;
   imageDescription?: string;
   pptxHidden?: boolean;
   docxHidden?: boolean;
@@ -318,12 +320,15 @@ function hasImportantDisplayNone(style: string): boolean {
 
 type WordStyleRunHidden = (id: string | undefined, ancestors: readonly XmlNode[]) => boolean;
 
+const PARTIAL_DROPPED = new Set(["p", "si", "row", "tr", "footnote", "endnote"]);
+
 function xml(
   source: string,
   extension: string,
   wordStyles?: WordStyleRunHidden | "definitions",
   odfTextStyles?: OdfTextStyles,
   odfHiddenLayers?: Set<string>,
+  partial = false,
 ): XmlNode {
   const odf = [".odt", ".ods", ".odp"].includes(extension);
   const xlsx = extension === ".xlsx";
@@ -332,10 +337,14 @@ function xml(
   const wordMergeTables = new WeakSet<XmlNode>();
   let rootTagName: string | undefined;
   let nodes = 0;
+  const openTags: SaxesTagPlain[] = [];
+  const nodeLimit = new Truncation("XML node limit");
   const parser = new SaxesParser();
   if (extension === ".epub") Object.assign(parser.ENTITIES, characterEntities);
   parser.on("opentag", (tag) => {
-    if (++nodes > 200_000 || stack.length > 128) throw new Truncation("XML structure limit");
+    if (stack.length > 128) throw new Truncation("XML structure limit");
+    if (++nodes > 200_000) throw nodeLimit;
+    openTags.push(tag);
     rootTagName ??= tag.name;
     const name = tag.name.split(":").at(-1)!;
     const node: XmlNode = {
@@ -468,7 +477,8 @@ function xml(
     )
       node.markupCompatibility = true;
   });
-  parser.on("closetag", (tag) => {
+  const closeTag = (tag: SaxesTagPlain) => {
+    openTags.pop();
     const node = stack.pop()!;
     const parent = stack.at(-1)!;
     const columnAlternateContent = parent.xlsxColumnAlternateContent;
@@ -742,16 +752,30 @@ function xml(
           !(child.name === "Choice" && child.markupCompatibility),
       );
     }
-  });
+  };
   const text = (value: string) => {
     const node = stack.at(-1)!;
     if (node.odfSpanHidden) return;
     node.children.push(value);
     if (value.trim() !== "") node.hasText = true;
   };
+  parser.on("closetag", closeTag);
   parser.on("text", text);
   parser.on("cdata", text);
-  parser.write(source).close();
+  try {
+    parser.write(source).close();
+  } catch (error) {
+    if (error !== nodeLimit || !partial) throw error;
+    // Keep completed text only; an open paragraph, row or shared string is incomplete.
+    const cut = stack.findIndex((node) => PARTIAL_DROPPED.has(node.name));
+    if (cut > 0) {
+      stack[cut - 1]!.children.pop();
+      stack.length = cut;
+      openTags.length = cut - 1;
+    }
+    while (openTags.length) closeTag(openTags.at(-1)!);
+    root.truncated = true;
+  }
   return root;
 }
 
@@ -1782,16 +1806,24 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       wordStyles?: WordStyleRunHidden | "definitions",
       odfTextStyles?: OdfTextStyles,
       odfHiddenLayers?: Set<string>,
+      partial?: boolean,
     ): XmlNode => {
       try {
         const data = files.get(part(name));
         if (!data) throw new Error("Missing document part");
-        return xml(data, extension, wordStyles, odfTextStyles, odfHiddenLayers);
+        return xml(data, extension, wordStyles, odfTextStyles, odfHiddenLayers, partial);
       } catch (error) {
         if (error instanceof Truncation) throw error;
         skip(name);
         return { name: "root", attrs: {}, children: [] };
       }
+    };
+    // Text parts past the node limit keep what was read before it, and the text ends after them.
+    // Parts that decide structure or visibility (relationships, styles) still fail whole.
+    const readText = (name: string, wordStyles?: WordStyleRunHidden) =>
+      read(name, wordStyles, undefined, undefined, true);
+    const endIfCut = (tree: XmlNode) => {
+      if (tree.truncated) throw new Truncation("XML node limit");
     };
     const partRels = (name: string) =>
       NodePath.posix.join(
@@ -1830,14 +1862,17 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         .slice(1);
       const styles = has(stylesPath) ? read(stylesPath, "definitions") : undefined;
       const styleRunHidden = styles && wordStyleVisibility(styles);
-      const doc = read(main, styleRunHidden);
+      const doc = readText(main, styleRunHidden);
+      let notesCut = false;
       // Footnotes and endnotes live in their own parts; put each inline where it is referenced.
       for (const kind of ["footnote", "endnote"]) {
         const noteTarget = relationTarget(`${kind}s`);
         const notePath = noteTarget && NodePath.posix.resolve(dir, noteTarget).slice(1);
         if (!notePath || !has(notePath)) continue;
         const bodies = new Map<string, string>();
-        for (const note of all(read(notePath, styleRunHidden), kind)) {
+        const notes = readText(notePath, styleRunHidden);
+        notesCut ||= notes.truncated === true;
+        for (const note of all(notes, kind)) {
           const body = Array.from(wordNoteParagraphs(note), (paragraph) =>
             [...text(paragraph)].filter((part) => typeof part === "string").join(""),
           )
@@ -1878,6 +1913,8 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           }
       }
       yield* paragraphs(doc);
+      endIfCut(doc);
+      if (notesCut) throw new Truncation("XML node limit");
     } else if ([".odt", ".ods", ".odp"].includes(extension)) {
       const odfFamily = (): OdfStyleFamily => ({ common: new Map(), automatic: new Map() });
       const odfTextStyles: OdfTextStyles | undefined =
@@ -1961,7 +1998,8 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         ? children(cellFormats).map((node) => normalizeNumberFormatId(node.attrs.numFmtId))
         : [];
       const sharedPath = workbookPartPath("sharedStrings");
-      const strings = has(sharedPath) ? [...all(read(sharedPath), "si")] : [];
+      const sharedStrings = has(sharedPath) ? readText(sharedPath) : undefined;
+      const strings = sharedStrings ? [...all(sharedStrings, "si")] : [];
       const populatedStrings = strings.map(hasXstringText);
       for (const sheet of all(workbook, "sheet")) {
         const sheetName = sheet.attrs.name && decodeXstring(sheet.attrs.name);
@@ -1971,7 +2009,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           skip(`sheet relationship ${sheetName}`);
           continue;
         }
-        const worksheet = read(resolveWorkbookPart(target));
+        const worksheet = readText(resolveWorkbookPart(target));
         const columnLimit = 512;
         const columnStyles: Array<string | undefined> = [];
         for (const group of worksheetColumnChildren(childNamed(worksheet, "worksheet"), "cols")) {
@@ -1989,6 +2027,9 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           const value = all(cell, "v").next().value;
           if (cell.attrs.t === "s") {
             const raw = value?.children.find((child) => typeof child === "string")?.trim();
+            // A string past the node limit of the shared string table was never read.
+            if (raw && sharedStrings?.truncated && Number(raw) >= strings.length)
+              throw new Truncation("XML node limit");
             return !!raw && !!populatedStrings[Number(raw)];
           }
           if (cell.attrs.t === "inlineStr") return hasXstringText(cell);
@@ -2048,6 +2089,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           yield "\n";
           if (columnsTruncated) throw new Truncation("Column limit");
         }
+        endIfCut(worksheet);
       }
     } else if (extension === ".pptx") {
       const presentationPath = mainPart("ppt/presentation.xml");
