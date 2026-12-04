@@ -7,6 +7,7 @@ import {
   GuestMessageId,
   GuestShareId,
   NonNegativeInt,
+  PositiveInt,
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
@@ -69,6 +70,17 @@ const ContextLabel = Schema.String.check(Schema.isMaxLength(COMPOSER_CONTEXT_LAB
 const BoundedString = (max: number) => Schema.String.check(Schema.isMaxLength(max));
 const ShortString = BoundedString(2_048);
 const NullableShortString = Schema.NullOr(ShortString);
+
+export const PullRequestContextMetadata = Schema.Struct({
+  number: PositiveInt,
+  title: ShortString,
+  url: ShortString,
+  headBranch: ShortString,
+  baseBranch: ShortString,
+  state: Schema.Literals(["open", "closed", "merged"]),
+  isDraft: Schema.Boolean,
+});
+export type PullRequestContextMetadata = typeof PullRequestContextMetadata.Type;
 
 const recordBase = {
   version: Schema.Literal(1),
@@ -176,6 +188,7 @@ export const ReviewCommentContextRecord = Schema.Struct({
   text: BoundedString(COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS),
   diff: BoundedString(COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS),
   fenceLanguage: Schema.optionalKey(BoundedString(64)),
+  pullRequest: Schema.optionalKey(PullRequestContextMetadata),
 }).check(Schema.makeFilter((record) => record.endIndex >= record.startIndex));
 export type ReviewCommentContextRecord = typeof ReviewCommentContextRecord.Type;
 

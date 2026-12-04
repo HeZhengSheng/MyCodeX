@@ -22,6 +22,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     sidebarProjectScopeKeys: [],
     threadLastVisitedAtById: {},
     defaultAdvertisedEndpointKey: null,
+    pullRequestMergeMethod: "merge",
     ...overrides,
   };
 }
@@ -119,6 +120,12 @@ describe("parsePersistedState", () => {
       sidebarProjectScopeKeys: [],
       pullRequestMergeMethod: "merge",
     });
+  });
+
+  it("keeps a persisted fast-forward merge method", () => {
+    expect(
+      parsePersistedState({ pullRequestMergeMethod: "fast-forward" }).pullRequestMergeMethod,
+    ).toBe("fast-forward");
   });
 
   it("migrates legacy CWD project preferences into local alias keys", () => {
@@ -232,7 +239,7 @@ describe("uiStateStore persistence", () => {
     const migrated = parsePersistedState({ expandedProjectCwds: ["/repo/a"] });
     expect(resolveProjectExpanded(migrated.projectExpandedById, [projectBKey])).toBe(false);
 
-    persistState(migrated);
+    persistState({ ...migrated, pullRequestMergeMethod: "squash" });
     const reloaded = parsePersistedState(
       JSON.parse(localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}") as PersistedUiState,
     );

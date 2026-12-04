@@ -394,6 +394,25 @@ describe("wordsHast", () => {
     ).toBe('<p dir="ltr">a b c </p>\n<pre><code class="language-text">A\n</code></pre>');
   });
 
+  it("links a change request's references and resolves its root-relative media", () => {
+    const autolinks = (text: string) =>
+      [...text.matchAll(/#(\d+)/g)].map((match) => ({
+        index: match.index,
+        text: match[0],
+        label: match[0],
+        url: `https://forge.dev/o/r/pull/${match[1]}`,
+        kind: "reference" as const,
+      }));
+    const html = wordsHtml("See #12 and `#13`.\n\n![shot](/api/attachments/1)", {
+      extensions: { changeRequest: { repositoryUrl: "https://forge.dev/o/r", autolinks } },
+    });
+    expect(html).toContain(
+      '<a href="https://forge.dev/o/r/pull/12" data-pull-request-autolink="reference">#12</a>',
+    );
+    expect(html).toContain('<code data-inline-code="" dir="ltr">#13</code>');
+    expect(html).toContain('src="https://forge.dev/api/attachments/1"');
+  });
+
   it("renders math as SVG, and keeps money as text", () => {
     const html = toHtml(
       wordsHast("Costs $34.58 and $15.00, and $x^2 \\text{ for } n$ is math.\n\n$$\na\n$$", {

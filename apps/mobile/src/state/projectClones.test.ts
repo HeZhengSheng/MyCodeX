@@ -28,6 +28,7 @@ it("stops waiting when a tracked clone disappears", async () => {
     projectId,
     remoteUrl: "https://example.com/repo.git",
     destinationPath: "/checkout",
+    repository: null,
     phase: "running",
     stage: "connecting",
     percent: null,

@@ -25,6 +25,8 @@ function promptLinkErrorMessage(error: PromptLinkError, resolve: MFunctionType):
           "This prompt had only hidden characters, so it may be malicious. MX Code did not open it.",
         ),
       );
+    case "unreadable-pull-request":
+      return resolve(msg("This link names a pull request MX Code cannot read."));
     case "missing-prompt":
       return resolve(msg("This link has no prompt."));
     case "unreadable-repository":

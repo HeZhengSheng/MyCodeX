@@ -1,8 +1,4 @@
-import {
-  EnvironmentHttpCommonError,
-  OrchestrationV2ShellResumable,
-  type OrchestrationV2ShellSnapshot,
-} from "@t3tools/contracts";
+import { EnvironmentHttpCommonError, OrchestrationV2ShellResumable } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -19,7 +15,10 @@ import {
   executeAuthenticatedEnvironmentHttpRequest,
   withOrchestrationProtocolHeader,
 } from "./environmentHttpAuth.ts";
-import { decodeShellSnapshot } from "./shellSnapshotDecode.ts";
+import {
+  decodeShellSnapshotDeferringPullRequests,
+  type DeferredShellSnapshot,
+} from "./shellPullRequests.ts";
 
 export interface ShellSnapshotOptions {
   readonly omitIdleSubagents?: boolean;
@@ -29,7 +28,7 @@ export interface ShellSnapshotOptions {
 }
 
 /** `projectIdentities` names the repository identities the snapshot carried. */
-export interface ShellHttpSnapshot extends OrchestrationV2ShellSnapshot {
+export interface ShellHttpSnapshot extends DeferredShellSnapshot {
   readonly projectIdentities?: string;
 }
 
@@ -96,7 +95,7 @@ const decodeShellSnapshotResponse = (
           Predicate.isObject(json) && typeof json.projectIdentities === "string"
             ? json.projectIdentities
             : undefined;
-        return decodeShellSnapshot(json).pipe(
+        return decodeShellSnapshotDeferringPullRequests(json).pipe(
           Effect.map((snapshot) =>
             projectIdentities === undefined ? snapshot : { ...snapshot, projectIdentities },
           ),

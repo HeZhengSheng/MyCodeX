@@ -205,6 +205,7 @@ function threadCreatedEvent(
       interactionMode: "default",
       branch: null,
       worktreePath: null,
+      branchPullRequest: null,
       activeOrderKey: null,
       activeProviderThreadId: providerThreadId,
       lineage: {
@@ -258,7 +259,9 @@ it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the sn
       textGeneration: {
         generateBranchName: () => Effect.die("unused"),
         generateCommitMessage: () => Effect.die("unused"),
+        generatePrContent: () => Effect.die("unused"),
         generateThreadTitle: () => Effect.die("unused"),
+        generateReviewGuide: () => Effect.die("unused"),
       },
       snapshot: {
         refreshUsage: Deferred.succeed(refreshed, undefined).pipe(Effect.asVoid),

@@ -38,6 +38,9 @@ import { WorkspaceTabDock } from "./WorkspaceTabDock";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../AdaptiveWorkspaceLayout";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
 
+const PULL_REQUEST_ICON = require("../../../../assets/icons/pull-request.png");
+const ISSUE_ICON = require("../../../../assets/icons/issue.png");
+
 /** Retain each native controller tree; removing its root can leave RNS's stack empty. */
 function RetainedWorkspaceTab(props: {
   readonly slot: string;
@@ -250,7 +253,19 @@ export function WorkspaceNativeTabs(props: {
                   contentReady: mountedSlots.has(slot),
                   icon: settings
                     ? { type: "sfSymbol", name: "gearshape" }
-                    : { type: "sfSymbol", name: NAVIGATION_TAB_ICONS[tab] },
+                    : tab === "pullRequests"
+                      ? {
+                          type: "imageSource",
+                          imageSource: PULL_REQUEST_ICON,
+                          renderingMode: "template",
+                        }
+                      : tab === "issues"
+                        ? {
+                            type: "imageSource",
+                            imageSource: ISSUE_ICON,
+                            renderingMode: "template",
+                          }
+                        : { type: "sfSymbol", name: NAVIGATION_TAB_ICONS[tab] },
                   selectedIcon:
                     !settings && tab === "threads"
                       ? { type: "sfSymbol", name: "text.bubble.fill" }

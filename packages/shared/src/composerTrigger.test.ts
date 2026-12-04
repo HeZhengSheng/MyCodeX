@@ -29,6 +29,7 @@ describe("detectComposerTrigger", () => {
   it.each(["\u3000", "\u00a0"])("detects completion after Unicode space %j", (space) => {
     for (const [token, kind, query] of [
       ["@src", "path", "src"],
+      ["#123", "pull-request", "123"],
       ["$review", "skill", "review"],
       ["/model", "slash-command", "model"],
     ]) {
@@ -83,12 +84,52 @@ describe("detectComposerTrigger", () => {
     (text) => expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 
-  it.each(["#123", "#Heading", "(#123)"])(
-    "does not detect a pull request trigger in %j",
-    (text) => {
-      expect(detectComposerTrigger(text, text.length)).toBeNull();
-    },
-  );
+  it.each([
+    ["", "", ""],
+    ["Compare ", "8737", ""],
+    ["Compare (", "", ")"],
+    ["Compare(", "fix-name", ")"],
+    ["((", "fix_name", "))"],
+    ["[", "8737", "]"],
+    ["{", "8737", "}"],
+    ["【", "修正", "】"],
+  ])("keeps brackets outside the PR range after %j", (prefix, query, suffix) => {
+    const text = `${prefix}#${query}`;
+    expect(detectComposerTrigger(`${text}${suffix}`, text.length)).toEqual({
+      kind: "pull-request",
+      query,
+      rangeStart: prefix.length,
+      rangeEnd: text.length,
+    });
+  });
+
+  it("keeps pull-request search active for titles with combining marks", () => {
+    expect(detectComposerTrigger("#cafe\u0301", 6)).toEqual({
+      kind: "pull-request",
+      query: "cafe\u0301",
+      rangeStart: 0,
+      rangeEnd: 6,
+    });
+    expect(detectComposerTrigger("#नमस्ते", "#नमस्ते".length)).toEqual({
+      kind: "pull-request",
+      query: "नमस्ते",
+      rangeStart: 0,
+      rangeEnd: 7,
+    });
+  });
+
+  it.each([
+    "# Heading",
+    "#\u0301",
+    "issue#123",
+    "https://example.com/#123",
+    "(#123)",
+    "[issue#123",
+    "[#_fix",
+    "]#123",
+  ])("does not detect a pull request in %j", (text) => {
+    expect(detectComposerTrigger(text, text.length)).toBeNull();
+  });
 
   it.each([
     ["@src/(#1", "path", "src/(#1"],

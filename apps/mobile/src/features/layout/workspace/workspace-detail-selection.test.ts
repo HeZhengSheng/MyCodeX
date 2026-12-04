@@ -41,6 +41,10 @@ type RouterAction = Parameters<typeof base.getStateForAction>[1];
 
 const threadA = { name: "Thread", params: { environmentId: "env", threadId: "a" } } as const;
 const threadB = { name: "Thread", params: { environmentId: "env", threadId: "b" } } as const;
+const pullRequest = {
+  name: "PullRequest",
+  params: { environmentId: "env", projectId: "p", repository: "o/r", number: 1, host: "h" },
+} as const;
 
 function apply(state: State, action: Parameters<typeof base.getStateForAction>[1]) {
   const next = router.getStateForAction(state, action, options);
@@ -49,8 +53,12 @@ function apply(state: State, action: Parameters<typeof base.getStateForAction>[1
   return base.getRehydratedState(next as State, options);
 }
 
-function select(state: State, detail: WorkspaceDetail) {
-  return apply(state, selectWorkspaceDetail(detail) as unknown as RouterAction);
+function select(
+  state: State,
+  detail: WorkspaceDetail,
+  sheet?: Parameters<typeof selectWorkspaceDetail>[1],
+) {
+  return apply(state, selectWorkspaceDetail(detail, sheet) as unknown as RouterAction);
 }
 
 function push(state: State, name: string, params?: object) {
@@ -75,6 +83,7 @@ describe("selectWorkspaceDetail", () => {
   it.each([
     ["a page drilled into from the thread", (state: State) => push(state, "ThreadFiles")],
     ["a linked thread", (state: State) => push(state, "Thread", threadB.params)],
+    ["a pull request opened from the thread", (state: State) => push(state, "PullRequest")],
     ["a sheet", (state: State) => push(state, "GitOverview")],
   ])("leaves only the selection when %s is on top", (_, drillIn) => {
     const thread = select(home(), threadA);
@@ -85,14 +94,21 @@ describe("selectWorkspaceDetail", () => {
 
   it("replaces another tab's page and Settings with the selection", () => {
     const settings = push(push(select(home(), threadA), "Settings"), "SettingsAppearance");
-    const selected = select(settings, threadB);
-    expect(page(selected)).toEqual({ names: ["Home", "Thread"], index: 1 });
+    const selected = select(settings, pullRequest);
+    expect(page(selected)).toEqual({ names: ["Home", "PullRequest"], index: 1 });
     expect(selected.routes[0]?.key).toBe(settings.routes[0]?.key);
   });
 
-  it("puts Home under a cold-linked thread", () => {
-    const cold = apply(home(), { type: "RESET", payload: { index: 0, routes: [threadB] } });
-    expect(page(select(cold, threadB))).toEqual({ names: ["Home", "Thread"], index: 1 });
+  it("puts Home under a cold-linked page and a sheet over the selection", () => {
+    const cold = apply(home(), { type: "RESET", payload: { index: 0, routes: [pullRequest] } });
+    const selected = select(cold, pullRequest, {
+      name: "PullRequestReviewers",
+      params: pullRequest.params,
+    });
+    expect(page(selected)).toEqual({
+      names: ["Home", "PullRequest", "PullRequestReviewers"],
+      index: 2,
+    });
   });
 
   it("never reuses the page native Back is popping", () => {
@@ -109,9 +125,12 @@ describe("selectWorkspaceDetail", () => {
 });
 
 describe("workspaceDetailLinkAction", () => {
-  it("selects a linked thread and leaves other links alone", () => {
+  it("selects a linked thread or pull request, and leaves other links alone", () => {
     expect(workspaceDetailLinkAction({ routes: [{ name: "Home" }, threadA] })).toEqual(
       selectWorkspaceDetail(threadA),
+    );
+    expect(workspaceDetailLinkAction({ routes: [pullRequest] })).toEqual(
+      selectWorkspaceDetail(pullRequest),
     );
     expect(
       workspaceDetailLinkAction({

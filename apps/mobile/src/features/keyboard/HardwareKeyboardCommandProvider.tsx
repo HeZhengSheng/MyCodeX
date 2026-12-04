@@ -68,6 +68,9 @@ export function HardwareKeyboardCommandProvider({
             {
               threadRef: activeThreadRef,
               title: activeThread?.title ?? "",
+              pullRequests: activeThread?.pullRequests,
+              linkedPullRequestUrl:
+                (activeThread?.linkedPullRequest ?? activeThread?.branchPullRequest)?.url ?? null,
             },
             messages,
           ),

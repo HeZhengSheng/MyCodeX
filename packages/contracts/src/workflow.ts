@@ -1,5 +1,8 @@
 import * as Schema from "effect/Schema";
 
+import { IssueRef } from "./issue.ts";
+import { PullRequestRef } from "./pullRequest.ts";
+
 export const WorkflowRunStatus = Schema.Literals([
   "running",
   "waiting",
@@ -259,10 +262,13 @@ export const WorkflowRunsSubscribeInput = Schema.Struct({
 export const WorkflowRunGetInput = Schema.Struct({ runId: Schema.String });
 
 /**
- * Runs whose subject is at the web address `subject`.
+ * Runs whose subject is at the web address `subject`, or is the `issue` or `pullRequest` given:
+ * a listing and an item's own view do not always write one item's address the same way.
  */
 export const WorkflowRunsAboutInput = Schema.Struct({
   subject: Schema.String,
+  issue: Schema.optionalKey(IssueRef),
+  pullRequest: Schema.optionalKey(PullRequestRef),
 });
 export type WorkflowRunsAboutInput = typeof WorkflowRunsAboutInput.Type;
 /** Those runs, newest first and 500 at most, with the questions they have open. */
@@ -288,12 +294,17 @@ export const WorkflowRunReference = Schema.Struct({
 export type WorkflowRunReference = typeof WorkflowRunReference.Type;
 
 /**
- * The kinds of reference runs record today. `address` is `{ threadId }` or `{ url }`.
+ * The kinds of reference runs record today. `address` is an `IssueRef`, a `PullRequestRef`,
+ * `{ threadId }` or `{ url }`.
  */
 export const WorkflowReferenceKind = {
+  issue: "issue",
+  pullRequest: "pullRequest",
   thread: "thread",
   url: "url",
 } as const;
+export const WorkflowIssueAddress = IssueRef;
+export const WorkflowPullRequestAddress = PullRequestRef;
 
 /** One run with its steps, in the order they started, and what it touched. */
 export const WorkflowRunDetail = Schema.Struct({

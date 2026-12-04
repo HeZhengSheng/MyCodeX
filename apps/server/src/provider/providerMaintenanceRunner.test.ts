@@ -28,6 +28,7 @@ import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 
 import * as ServerSettings from "../serverSettings.ts";
+import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
@@ -1070,7 +1071,9 @@ describe("providerMaintenanceRunner", () => {
         orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
         textGeneration: TextGeneration.TextGeneration.of({
           generateCommitMessage: () => Effect.die("unused"),
+          generatePrContent: () => Effect.die("unused"),
           generateBranchName: () => Effect.die("unused"),
+          generateReviewGuide: () => Effect.die("unused"),
           generateThreadTitle: () =>
             Effect.sync(() => {
               log.push("text generation spawned provider");
@@ -1087,6 +1090,9 @@ describe("providerMaintenanceRunner", () => {
             }),
             ServerSettings.layerTest(),
             Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.undefined }),
+            Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+              resolveLink: () => Effect.die("unused"),
+            }),
           ),
         ),
       );

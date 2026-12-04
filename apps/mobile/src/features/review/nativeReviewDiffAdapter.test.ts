@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { diffWordsWithSpace } from "diff";
+import { AsyncResult } from "effect/reactivity";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { EnvironmentId, ProjectId, type PullRequestDiffResult } from "@t3tools/contracts";
 
+import { combinePullRequestDiffPages } from "../pull-requests/pullRequestDiffPages";
+import { createPullRequestDiffHighlightFiles } from "../pull-requests/pullRequestDiffHighlightFiles";
 import {
   buildNativeReviewDiffData,
   buildNativeReviewSnippetRows,
@@ -9,7 +14,7 @@ import {
   reviewCommentDiffText,
 } from "./nativeReviewDiffAdapter";
 import type { ReviewInlineComment } from "./reviewCommentSelection";
-import { buildReviewParsedDiff } from "./reviewModel";
+import { buildReviewParsedDiff, type ReviewParsedDiff } from "./reviewModel";
 
 vi.mock("diff", { spy: true });
 
@@ -133,17 +138,39 @@ describe("buildNativeReviewDiffData languages", () => {
 });
 
 describe("getCachedNativeReviewDiffData", () => {
-  it("keeps compact identities aligned through filtering, comments, and line targets", () => {
-    const first = buildReviewParsedDiff(
-      filesPatch(["example.ts", "hidden.test.ts"]),
-      "review-cache-test",
-    );
-    if (first.kind !== "files") throw new Error("Expected parsed diff");
+  it("keeps compact identities aligned through page append, filtering, comments, and source lookup", async () => {
+    const scope = JSON.stringify({ remote: 'long-target\\"'.repeat(100) });
+    const cache = new WeakMap<PullRequestDiffResult, ReviewParsedDiff>();
+    const firstPage = {
+      cursor: null,
+      result: {
+        patch: filesPatch(["example.ts", "hidden.test.ts"]),
+        truncated: false,
+        nextCursor: "next",
+      },
+    };
+    const terminology = sourceControlClients.get("github").changeRequest;
+    const first = combinePullRequestDiffPages([firstPage], cache, scope, terminology);
+    if (first.kind !== "files") throw new Error("Expected parsed first page");
     const before = getCachedNativeReviewDiffData({ parsedDiff: first });
     const selectedRowId = before.rows.find((row) => row.kind === "line")!.id;
+    const combined = combinePullRequestDiffPages(
+      [
+        firstPage,
+        {
+          cursor: "next",
+          result: { patch: filesPatch(["last.ts"]), truncated: false, nextCursor: null },
+        },
+      ],
+      cache,
+      scope,
+      terminology,
+    );
+    if (combined.kind !== "files") throw new Error("Expected parsed appended pages");
+    expect(combined.files[0]).toBe(first.files[0]);
     const filtered = {
-      ...first,
-      files: first.files.filter((file) => !file.path.includes(".test.")),
+      ...combined,
+      files: combined.files.filter((file) => !file.path.includes(".test.")),
     };
     const input = { parsedDiff: filtered, comments: [makeComment("Feedback")] };
     const data = getCachedNativeReviewDiffData(input);
@@ -177,15 +204,37 @@ describe("getCachedNativeReviewDiffData", () => {
     const commentIndex = data.rows.findIndex((row) => row.id === "comment-1");
     expect(data.rows[commentIndex - 1]!.id).toBe(selectedRowId);
     expect(data.rows[commentIndex]!.fileId).toBe(first.files[0]!.id);
+
+    const target = {
+      environmentId: EnvironmentId.make("remote"),
+      input: {
+        projectId: ProjectId.make("project"),
+        repository: "org/repo",
+        number: 23,
+      },
+    };
+    const contents = { oldContents: "old source", newContents: "new source" };
+    const fetch = vi.fn(async () => AsyncResult.success(contents));
+    const highlightFiles = createPullRequestDiffHighlightFiles(
+      { target },
+      filtered,
+      data.files,
+      fetch,
+    );
+    expect(await highlightFiles[1]!.loadContents!()).toBe(contents);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith({
+      ...target,
+      input: { ...target.input, changeType: "change", oldPath: "last.ts", newPath: "last.ts" },
+    });
     expect(JSON.stringify(data.rows).length).toBeLessThan(5000);
   });
 
-  it("keeps Pierre's matching lines in a TypeScript server excerpt", () => {
+  it("keeps Pierre's matching lines in the GitHub credential pinning excerpt", () => {
     const parsed = buildReviewParsedDiff(
       [
-        "diff --git a/apps/server/src/git/GitApi.ts b/apps/server/src/git/GitApi.ts",
-        "--- a/apps/server/src/git/GitApi.ts",
-        "+++ b/apps/server/src/git/GitApi.ts",
+        "diff --git a/packages/source-control-github/src/server/GitHubPullRequestApi.ts b/packages/source-control-github/src/server/GitHubPullRequestApi.ts",
+        "--- a/packages/source-control-github/src/server/GitHubPullRequestApi.ts",
+        "+++ b/packages/source-control-github/src/server/GitHubPullRequestApi.ts",
         "@@ -1221,11 +1240,4 @@",
         "-        operation: input.operation,",
         "-        path: input.path,",

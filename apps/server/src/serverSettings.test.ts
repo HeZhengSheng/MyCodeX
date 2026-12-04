@@ -36,6 +36,7 @@ import * as SchemaAST from "effect/SchemaAST";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import { sourceControlHostSecretName } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as ServerConfig from "./config.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -1527,125 +1528,164 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect("uses the same secret lifecycle for provider config, environment, and quota keys", () =>
-    Effect.gen(function* () {
-      const service = yield* ServerSettingsModule.ServerSettingsService;
-      const config = yield* ServerConfig.ServerConfig;
-      const fs = yield* FileSystem.FileSystem;
-      const store = yield* ServerSecretStore.ServerSecretStore;
-      const instanceId = ProviderInstanceId.make("antigravity_secrets");
-      const saved = yield* service.updateSettings({
-        providerInstances: {
-          [instanceId]: {
-            driver: ProviderDriverKind.make("antigravity"),
-            config: { apiKey: "config-secret" },
-            environment: [
-              { name: "API_TOKEN", value: "env-secret", sensitive: true },
-              { name: "BASE_URL", value: "https://example.test", sensitive: false },
-            ],
+  it.effect(
+    "uses the same secret lifecycle for provider config, environment, host tokens, and quota keys",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const store = yield* ServerSecretStore.ServerSecretStore;
+        const instanceId = ProviderInstanceId.make("antigravity_secrets");
+        const saved = yield* service.updateSettings({
+          providerInstances: {
+            [instanceId]: {
+              driver: ProviderDriverKind.make("antigravity"),
+              config: { apiKey: "config-secret" },
+              environment: [
+                { name: "API_TOKEN", value: "env-secret", sensitive: true },
+                { name: "BASE_URL", value: "https://example.test", sensitive: false },
+              ],
+            },
           },
-        },
-        usageLimitSources: {
-          [UsageLimitSourceId.make("hub")]: {
-            kind: "cliproxy",
-            url: "https://hub.example.test",
-            managementKey: "quota-secret",
-            enabled: true,
+          sourceControlHosts: {
+            github: { tokens: { "github.com": "github-secret" } },
+            bitbucket: { email: "me@example.test", accessToken: "bitbucket-secret" },
+            gitcafe: { token: "gitcafe-secret" },
           },
-        },
-        easDeviceHosts: [
-          {
-            kind: "eas",
-            id: "eas",
-            label: "Expo Simulators",
-            accessToken: "expo-secret",
-            maxSessionMinutes: 30,
-            idleMinutes: 10,
-            maxConcurrentSessions: 2,
+          usageLimitSources: {
+            [UsageLimitSourceId.make("hub")]: {
+              kind: "cliproxy",
+              url: "https://hub.example.test",
+              managementKey: "quota-secret",
+              enabled: true,
+            },
           },
-        ],
-      });
-      const values = ["config-secret", "env-secret", "quota-secret", "expo-secret"];
-      const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
-        secretReferences: true,
-      });
-      const disk = yield* fs.readFileString(config.settingsPath);
-      for (const value of values) {
-        assert.include(JSON.stringify(saved), value);
-        assert.notInclude(JSON.stringify(client), value);
-        assert.notInclude(disk, value);
-      }
-      assert.include(JSON.stringify(client), "https://example.test");
-      const echoed = yield* service.updateSettings({
-        providerInstances: client.providerInstances,
-        usageLimitSources: client.usageLimitSources,
-        easDeviceHosts: client.easDeviceHosts,
-      });
-      for (const value of values) assert.include(JSON.stringify(echoed), value);
-      const renamed = yield* service.updateProviderInstance({
-        operation: "upsert",
-        instanceId,
-        instance: { ...client.providerInstances[instanceId]!, displayName: "Renamed" },
-      });
-      assert.propertyVal(renamed.providerInstances[instanceId]?.config, "apiKey", "config-secret");
-
-      for (const apiKey of ["replacement-secret", ""]) {
-        const changed = yield* service.updateProviderInstance({
-          operation: "upsert",
-          instanceId,
-          instance: { ...client.providerInstances[instanceId]!, config: { apiKey } },
+          easDeviceHosts: [
+            {
+              kind: "eas",
+              id: "eas",
+              label: "Expo Simulators",
+              accessToken: "expo-secret",
+              maxSessionMinutes: 30,
+              idleMinutes: 10,
+              maxConcurrentSessions: 2,
+            },
+          ],
         });
-        assert.propertyVal(changed.providerInstances[instanceId]?.config, "apiKey", apiKey);
-        const redacted = ServerSettingsModule.redactServerSettingsForClient(changed, {
+        const values = [
+          "config-secret",
+          "env-secret",
+          "github-secret",
+          "bitbucket-secret",
+          "gitcafe-secret",
+          "quota-secret",
+          "expo-secret",
+        ];
+        const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
           secretReferences: true,
         });
+        const disk = yield* fs.readFileString(config.settingsPath);
+        for (const value of values) {
+          assert.include(JSON.stringify(saved), value);
+          assert.notInclude(JSON.stringify(client), value);
+          assert.notInclude(disk, value);
+        }
+        assert.include(JSON.stringify(client), "https://example.test");
+        assert.include(JSON.stringify(client), "me@example.test");
+        const echoed = yield* service.updateSettings({
+          providerInstances: client.providerInstances,
+          sourceControlHosts: client.sourceControlHosts,
+          usageLimitSources: client.usageLimitSources,
+          easDeviceHosts: client.easDeviceHosts,
+        });
+        for (const value of values) assert.include(JSON.stringify(echoed), value);
+        const renamed = yield* service.updateProviderInstance({
+          operation: "upsert",
+          instanceId,
+          instance: { ...client.providerInstances[instanceId]!, displayName: "Renamed" },
+        });
         assert.propertyVal(
-          redacted.providerInstances[instanceId]?.config,
+          renamed.providerInstances[instanceId]?.config,
           "apiKey",
-          apiKey ? "••••••" : "",
+          "config-secret",
         );
-      }
 
-      yield* service.updateProviderInstance({
-        operation: "upsert",
-        instanceId,
-        instance: saved.providerInstances[instanceId]!,
-      });
+        for (const apiKey of ["replacement-secret", ""]) {
+          const changed = yield* service.updateProviderInstance({
+            operation: "upsert",
+            instanceId,
+            instance: { ...client.providerInstances[instanceId]!, config: { apiKey } },
+          });
+          assert.propertyVal(changed.providerInstances[instanceId]?.config, "apiKey", apiKey);
+          const redacted = ServerSettingsModule.redactServerSettingsForClient(changed, {
+            secretReferences: true,
+          });
+          assert.propertyVal(
+            redacted.providerInstances[instanceId]?.config,
+            "apiKey",
+            apiKey ? "••••••" : "",
+          );
+        }
 
-      const secretNames = [
-        "provider-config-YW50aWdyYXZpdHlfc2VjcmV0cw-YW50aWdyYXZpdHk-YXBpS2V5",
-        "provider-env-YW50aWdyYXZpdHlfc2VjcmV0cw-QVBJX1RPS0VO",
-        "usage-limit-source-aHVi",
-      ];
-      for (const name of secretNames) {
-        assert.isTrue(Option.isSome(yield* store.get(name)), name);
-      }
-      const secret = {
-        provider: SecretProviderId.make("personal"),
-        reference: "op://Private/Antigravity/token",
-      };
-      const referenced = yield* service.updateProviderInstance({
-        operation: "upsert",
-        instanceId,
-        instance: {
-          ...client.providerInstances[instanceId]!,
-          environment: [{ name: "API_TOKEN", value: secret, sensitive: true, valueRedacted: true }],
-        },
-      });
-      assert.isTrue(Option.isNone(yield* store.get(secretNames[1]!)));
-      assert.deepEqual(
-        ServerSettingsModule.redactServerSettingsForClient(referenced, { secretReferences: true })
-          .providerInstances[instanceId]?.environment,
-        [{ name: "API_TOKEN", value: secret, sensitive: true }],
-      );
-      yield* service.updateSettings({
-        providerInstances: {},
-        usageLimitSources: { [UsageLimitSourceId.make("hub")]: null },
-      });
-      for (const name of secretNames) {
-        assert.isTrue(Option.isNone(yield* store.get(name)));
-      }
-    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+        yield* service.updateProviderInstance({
+          operation: "upsert",
+          instanceId,
+          instance: saved.providerInstances[instanceId]!,
+        });
+
+        const secretNames = [
+          "provider-config-YW50aWdyYXZpdHlfc2VjcmV0cw-YW50aWdyYXZpdHk-YXBpS2V5",
+          "provider-env-YW50aWdyYXZpdHlfc2VjcmV0cw-QVBJX1RPS0VO",
+          sourceControlHostSecretName({
+            kind: "github",
+            field: "tokens",
+            serverHost: "github.com",
+          }),
+          sourceControlHostSecretName({
+            kind: "bitbucket",
+            field: "accessToken",
+            serverHost: null,
+          }),
+          sourceControlHostSecretName({ kind: "gitcafe", field: "token", serverHost: null }),
+          "usage-limit-source-aHVi",
+        ];
+        for (const name of secretNames) {
+          assert.isTrue(Option.isSome(yield* store.get(name)), name);
+        }
+        const secret = {
+          provider: SecretProviderId.make("personal"),
+          reference: "op://Private/Antigravity/token",
+        };
+        const referenced = yield* service.updateProviderInstance({
+          operation: "upsert",
+          instanceId,
+          instance: {
+            ...client.providerInstances[instanceId]!,
+            environment: [
+              { name: "API_TOKEN", value: secret, sensitive: true, valueRedacted: true },
+            ],
+          },
+        });
+        assert.isTrue(Option.isNone(yield* store.get(secretNames[1]!)));
+        assert.deepEqual(
+          ServerSettingsModule.redactServerSettingsForClient(referenced, { secretReferences: true })
+            .providerInstances[instanceId]?.environment,
+          [{ name: "API_TOKEN", value: secret, sensitive: true }],
+        );
+        yield* service.updateSettings({
+          providerInstances: {},
+          sourceControlHosts: {
+            github: { tokens: {} },
+            bitbucket: { accessToken: "" },
+            gitcafe: { token: "" },
+          },
+          usageLimitSources: { [UsageLimitSourceId.make("hub")]: null },
+        });
+        for (const name of secretNames) {
+          assert.isTrue(Option.isNone(yield* store.get(name)));
+        }
+      }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
   it.effect("moves saved provider credentials to the secret store when settings load", () =>
@@ -1700,144 +1740,249 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect("preserves secret references when older clients save redacted settings", () =>
-    Effect.gen(function* () {
-      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      // A client that cannot decode references sees saved secrets and can send them back.
-      const usageReference = {
-        provider: SecretProviderId.make("personal"),
-        reference: "op://Private/Hub/key",
-      };
-      const easReference = {
-        provider: SecretProviderId.make("personal"),
-        reference: "op://Private/Expo/token",
-      };
-      const simlockReference = {
-        provider: SecretProviderId.make("personal"),
-        reference: "op://Private/Simlock/token",
-      };
-      const antigravityReference = {
-        provider: SecretProviderId.make("personal"),
-        reference: "op://Private/Gemini/key",
-      };
-      const openCodeReference = {
-        provider: SecretProviderId.make("personal"),
-        reference: "op://Private/OpenCode/password",
-      };
-      const antigravity = ProviderInstanceId.make("antigravity");
-      const openCode = ProviderInstanceId.make("opencode");
-      const hub = UsageLimitSourceId.make("hub");
-      const quota = UsageLimitSourceId.make("quota");
-      const router = ProviderInstanceId.make("openrouter");
-      const withUsage = yield* serverSettings.updateSettings({
-        textGenerators: {
-          [router]: {
-            kind: "openaiCompatible",
-            baseUrl: "https://openrouter.ai/api/v1",
-            apiKey: usageReference,
-            enabled: true,
+  it.effect(
+    "keeps source control host secrets in the secret store and tells clients only that one is set",
+    () =>
+      Effect.gen(function* () {
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        const secrets = yield* ServerSecretStore.ServerSecretStore;
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+
+        const saved = yield* serverSettings.updateSettings({
+          sourceControlHosts: {
+            bitbucket: { email: "me@example.com", accessToken: "bb-access" },
+            github: { tokens: { "github.com": "ghp_dotcom", "ghe.acme.test": "ghp_ghe" } },
           },
-        },
-        usageLimitSources: {
-          [hub]: {
-            kind: "cliproxy",
-            url: "https://hub.test",
-            managementKey: usageReference,
-            enabled: true,
+        });
+        assert.deepEqual(saved.sourceControlHosts.bitbucket, {
+          email: "me@example.com",
+          accessToken: "bb-access",
+        });
+        const raw = yield* fileSystem.readFileString(serverConfig.settingsPath);
+        for (const secret of ["bb-access", "ghp_dotcom", "ghp_ghe"]) assert.notInclude(raw, secret);
+        assert.include(raw, "me@example.com");
+
+        const forClient = ServerSettingsModule.redactServerSettingsForClient(saved, {
+          secretReferences: true,
+        }).sourceControlHosts;
+        assert.equal(forClient.bitbucket?.email, "me@example.com");
+        assert.notInclude(String(forClient.bitbucket?.accessToken), "bb-access");
+        assert.isAbove(String(forClient.bitbucket?.accessToken).length, 0);
+
+        yield* serverSettings.updateSettings({ sourceControlHosts: forClient });
+        yield* serverSettings.updateSettings({
+          sourceControlHosts: { bitbucket: { email: "other@example.com" } },
+        });
+        const kept = (yield* serverSettings.getSettings).sourceControlHosts;
+        assert.deepEqual(kept.bitbucket, { email: "other@example.com", accessToken: "bb-access" });
+        assert.deepEqual(kept.github?.tokens, {
+          "github.com": "ghp_dotcom",
+          "ghe.acme.test": "ghp_ghe",
+        });
+
+        const cleared = yield* serverSettings.updateSettings({
+          sourceControlHosts: {
+            bitbucket: { accessToken: "" },
+            github: {
+              tokens: {
+                "github.com": "",
+                "ghe.acme.test": (forClient.github!.tokens as Record<string, string>)[
+                  "ghe.acme.test"
+                ],
+              },
+            },
           },
-          [quota]: {
-            kind: "http",
-            url: "https://quota.test/v1",
-            managementKey: "",
-            enabled: true,
+        });
+        assert.equal(cleared.sourceControlHosts.bitbucket?.accessToken, "");
+        const stored = (kind: string, field: string, serverHost: string | null) =>
+          secrets.get(sourceControlHostSecretName({ kind, field, serverHost }));
+        assert.isTrue(Option.isNone(yield* stored("bitbucket", "accessToken", null)));
+        assert.isTrue(Option.isNone(yield* stored("github", "tokens", "github.com")));
+        assert.isTrue(Option.isSome(yield* stored("github", "tokens", "ghe.acme.test")));
+
+        const reference = {
+          provider: SecretProviderId.make("personal"),
+          reference: "op://Private/Bitbucket/token",
+        };
+        const gitHubReference = {
+          provider: SecretProviderId.make("personal"),
+          reference: "op://Private/GitHub/token",
+        };
+        yield* serverSettings.updateSettings({
+          sourceControlHosts: {
+            bitbucket: { accessToken: "bb-access" },
+            github: { tokens: { "github.com": "ghp_dotcom", "ghe.acme.test": "ghp_ghe" } },
           },
-        },
-        easDeviceHosts: [
-          {
-            kind: "eas",
-            id: "eas",
-            label: "Expo Simulators",
-            accessToken: easReference,
-            maxSessionMinutes: 30,
-            idleMinutes: 10,
-            maxConcurrentSessions: 2,
+        });
+        assert.isTrue(Option.isSome(yield* stored("bitbucket", "accessToken", null)));
+        assert.isTrue(Option.isSome(yield* stored("github", "tokens", "github.com")));
+        const referenced = yield* serverSettings.updateSettings({
+          sourceControlHosts: {
+            bitbucket: { accessToken: reference },
+            github: { tokens: { "github.com": gitHubReference, "ghe.acme.test": "ghp_ghe" } },
           },
-        ],
-        simlockDeviceHosts: [
-          {
-            kind: "simlock",
-            id: "pool",
-            label: "Device pool",
-            gatewayUrl: "https://simlock.test:4700",
-            agentToken: simlockReference,
-            maxLeases: 2,
-            maxLeaseMinutes: 60,
+        });
+        assert.deepEqual(referenced.sourceControlHosts.bitbucket?.accessToken, reference);
+        assert.isTrue(Option.isNone(yield* stored("bitbucket", "accessToken", null)));
+        assert.isTrue(Option.isNone(yield* stored("github", "tokens", "github.com")));
+        assert.isTrue(Option.isSome(yield* stored("github", "tokens", "ghe.acme.test")));
+        const redacted = ServerSettingsModule.redactServerSettingsForClient(referenced, {
+          secretReferences: true,
+        }).sourceControlHosts;
+        assert.deepEqual(redacted.bitbucket?.accessToken, reference);
+        const tokens = redacted.github?.tokens as Record<string, unknown>;
+        assert.deepEqual(tokens["github.com"], gitHubReference);
+        assert.notEqual(tokens["ghe.acme.test"], "ghp_ghe");
+
+        // A client that cannot decode references sees saved secrets and can send them back.
+        const usageReference = {
+          provider: SecretProviderId.make("personal"),
+          reference: "op://Private/Hub/key",
+        };
+        const easReference = {
+          provider: SecretProviderId.make("personal"),
+          reference: "op://Private/Expo/token",
+        };
+        const simlockReference = {
+          provider: SecretProviderId.make("personal"),
+          reference: "op://Private/Simlock/token",
+        };
+        const antigravityReference = {
+          provider: SecretProviderId.make("personal"),
+          reference: "op://Private/Gemini/key",
+        };
+        const openCodeReference = {
+          provider: SecretProviderId.make("personal"),
+          reference: "op://Private/OpenCode/password",
+        };
+        const antigravity = ProviderInstanceId.make("antigravity");
+        const openCode = ProviderInstanceId.make("opencode");
+        const hub = UsageLimitSourceId.make("hub");
+        const quota = UsageLimitSourceId.make("quota");
+        const router = ProviderInstanceId.make("openrouter");
+        const withUsage = yield* serverSettings.updateSettings({
+          textGenerators: {
+            [router]: {
+              kind: "openaiCompatible",
+              baseUrl: "https://openrouter.ai/api/v1",
+              apiKey: usageReference,
+              enabled: true,
+            },
           },
-        ],
-        providerInstances: {
-          [antigravity]: {
-            driver: ProviderDriverKind.make("antigravity"),
-            config: { authMethod: "gemini-api-key", apiKey: antigravityReference },
+          usageLimitSources: {
+            [hub]: {
+              kind: "cliproxy",
+              url: "https://hub.test",
+              managementKey: usageReference,
+              enabled: true,
+            },
+            [quota]: {
+              kind: "http",
+              url: "https://quota.test/v1",
+              managementKey: "",
+              enabled: true,
+            },
           },
-          [openCode]: {
-            driver: ProviderDriverKind.make("opencode"),
-            config: { serverUrl: "http://127.0.0.1:4096", serverPassword: openCodeReference },
-          },
-        },
-      });
-      const legacy = ServerSettingsModule.redactServerSettingsForClient(withUsage, {
-        secretReferences: false,
-      });
-      assert.notInclude(JSON.stringify(legacy), "op://");
-      assert.equal(legacy.usageLimitSources[hub]?.managementKey, SECRET_REDACTED);
-      assert.deepEqual(
-        Object.keys(decodePreHttpUsageLimitSources(encodeServerSettings(legacy).usageLimitSources)),
-        [hub],
-      );
-      assert.equal(
-        ServerSettingsModule.redactServerSettingsForClient(withUsage, {
-          secretReferences: false,
-          httpUsageLimitSources: true,
-        }).usageLimitSources[quota]?.kind,
-        "http",
-      );
-      assert.equal(legacy.textGenerators[router]?.apiKey, SECRET_REDACTED);
-      assert.equal(legacy.easDeviceHosts[0]?.accessToken, SECRET_REDACTED);
-      assert.equal(legacy.simlockDeviceHosts[0]?.agentToken, SECRET_REDACTED);
-      const configOf = (settings: ServerSettings, id: ProviderInstanceId) =>
-        settings.providerInstances[id]?.config as Record<string, unknown> | undefined;
-      assert.equal(configOf(legacy, antigravity)?.apiKey, SECRET_REDACTED);
-      assert.equal(configOf(legacy, openCode)?.serverPassword, SECRET_REDACTED);
-      const echoed = yield* serverSettings.updateSettings({
-        usageLimitSources: legacy.usageLimitSources,
-        textGenerators: legacy.textGenerators,
-        easDeviceHosts: legacy.easDeviceHosts,
-        simlockDeviceHosts: legacy.simlockDeviceHosts,
-        providerInstances: legacy.providerInstances,
-      });
-      assert.deepEqual(echoed.usageLimitSources[hub]?.managementKey, usageReference);
-      assert.equal(echoed.usageLimitSources[quota]?.kind, "http");
-      assert.deepEqual(echoed.textGenerators[router]?.apiKey, usageReference);
-      assert.deepEqual(echoed.easDeviceHosts[0]?.accessToken, easReference);
-      assert.deepEqual(echoed.simlockDeviceHosts[0]?.agentToken, simlockReference);
-      assert.deepEqual(configOf(echoed, antigravity)?.apiKey, antigravityReference);
-      assert.deepEqual(configOf(echoed, openCode)?.serverPassword, openCodeReference);
-      // A saved token goes only to the gateway it was saved for, however it is echoed.
-      const moved = (agentToken: SimlockDeviceHostConfig["agentToken"]) =>
-        serverSettings.updateSettings({
-          simlockDeviceHosts: [
+          easDeviceHosts: [
             {
-              ...echoed.simlockDeviceHosts[0]!,
-              gatewayUrl: "https://elsewhere.test",
-              agentToken,
+              kind: "eas",
+              id: "eas",
+              label: "Expo Simulators",
+              accessToken: easReference,
+              maxSessionMinutes: 30,
+              idleMinutes: 10,
+              maxConcurrentSessions: 2,
             },
           ],
+          simlockDeviceHosts: [
+            {
+              kind: "simlock",
+              id: "pool",
+              label: "Device pool",
+              gatewayUrl: "https://simlock.test:4700",
+              agentToken: simlockReference,
+              maxLeases: 2,
+              maxLeaseMinutes: 60,
+            },
+          ],
+          providerInstances: {
+            [antigravity]: {
+              driver: ProviderDriverKind.make("antigravity"),
+              config: { authMethod: "gemini-api-key", apiKey: antigravityReference },
+            },
+            [openCode]: {
+              driver: ProviderDriverKind.make("opencode"),
+              config: { serverUrl: "http://127.0.0.1:4096", serverPassword: openCodeReference },
+            },
+          },
         });
-      assert.equal((yield* moved(SECRET_REDACTED)).simlockDeviceHosts[0]?.agentToken, "");
-      yield* serverSettings.updateSettings({ simlockDeviceHosts: echoed.simlockDeviceHosts });
-      assert.equal((yield* moved(simlockReference)).simlockDeviceHosts[0]?.agentToken, "");
-      assert.equal((yield* moved("typed-token")).simlockDeviceHosts[0]?.agentToken, "typed-token");
-    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+        const legacy = ServerSettingsModule.redactServerSettingsForClient(withUsage, {
+          secretReferences: false,
+        });
+        assert.notInclude(JSON.stringify(legacy), "op://");
+        assert.equal(legacy.sourceControlHosts.bitbucket?.accessToken, SECRET_REDACTED);
+        assert.equal(legacy.usageLimitSources[hub]?.managementKey, SECRET_REDACTED);
+        assert.deepEqual(
+          Object.keys(
+            decodePreHttpUsageLimitSources(encodeServerSettings(legacy).usageLimitSources),
+          ),
+          [hub],
+        );
+        assert.equal(
+          ServerSettingsModule.redactServerSettingsForClient(withUsage, {
+            secretReferences: false,
+            httpUsageLimitSources: true,
+          }).usageLimitSources[quota]?.kind,
+          "http",
+        );
+        assert.equal(legacy.textGenerators[router]?.apiKey, SECRET_REDACTED);
+        assert.equal(legacy.easDeviceHosts[0]?.accessToken, SECRET_REDACTED);
+        assert.equal(legacy.simlockDeviceHosts[0]?.agentToken, SECRET_REDACTED);
+        const configOf = (settings: ServerSettings, id: ProviderInstanceId) =>
+          settings.providerInstances[id]?.config as Record<string, unknown> | undefined;
+        assert.equal(configOf(legacy, antigravity)?.apiKey, SECRET_REDACTED);
+        assert.equal(configOf(legacy, openCode)?.serverPassword, SECRET_REDACTED);
+        const echoed = yield* serverSettings.updateSettings({
+          sourceControlHosts: legacy.sourceControlHosts,
+          usageLimitSources: legacy.usageLimitSources,
+          textGenerators: legacy.textGenerators,
+          easDeviceHosts: legacy.easDeviceHosts,
+          simlockDeviceHosts: legacy.simlockDeviceHosts,
+          providerInstances: legacy.providerInstances,
+        });
+        assert.deepEqual(echoed.sourceControlHosts.bitbucket?.accessToken, reference);
+        assert.deepEqual(echoed.sourceControlHosts.github?.tokens, {
+          "github.com": gitHubReference,
+          "ghe.acme.test": "ghp_ghe",
+        });
+        assert.deepEqual(echoed.usageLimitSources[hub]?.managementKey, usageReference);
+        assert.equal(echoed.usageLimitSources[quota]?.kind, "http");
+        assert.deepEqual(echoed.textGenerators[router]?.apiKey, usageReference);
+        assert.deepEqual(echoed.easDeviceHosts[0]?.accessToken, easReference);
+        assert.deepEqual(echoed.simlockDeviceHosts[0]?.agentToken, simlockReference);
+        assert.deepEqual(configOf(echoed, antigravity)?.apiKey, antigravityReference);
+        assert.deepEqual(configOf(echoed, openCode)?.serverPassword, openCodeReference);
+        assert.isTrue(Option.isSome(yield* stored("github", "tokens", "ghe.acme.test")));
+        // A saved token goes only to the gateway it was saved for, however it is echoed.
+        const moved = (agentToken: SimlockDeviceHostConfig["agentToken"]) =>
+          serverSettings.updateSettings({
+            simlockDeviceHosts: [
+              {
+                ...echoed.simlockDeviceHosts[0]!,
+                gatewayUrl: "https://elsewhere.test",
+                agentToken,
+              },
+            ],
+          });
+        assert.equal((yield* moved(SECRET_REDACTED)).simlockDeviceHosts[0]?.agentToken, "");
+        yield* serverSettings.updateSettings({ simlockDeviceHosts: echoed.simlockDeviceHosts });
+        assert.equal((yield* moved(simlockReference)).simlockDeviceHosts[0]?.agentToken, "");
+        assert.equal(
+          (yield* moved("typed-token")).simlockDeviceHosts[0]?.agentToken,
+          "typed-token",
+        );
+      }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
   it.effect("a kept secret is dropped when the address it is sent to changes", () =>
@@ -1999,6 +2144,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             ],
           },
         },
+        sourceControlHosts: {
+          bitbucket: { accessToken: personal("Bitbucket/token") },
+          github: { tokens: { "github.com": personal("GitHub/token"), "ghe.acme.test": work } },
+        },
         usageLimitSources: {
           [hub]: {
             kind: "cliproxy",
@@ -2037,6 +2186,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         { name: "WORK_TOKEN", value: work, sensitive: true },
         { name: "PLAIN", value: "kept", sensitive: false },
       ]);
+      assert.equal(removed.sourceControlHosts.bitbucket?.accessToken, "");
+      assert.deepEqual(removed.sourceControlHosts.github?.tokens, {
+        "github.com": "",
+        "ghe.acme.test": work,
+      });
       assert.equal(removed.usageLimitSources[hub]?.managementKey, "");
       assert.equal(removed.easDeviceHosts[0]?.accessToken, "");
       assert.deepEqual(Object.keys(removed.secretProviders), ["work"]);
@@ -2670,6 +2824,63 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerSettings));
   });
 
+  it.effect("moves the retired bitbucket and github keys and their secrets on load", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const marker = "\u2022\u2022\u2022\u2022\u2022\u2022";
+      yield* secrets.set("bitbucket-access-token", new TextEncoder().encode("bb-saved"));
+      yield* secrets.set(
+        `github-token-${Buffer.from("github.com", "utf8").toString("base64url")}`,
+        new TextEncoder().encode("ghp_saved"),
+      );
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({
+          bitbucket: { email: "me@example.com", accessToken: marker },
+          github: {
+            hosts: { "github.com": { account: "work" } },
+            tokens: { "github.com": marker },
+          },
+        }),
+      );
+
+      const loaded = (yield* serverSettings.getSettings).sourceControlHosts;
+
+      assert.deepEqual(loaded.bitbucket, { email: "me@example.com", accessToken: "bb-saved" });
+      assert.deepEqual(loaded.github?.tokens, { "github.com": "ghp_saved" });
+      assert.deepEqual(loaded.github?.hosts, { "github.com": { account: "work" } });
+      const raw = yield* fileSystem.readFileString(serverConfig.settingsPath);
+      assert.notInclude(raw, '"bitbucket":{"email"');
+      assert.include(raw, "sourceControlHosts");
+      assert.isTrue(Option.isNone(yield* secrets.get("bitbucket-access-token")));
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
+  it.effect(
+    "moves a hand-edited source control token into the secret store when settings load",
+    () =>
+      Effect.gen(function* () {
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        yield* fileSystem.writeFileString(
+          serverConfig.settingsPath,
+          '{"sourceControlHosts":{"bitbucket":{"accessToken":"hand-edited-token"}}}',
+        );
+
+        const loaded = yield* serverSettings.getSettings;
+
+        assert.equal(loaded.sourceControlHosts.bitbucket?.accessToken, "hand-edited-token");
+        assert.notInclude(
+          yield* fileSystem.readFileString(serverConfig.settingsPath),
+          "hand-edited-token",
+        );
+      }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
   it.effect("materializes provider secrets for terminal environment resolution", () =>
     Effect.gen(function* () {
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
@@ -3022,11 +3233,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
       yield* fileSystem.writeFileString(
         serverConfig.settingsPath,
-        '{"sidebarAutoSettleAfterDays": n',
+        '{"sidebarAutoSettleOnMerge": f',
       );
 
       const settings = yield* serverSettings.getSettings;
       assert.isNull(settings.sidebarAutoSettleAfterDays);
+      assert.isFalse(settings.sidebarAutoSettleOnMerge);
     }).pipe(Effect.provide(layerServerSettings())),
   );
 });

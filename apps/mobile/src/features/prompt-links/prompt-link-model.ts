@@ -32,6 +32,7 @@ export function promptLinkNotice(
   input: {
     readonly hiddenCharacters: number;
     readonly modelUnavailable?: boolean;
+    readonly pullRequestUnavailable?: number | null;
   },
   resolve: MessageResolver = m,
 ): string {
@@ -45,6 +46,14 @@ export function promptLinkNotice(
       : resolve(msg("This prompt came from a link. Read it before you send.")),
     input.modelUnavailable
       ? resolve(msg("The requested model is not available, so your default is used."))
+      : null,
+    input.pullRequestUnavailable != null
+      ? resolve(
+          msg(
+            "Pull request #{number} could not be loaded, so this task starts from your default branch.",
+            { number: input.pullRequestUnavailable },
+          ),
+        )
       : null,
   ]
     .filter((line) => line !== null)

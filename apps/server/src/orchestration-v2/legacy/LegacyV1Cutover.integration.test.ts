@@ -30,11 +30,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../../persistence/Migrations.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import Migration0042 from "../../persistence/Migrations/042_ProjectionThreadLinkedPullRequest.ts";
 import Migration0043 from "../../persistence/Migrations/043_ProjectionThreadsUnsettledAt.ts";
 import Migration0044 from "../../persistence/Migrations/044_ClearAutomaticProjectModelDefaults.ts";
 import Migration0045 from "../../persistence/Migrations/045_ProjectionProjectsAutoPull.ts";
 import Migration0046 from "../../persistence/Migrations/046_RepairAutomaticSettlementTimestamps.ts";
 import Migration0047 from "../../persistence/Migrations/047_ProjectionProjectIcon.ts";
+import Migration0048 from "../../persistence/Migrations/048_ProjectionThreadBranchPullRequest.ts";
 import Migration0049 from "../../persistence/Migrations/049_ProjectionThreadsActiveOrderKey.ts";
 import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
 import * as EffectWorker from "../EffectWorker.ts";
@@ -101,11 +103,13 @@ const seedV1Database = (fixturePath: string, workspace: string) =>
         )
       `;
       const tailMigrations = [
+        [42, "ProjectionThreadLinkedPullRequest", Migration0042],
         [43, "ProjectionThreadsUnsettledAt", Migration0043],
         [44, "ClearAutomaticProjectModelDefaults", Migration0044],
         [45, "ProjectionProjectsAutoPull", Migration0045],
         [46, "RepairAutomaticSettlementTimestamps", Migration0046],
         [47, "ProjectionProjectIcon", Migration0047],
+        [48, "ProjectionThreadBranchPullRequest", Migration0048],
         [49, "ProjectionThreadsActiveOrderKey", Migration0049],
       ] as const;
       for (const [id, name, migration] of tailMigrations) {
@@ -142,6 +146,7 @@ const seedV1Database = (fixturePath: string, workspace: string) =>
         readonly pinOrderKey?: string;
         readonly deletedAt?: string;
         readonly worktreePath?: string;
+        readonly linkedPullRequestJson?: string;
       }) =>
         sql`
           INSERT INTO projection_threads (
@@ -149,7 +154,7 @@ const seedV1Database = (fixturePath: string, workspace: string) =>
             interaction_mode, branch, worktree_path, latest_turn_id,
             created_at, updated_at, archived_at, settled_override, settled_at,
             unsettled_at, snoozed_until, snoozed_at, pinned_at, pin_order_key,
-            deleted_at
+            linked_pull_request_json, deleted_at
           ) VALUES (
             ${input.threadId},
             ${PROJECT_ID},
@@ -170,6 +175,7 @@ const seedV1Database = (fixturePath: string, workspace: string) =>
             ${input.snoozedAt ?? null},
             ${input.pinnedAt ?? null},
             ${input.pinOrderKey ?? null},
+            ${input.linkedPullRequestJson ?? null},
             ${input.deletedAt ?? null}
           )
         `;
@@ -205,6 +211,8 @@ const seedV1Database = (fixturePath: string, workspace: string) =>
         title: "Active conversation",
         createdAt: "2026-01-01T00:00:00.000Z",
         updatedAt: "2026-01-05T00:00:00.000Z",
+        linkedPullRequestJson:
+          '{"projectId":"project:cutover","repository":"pingdotgg/mxcode","number":9100,"url":"https://github.com/pingdotgg/mxcode/pull/9100"}',
       });
       yield* insertMessage({
         messageId: "message:cutover:active:1",
@@ -846,6 +854,11 @@ describe("orchestration v2 legacy v1 cutover", () => {
                   sizeBytes: 1234,
                 },
               ],
+            );
+            assert.equal(active.thread.linkedPullRequest?.number, 9100);
+            assert.deepStrictEqual(
+              active.thread.pullRequests?.map((pullRequest) => pullRequest.number),
+              [9100],
             );
 
             const archived = yield* projections.getThreadProjection(ThreadId.make(ARCHIVED_THREAD));

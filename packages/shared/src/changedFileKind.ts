@@ -1,21 +1,10 @@
-export interface ChangedFileLineCounts {
-  readonly additions: number;
-  readonly deletions: number;
-}
+import type { PullRequestChangeBreakdown } from "@t3tools/contracts";
 
-export interface ChangedFileBreakdown {
-  readonly code: ChangedFileLineCounts;
-  readonly tests: ChangedFileLineCounts;
-  readonly mocks: ChangedFileLineCounts;
-  readonly generated: ChangedFileLineCounts;
-  readonly docs: ChangedFileLineCounts;
-}
-
-export type ChangedFileKind = keyof ChangedFileBreakdown;
+export type ChangedFileKind = keyof NonNullable<PullRequestChangeBreakdown>;
 
 export function summarizeChangedFiles(
   files: ReadonlyArray<{ path: string; additions: number; deletions: number }>,
-): ChangedFileBreakdown {
+): NonNullable<PullRequestChangeBreakdown> {
   const empty = () => ({ additions: 0, deletions: 0 });
   const breakdown = {
     code: empty(),

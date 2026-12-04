@@ -25,8 +25,11 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { reviewEnvironment } from "../../state/review";
 import type { MessageResolver } from "../../i18n/messages";
-import { filterReviewTestFiles, shownPatchIndices } from "./reviewFileFilters";
-import { useHideTestFilesPreference } from "./useHideTestFilesPreference";
+import {
+  filterPullRequestTestFiles,
+  shownPatchIndices,
+} from "../pull-requests/pullRequestFileFilters";
+import { useHideTestFilesPreference } from "../pull-requests/usePullRequestFileFilter";
 
 const EMPTY_INLINE_REVIEW_COMMENTS = Object.freeze([]);
 const NO_REVIEW_FILES: ReadonlyArray<ReviewRenderableFile> = Object.freeze([]);
@@ -288,7 +291,7 @@ export function useReviewDiffData(input: {
     return inlineReviewComments.filter((comment) => comment.sectionId === selectedSectionId);
   }, [inlineReviewComments, selectedSectionId]);
   const shownDiff = useMemo(
-    () => filterReviewTestFiles(parsedDiff, hideTestFiles),
+    () => filterPullRequestTestFiles(parsedDiff, hideTestFiles),
     [parsedDiff, hideTestFiles],
   );
   const fileFilter = {

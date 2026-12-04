@@ -10,6 +10,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { vi } from "vite-plus/test";
 
 import * as ProcessRunner from "../processRunner.ts";
+import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 
 const normalizePathSeparators = (value: string) => value.replaceAll("\\", "/");
@@ -55,6 +56,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       expect(identity?.canonicalKey).toBe("github.com/t3tools/mxcode");
       expect(normalizeResolvedPath(resolvedIdentityRoot)).toBe(normalizeResolvedPath(resolvedCwd));
       expect(identity?.displayName).toBe("T3Tools/mxcode");
+      expect(identity?.provider).toBe("github");
       expect(identity?.owner).toBe("T3Tools");
       expect(identity?.name).toBe("mxcode");
       expect(yield* resolver.resolve(path.join(cwd, ".git"))).toBeNull();
@@ -75,6 +77,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
       const identity = yield* resolver.resolve(cwd);
 
       expect(identity?.canonicalKey).toBe("github.com/t3tools/mxcode");
+      expect(identity?.provider).toBe("github");
       expect(identity?.displayName).toBe("T3Tools/mxcode");
     }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
@@ -145,6 +148,7 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
         const identity = yield* resolver.resolve(cwd);
 
         expect(identity?.canonicalKey).toBe("github.com/t3tools/mxcode");
+        expect(identity?.provider).toBe("github");
         expect(identity?.displayName).toBe("T3Tools/mxcode");
         expect(identity?.locator).toEqual({
           source: "git-remote",
@@ -156,10 +160,10 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
           prefix: "t3-repository-identity-instead-of-shorthand-test-",
         });
         yield* git(shorthandCwd, ["init"]);
-        for (const [prefix, target, canonicalKey, keepConfigured] of [
-          ["gh:", "https://github.com/", "github.com/t3tools/mxcode", false],
-          ["github:", "https://github.com/", "github.com/t3tools/mxcode", false],
-          ["https://gitlab/", "https://github.com/", "gitlab/t3tools/mxcode", true],
+        for (const [prefix, target, provider, canonicalKey, keepConfigured] of [
+          ["gh:", "https://github.com/", "github", "github.com/t3tools/mxcode", false],
+          ["github:", "https://github.com/", "github", "github.com/t3tools/mxcode", false],
+          ["https://gitlab/", "https://github.com/", "gitlab", "gitlab/t3tools/mxcode", true],
         ] as const) {
           yield* git(shorthandCwd, ["config", `url.${target}.insteadOf`, prefix]);
           yield* git(shorthandCwd, [
@@ -174,11 +178,36 @@ it.layer(NodeServices.layer)("RepositoryIdentityResolverLive", (it) => {
           const shorthandIdentity = yield* resolver.resolve(shorthandCwd, { refresh: true });
 
           expect(shorthandIdentity?.canonicalKey).toBe(canonicalKey);
+          expect(shorthandIdentity?.provider).toBe(provider);
           expect(shorthandIdentity?.locator.remoteUrl).toBe(
             `${keepConfigured ? prefix : target}T3Tools/mxcode.git`,
           );
         }
       }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
+  );
+
+  it.effect("keeps a literal .git in an Azure DevOps repository name", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-repository-identity-azure-git-suffix-test-",
+      });
+
+      yield* git(cwd, ["init"]);
+      yield* git(cwd, [
+        "remote",
+        "add",
+        "origin",
+        "https://dev.azure.com/Acme/Platform/_git/Tool.git",
+      ]);
+
+      const resolver = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+      const identity = yield* resolver.resolve(cwd);
+
+      expect(identity?.displayName).toBe("Acme/Platform/_git/Tool.git");
+      expect(identity?.name).toBe("Tool.git");
+      expect(sourceControlDefinitions.repositorySelector(identity)).toBe("Tool.git");
+    }).pipe(Effect.provide(RepositoryIdentityResolver.layer)),
   );
 
   it.effect("resolves the fetch remote of a partial clone", () =>

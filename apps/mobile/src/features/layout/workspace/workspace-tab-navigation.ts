@@ -12,6 +12,8 @@ type RouteLike = {
   readonly params?: object | undefined;
 };
 type ThreadSelection = NonNullable<WorkspaceSelections["threads"]>;
+type PullRequestSelection = NonNullable<WorkspaceSelections["pullRequests"]>;
+type IssueSelection = NonNullable<WorkspaceSelections["issues"]>;
 
 /** Opened when Settings has columns and none of its pages has been opened yet. */
 export const DEFAULT_SETTINGS_PAGE = "SettingsEnvironments" satisfies SettingsPageTarget;
@@ -39,11 +41,71 @@ export function rememberedSettingsPage(selections: WorkspaceSelections): Setting
 /** Whether a remembered chat, pull request or issue can still be opened. */
 export interface WorkspaceSelectionCheck {
   readonly thread: (selection: ThreadSelection) => boolean;
+  readonly pullRequest: (selection: PullRequestSelection) => boolean;
+  readonly issue: (selection: IssueSelection) => boolean;
 }
 
 function stringParam(params: object | undefined, key: string) {
   const value = (params as Record<string, unknown> | undefined)?.[key];
   return typeof value === "string" ? value : undefined;
+}
+
+function pullRequestSelection(
+  params: object | undefined,
+): Omit<PullRequestSelection, "key"> | undefined {
+  const value = params as Record<string, unknown> | undefined;
+  if (
+    typeof value?.environmentId !== "string" ||
+    typeof value.projectId !== "string" ||
+    typeof value.repository !== "string" ||
+    typeof value.number !== "number"
+  ) {
+    return undefined;
+  }
+  return {
+    environmentId: value.environmentId,
+    projectId: value.projectId,
+    repository: value.repository,
+    number: value.number,
+    ...(typeof value.host === "string" ? { host: value.host } : {}),
+  };
+}
+
+function samePullRequest(
+  left: PullRequestSelection | undefined,
+  right: Omit<PullRequestSelection, "key">,
+) {
+  return (
+    left?.environmentId === right.environmentId &&
+    left.projectId === right.projectId &&
+    left.repository === right.repository &&
+    left.number === right.number &&
+    left.host === right.host
+  );
+}
+
+const ISSUE_IDENTITY = ["environmentId", "projectId", "tracker", "scope", "issueKey"] as const;
+
+function issueSelection(params: object | undefined): Omit<IssueSelection, "key"> | undefined {
+  const value = params as Record<string, unknown> | undefined;
+  if (ISSUE_IDENTITY.some((key) => typeof value?.[key] !== "string")) return undefined;
+  const identity = value as Record<(typeof ISSUE_IDENTITY)[number], string>;
+  return {
+    environmentId: identity.environmentId,
+    projectId: identity.projectId,
+    tracker: identity.tracker,
+    scope: identity.scope,
+    issueKey: identity.issueKey,
+    ...(typeof value?.host === "string" ? { host: value.host } : {}),
+  };
+}
+
+function sameIssue(left: IssueSelection | undefined, right: Omit<IssueSelection, "key">) {
+  return (
+    left !== undefined &&
+    ISSUE_IDENTITY.every((key) => left[key] === right[key]) &&
+    left.host === right.host
+  );
 }
 
 /**
@@ -75,6 +137,20 @@ export function workspaceSelectionsIn(
   ) {
     next = { ...next, threadsDraft: { key: thread.key, params: thread.params } };
   }
+  const pullRequestRoute = routes.findLast((route) => route.name === "PullRequest");
+  const pullRequest = pullRequestSelection(pullRequestRoute?.params);
+  if (
+    pullRequest &&
+    (!samePullRequest(next.pullRequests, pullRequest) ||
+      next.pullRequests?.key !== pullRequestRoute?.key)
+  ) {
+    next = { ...next, pullRequests: { ...pullRequest, key: pullRequestRoute?.key } };
+  }
+  const issueRoute = routes.findLast((route) => route.name === "Issue");
+  const issue = issueSelection(issueRoute?.params);
+  if (issue && (!sameIssue(next.issues, issue) || next.issues?.key !== issueRoute?.key)) {
+    next = { ...next, issues: { ...issue, key: issueRoute?.key } };
+  }
   const list = routes.findIndex((route) => route.name === "Settings");
   const page = list < 0 ? undefined : routes[list + 1];
   if (
@@ -85,6 +161,13 @@ export function workspaceSelectionsIn(
     next = { ...next, settings: page.name, settingsKey: page.key };
   }
   return next;
+}
+
+function identityOf<Selection extends { readonly key?: string }>({
+  key: _key,
+  ...identity
+}: Selection) {
+  return identity;
 }
 
 let routeKeys = 0;
@@ -105,31 +188,58 @@ function keyedPage<Route extends RouteLike>(route: Route): Route & { readonly ke
 
 function detailRoute(
   state: { readonly routes: readonly RouteLike[] },
+  tab: "threads" | "pullRequests" | "issues",
   selections: WorkspaceSelections,
   check: WorkspaceSelectionCheck,
+  seedPullRequest?: (identity: Omit<PullRequestSelection, "key">) => object,
 ): RouteLike | undefined {
-  const draft = selections.threadsDraft;
-  if (draft) {
+  if (tab === "threads") {
+    const draft = selections.threadsDraft;
+    if (draft) {
+      return (
+        state.routes.find((route) => route.key === draft.key) ?? {
+          key: draft.key,
+          name: "Thread",
+          params: draft.params as object | undefined,
+        }
+      );
+    }
+    const thread = selections.threads;
+    if (!thread || !check.thread(thread)) return undefined;
     return (
-      state.routes.find((route) => route.key === draft.key) ?? {
-        key: draft.key,
+      state.routes.find(
+        (route) =>
+          route.name === "Thread" &&
+          stringParam(route.params, "environmentId") === thread.environmentId &&
+          stringParam(route.params, "threadId") === thread.threadId,
+      ) ?? {
+        key: thread.key,
         name: "Thread",
-        params: draft.params as object | undefined,
+        params: { environmentId: thread.environmentId, threadId: thread.threadId },
       }
     );
   }
-  const thread = selections.threads;
-  if (!thread || !check.thread(thread)) return undefined;
+  if (tab === "issues") {
+    const issue = selections.issues;
+    if (!issue || !check.issue(issue)) return undefined;
+    return (
+      state.routes.find((route) => {
+        const shown = route.name === "Issue" ? issueSelection(route.params) : undefined;
+        return shown !== undefined && sameIssue(issue, shown);
+      }) ?? { key: issue.key, name: "Issue", params: identityOf(issue) }
+    );
+  }
+  const pullRequest = selections.pullRequests;
+  if (!pullRequest || !check.pullRequest(pullRequest)) return undefined;
   return (
     state.routes.find(
       (route) =>
-        route.name === "Thread" &&
-        stringParam(route.params, "environmentId") === thread.environmentId &&
-        stringParam(route.params, "threadId") === thread.threadId,
+        route.name === "PullRequest" &&
+        samePullRequest(pullRequestSelection(route.params), pullRequest),
     ) ?? {
-      key: thread.key,
-      name: "Thread",
-      params: { environmentId: thread.environmentId, threadId: thread.threadId },
+      key: pullRequest.key,
+      name: "PullRequest",
+      params: seedPullRequest?.(identityOf(pullRequest)) ?? identityOf(pullRequest),
     }
   );
 }
@@ -150,6 +260,7 @@ export function workspaceTabNavigationState<
     readonly columns: boolean;
     readonly check: WorkspaceSelectionCheck;
     readonly overlays?: readonly RouteLike[];
+    readonly seedPullRequest?: (identity: Omit<PullRequestSelection, "key">) => object;
   },
 ) {
   const overlays = options.overlays ?? [];
@@ -171,8 +282,8 @@ export function workspaceTabNavigationState<
   }
   const home = state.routes.find((route) => route.name === "Home") ?? { name: "Home" };
   const detail =
-    options.columns && tab === "threads"
-      ? detailRoute(state, selections, options.check)
+    options.columns && (tab === "threads" || tab === "pullRequests")
+      ? detailRoute(state, tab, selections, options.check, options.seedPullRequest)
       : undefined;
   const routes = [keyed(home), ...(detail ? [keyedPage(detail)] : []), ...overlays];
   return { ...state, index: routes.length - 1, routes };
@@ -186,6 +297,7 @@ export function workspaceTabPage(
   options: {
     readonly columns: boolean;
     readonly check: WorkspaceSelectionCheck;
+    readonly seedPullRequest?: (identity: Omit<PullRequestSelection, "key">) => object;
   },
 ) {
   const page = workspaceTabNavigationState(state, tab, selections, options).routes.find(

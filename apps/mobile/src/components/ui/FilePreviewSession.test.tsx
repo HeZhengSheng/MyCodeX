@@ -2,9 +2,11 @@ import { act, useEffect, useState, type ComponentType, type ReactNode } from "re
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import {
+  AssetSourceControlMediaUrlValidationError,
   AssetWorkspaceAssetNotFoundError,
   AuthFilesystemReadScope,
   EnvironmentId,
+  SOURCE_CONTROL_MEDIA_ASSET,
   ThreadId,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -18,7 +20,7 @@ import type { useMediaActions } from "../../state/mediaActions";
 
 const harness = vi.hoisted(() => ({
   refreshAssetUrl:
-    vi.fn<(environmentId: string, resource: { path?: string }) => Promise<string | null>>(),
+    vi.fn<(environmentId: string, resource: { url: string }) => Promise<string | null>>(),
   alert: vi.fn(),
   share: vi.fn<typeof downloadAndShareAttachment>(),
   download: vi.fn<typeof downloadAttachmentForPreview>(),
@@ -29,7 +31,7 @@ const harness = vi.hoisted(() => ({
 
 vi.mock("../../state/assets", () => ({
   refreshAssetUrl: harness.refreshAssetUrl,
-  useRefreshAssetUrl: (environmentId: string, resource: { path?: string }) => () =>
+  useRefreshAssetUrl: (environmentId: string, resource: { url: string }) => () =>
     harness.refreshAssetUrl(environmentId, resource),
 }));
 vi.mock("../../lib/localAttachmentPreview", () => ({ loadLocalAttachmentPreview: vi.fn() }));
@@ -120,11 +122,10 @@ function Viewer(props: FilePreviewViewerProps) {
 }
 
 const environmentId = EnvironmentId.make("environment");
-const previewThreadId = ThreadId.make("thread");
-const image = (path: string): FilePreviewItem => ({
+const image = (url: string): FilePreviewItem => ({
   kind: "image",
   environmentId,
-  resource: { _tag: "media-file", threadId: previewThreadId, path },
+  resource: { _tag: SOURCE_CONTROL_MEDIA_ASSET, cwd: "/repo", url },
 });
 
 async function openGallery(
@@ -179,7 +180,8 @@ it.each(["completes", "fails"] as const)(
     const first = workspaceImage("first");
     const second = workspaceImage("second");
     harness.refreshAssetUrl.mockImplementation(
-      async (_environmentId, resource) => "https://assets.test/" + (resource.path ?? ""),
+      async (_environmentId, resource) =>
+        "https://assets.test/" + ("path" in resource ? resource.path : resource.url),
     );
     const pendingFirst = Promise.withResolvers<void>();
     const pendingSecond = Promise.withResolvers<void>();
@@ -218,13 +220,11 @@ it.each(["completes", "fails"] as const)(
 it("hands the previous Android gallery image to the photo library after a swipe", async () => {
   const remoteImage = (name: string): FilePreviewItem => {
     const uri = `https://assets.test/${name}`;
-    return { ...image(name), name, actionsSource: { uri, name, mimeType: "image/png" } };
+    return { ...image(uri), name, actionsSource: { uri, name, mimeType: "image/png" } };
   };
   const first = remoteImage("first.png");
   const second = remoteImage("second.png");
-  harness.refreshAssetUrl.mockImplementation(
-    async (_environmentId, resource) => `https://assets.test/${resource.path ?? ""}`,
-  );
+  harness.refreshAssetUrl.mockImplementation(async (_environmentId, resource) => resource.url);
   const pending = Promise.withResolvers<AttachmentPreviewFile>();
   harness.download.mockReset().mockReturnValueOnce(pending.promise);
   const saveImageToLibrary = vi.fn().mockRejectedValue(new Error("Library full"));
@@ -255,12 +255,12 @@ it.each([true, false])(
   async (progressiveGallery) => {
     const slow = Promise.withResolvers<string>();
     harness.refreshAssetUrl.mockImplementation(async (_environmentId, resource) =>
-      resource.path?.endsWith("slow.png") ? slow.promise : "https://signed.test/a.png",
+      resource.url.endsWith("slow.png") ? slow.promise : "https://signed.test/a.png",
     );
-    const selected = image("a.png");
+    const selected = image("https://github.com/a.png");
     await using _preview = await openGallery(
       selected,
-      [image("slow.png"), selected],
+      [image("https://github.com/slow.png"), selected],
       progressiveGallery,
     );
 
@@ -297,13 +297,13 @@ it.each([
   "opens the gallery when a sibling cannot be resolved (progressive: %s)",
   async (progressiveGallery, selectedIndex, images) => {
     harness.refreshAssetUrl.mockImplementation(async (_environmentId, resource) => {
-      if (resource.path?.endsWith("missing.png")) throw new Error("not found");
-      return `https://signed.test/${resource.path?.split("/").pop()}`;
+      if (resource.url.endsWith("missing.png")) throw new Error("not found");
+      return `https://signed.test/${resource.url.split("/").pop()}`;
     });
-    const selected = image("a.png");
+    const selected = image("https://github.com/a.png");
     await using preview = await openGallery(
       selected,
-      [image("missing.png"), selected, image("c.png")],
+      [image("https://github.com/missing.png"), selected, image("https://github.com/c.png")],
       progressiveGallery,
     );
 
@@ -319,14 +319,28 @@ it.each([
 
 it("closes the preview when the selected image cannot be resolved", async () => {
   harness.refreshAssetUrl.mockImplementation(async (_environmentId, resource) => {
-    if (resource.path?.endsWith("missing.png")) throw new Error("not found");
-    return `https://signed.test/${resource.path?.split("/").pop()}`;
+    if (resource.url.endsWith("missing.png")) throw new Error("not found");
+    return `https://signed.test/${resource.url.split("/").pop()}`;
   });
-  const selected = image("missing.png");
-  await using preview = await openGallery(selected, [image("a.png"), selected], true);
+  const selected = image("https://github.com/missing.png");
+  await using preview = await openGallery(
+    selected,
+    [image("https://github.com/a.png"), selected],
+    true,
+  );
 
   expect(preview.onRequestClose).toHaveBeenCalledOnce();
   expect(harness.alert).toHaveBeenCalledOnce();
+});
+
+it("loads host media directly when the server cannot fetch that host", async () => {
+  const url = "https://source.tanstack.com/acme/app/assets/shot.png";
+  harness.refreshAssetUrl.mockRejectedValue(new AssetSourceControlMediaUrlValidationError({}));
+  const selected = image(url);
+  await using preview = await openGallery(selected, [selected], false);
+
+  expect(preview.onRequestClose).not.toHaveBeenCalled();
+  expect(harness.previews.at(-1)).toMatchObject({ kind: "image", images: [{ uri: url }] });
 });
 
 it("names the checked path when the server cannot find the file", async () => {
@@ -365,7 +379,7 @@ it.each([
     harness.refreshAssetUrl.mockReset();
     if (kind === "image") harness.refreshAssetUrl.mockResolvedValue("https://signed.test/a.png");
     else harness.refreshAssetUrl.mockReturnValue(new Promise(() => {}));
-    const selected: FilePreviewItem = { ...image("a.png"), kind };
+    const selected: FilePreviewItem = { ...image("https://github.com/a.png"), kind };
     const root = createRoot(document.createElement("div"));
     await using _root = { [Symbol.asyncDispose]: () => act(async () => root.unmount()) };
     const render = () =>
@@ -390,12 +404,12 @@ it("does not carry a presented viewer over to a different item that is still res
   harness.presentationFinished = true;
   harness.refreshAssetUrl.mockReset();
   harness.refreshAssetUrl.mockImplementation((_environmentId, resource) =>
-    resource.path?.endsWith("a.png")
+    resource.url.endsWith("a.png")
       ? Promise.resolve("https://signed.test/a.png")
       : new Promise(() => {}),
   );
-  const shown = image("a.png");
-  const resolving: FilePreviewItem = { ...image("b.pdf"), kind: "pdf" };
+  const shown = image("https://github.com/a.png");
+  const resolving: FilePreviewItem = { ...image("https://github.com/b.pdf"), kind: "pdf" };
   const root = createRoot(document.createElement("div"));
   await using _root = { [Symbol.asyncDispose]: () => act(async () => root.unmount()) };
   const render = (item: FilePreviewItem) =>
@@ -413,6 +427,6 @@ it("does not carry a presented viewer over to a different item that is still res
   await render(resolving);
   await render(resolving);
   expect(
-    harness.refreshAssetUrl.mock.calls.filter(([, r]) => r.path?.endsWith("b.pdf")),
+    harness.refreshAssetUrl.mock.calls.filter(([, r]) => r.url.endsWith("b.pdf")),
   ).toHaveLength(1);
 });

@@ -6,6 +6,7 @@ import {
   ThreadId,
   type AuthSessionState,
   type ScopedThreadRef,
+  type ThreadPullRequestLink,
   type VcsRef,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -18,6 +19,7 @@ const SCRATCH_ROOT = "/home/user/.t3/scratch";
 const state = vi.hoisted(() => ({
   workspaceRoot: "",
   folder: "",
+  pullRequests: [] as unknown[],
   configLoaded: true,
   hasServerThread: true,
   statusAtom: null as unknown,
@@ -76,6 +78,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
           worktreePath: state.folder,
           branch: null,
           runtime: null,
+          pullRequests: state.pullRequests,
         };
   return {
     ...(await importOriginal()),
@@ -100,6 +103,7 @@ vi.mock(import("~/state/entities"), async (importOriginal) => {
                 EnvironmentId.make("environment"),
                 {
                   scratchWorkspaceRoot: SCRATCH_ROOT,
+                  environment: { capabilities: { pullRequests: true } },
                 },
               ],
             ]
@@ -144,6 +148,7 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
       aheadCount: 0,
       behindCount: 0,
       aheadOfDefaultCount: 0,
+      pr: null,
     }),
   );
   return {
@@ -179,9 +184,21 @@ const threadRef: ScopedThreadRef = {
 };
 const container = { width: 1200, height: 800 };
 const placement = { x: 908, y: 0, right: 12, width: 280, height: 400 } as const;
+const linkedPullRequest: ThreadPullRequestLink = {
+  host: "github.com",
+  repository: "pingdotgg/mxcode",
+  number: 27513,
+  url: "https://github.com/pingdotgg/mxcode/pull/27513",
+  source: "manual",
+  linkedAt: "2026-10-30T00:00:00.000Z",
+  snapshot: null,
+  stack: null,
+};
+
 function setup(input: {
   workspaceRoot: string;
   folder: string;
+  pullRequests?: ThreadPullRequestLink[];
   configLoaded?: boolean;
   hasServerThread?: boolean;
   repo?: { currentBranch: string; refs: readonly VcsRef[] };
@@ -190,6 +207,7 @@ function setup(input: {
   state.configLoaded = input.configLoaded ?? true;
   state.workspaceRoot = input.workspaceRoot;
   state.folder = input.folder;
+  state.pullRequests = input.pullRequests ?? [];
   state.hasServerThread = input.hasServerThread ?? true;
   state.statusAtom = input.repo
     ? Atom.make(
@@ -204,6 +222,7 @@ function setup(input: {
           aheadCount: 0,
           behindCount: 0,
           aheadOfDefaultCount: 0,
+          pr: null,
         }),
       )
     : null;
@@ -324,12 +343,14 @@ function Panel({
   );
 }
 
-it("offers no git controls in a No project thread", async () => {
+it("offers no git controls in a No project thread, but shows its linked pull request", async () => {
   using fixture = setup({
     workspaceRoot: SCRATCH_ROOT,
     folder: `${SCRATCH_ROOT}/thread`,
+    pullRequests: [linkedPullRequest],
   });
   await using _screen = await render(<Panel fixture={fixture} />);
+  await expect.element(page.getByText("#27513")).toBeVisible();
   await expect
     .element(page.getByRole("button", { name: "Initialize Git" }))
     .not.toBeInTheDocument();
@@ -350,6 +371,18 @@ it("offers only machines where no worktree can come from and several machines ex
   await page.getByRole("button", { name: "Run context: This Mac, Current checkout" }).click();
   await expect.element(page.getByText("Run on")).toBeVisible();
   await expect.element(page.getByText("New worktree")).not.toBeInTheDocument();
+});
+
+it("shows a linked pull request in a folder that is not a git repository", async () => {
+  using fixture = setup({
+    workspaceRoot: "/work/plain",
+    folder: "/work/plain",
+    pullRequests: [linkedPullRequest],
+  });
+  await using _screen = await render(<Panel fixture={fixture} />);
+  await expect.element(page.getByRole("region", { name: "Workspace" })).toBeVisible();
+  await expect.element(page.getByText("#27513")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Initialize Git" })).toBeVisible();
 });
 
 it("offers no Initialize Git before the server config says where No project lives", async () => {

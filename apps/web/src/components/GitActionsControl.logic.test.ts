@@ -1,4 +1,5 @@
-import { type VcsStatusResult } from "@t3tools/contracts";
+import { SourceControlProviderKind, type VcsStatusResult } from "@t3tools/contracts";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
 import { assert, describe, it } from "vite-plus/test";
 import {
@@ -7,6 +8,7 @@ import {
   hasUsableGitMenuContent,
   requiresDefaultBranchConfirmation,
   resolveChangesTotals,
+  resolveDefaultBranchActionDialogCopy,
   resolveFeatureBranchUnavailableReason,
   resolveLiveThreadBranchUpdate,
   resolveQuickAction,
@@ -28,6 +30,7 @@ function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
     hasUpstream: true,
     aheadCount: 0,
     behindCount: 0,
+    pr: null,
     ...overrides,
   };
 }
@@ -38,11 +41,19 @@ function pushDisabledReason(gitStatus: VcsStatusResult): string | null {
   return getMenuActionDisabledReason({ item, gitStatus, isBusy: false, hasPrimaryRemote: true });
 }
 
-describe("when: ref is clean and ahead", () => {
+describe("when: ref is clean, ahead, and has an open PR", () => {
   it("resolveQuickAction prefers push", () => {
     const quick = resolveQuickAction(
       status({
         aheadCount: 3,
+        pr: {
+          number: 13,
+          title: "Open PR",
+          url: "https://example.com/pr/13",
+          baseRef: "main",
+          headRef: "feature/test",
+          state: "open",
+        },
       }),
       false,
     );
@@ -50,7 +61,34 @@ describe("when: ref is clean and ahead", () => {
   });
 });
 
-describe("Git action availability", () => {
+describe("when: ref is clean, up to date, and has no open PR", () => {
+  it("enables create PR when synced with upstream but ahead of default, even with local changes", () => {
+    const syncedFeature = status({
+      aheadCount: 0,
+      behindCount: 0,
+      aheadOfDefaultCount: 1,
+      pr: null,
+    });
+
+    const quick = resolveQuickAction(syncedFeature, false);
+    assert.deepInclude(quick, {
+      label: "Create PR",
+      disabled: false,
+      kind: "run_action",
+      action: "create_pr",
+    });
+
+    const items = buildMenuItems(syncedFeature, false);
+    assert.equal(items.find((item) => item.id === "pr")?.disabled, false);
+
+    const dirtyFeature = { ...syncedFeature, hasWorkingTreeChanges: true };
+    assert.equal(
+      buildMenuItems(dirtyFeature, false).find((item) => item.id === "pr")?.disabled,
+      false,
+    );
+    assert.equal(pushDisabledReason(dirtyFeature), "No local commits to push.");
+  });
+
   it("offers the actions menu only when something in it is usable", () => {
     const hasContent = (
       gitStatus: VcsStatusResult,
@@ -59,6 +97,7 @@ describe("Git action availability", () => {
       hasUsableGitMenuContent({
         menuItems: buildMenuItems(gitStatus, false, gitStatus.hasPrimaryRemote),
         canWriteSourceControl: true,
+        canPublishRepository: false,
         hasNotice: false,
         ...overrides,
       });
@@ -69,11 +108,12 @@ describe("Git action availability", () => {
     assert.isTrue(hasContent(dirty));
     assert.isTrue(hasContent(status({ aheadCount: 1 })));
     assert.isFalse(hasContent(dirty, { canWriteSourceControl: false }));
+    assert.isTrue(hasContent(status({ hasPrimaryRemote: false }), { canPublishRepository: true }));
     assert.isTrue(hasContent(clean, { hasNotice: true }));
   });
 });
 
-describe("when: on the default ref", () => {
+describe("when: on default ref without open PR", () => {
   it("resolveQuickAction returns commit and push when local changes exist", () => {
     const quick = resolveQuickAction(
       status({ refName: "main", hasWorkingTreeChanges: true }),
@@ -108,13 +148,15 @@ describe("when: on the default ref", () => {
     const reason = (action: DefaultBranchConfirmableAction, hasWorkingTreeChanges: boolean) =>
       resolveFeatureBranchUnavailableReason({ action, branchName: "main", hasWorkingTreeChanges });
     assert.isNull(reason("commit_push", true));
+    assert.isNull(reason("commit_push_pr", true));
     assert.isNotNull(reason("commit_push", false));
     assert.isNotNull(reason("push", true));
+    assert.isNotNull(reason("create_pr", true));
   });
 });
 
 describe("when: local changes are behind upstream", () => {
-  it("keeps the commit action available without pushing", () => {
+  it("keeps the commit action available without pushing, with or without an open PR", () => {
     const behind = status({ hasWorkingTreeChanges: true, behindCount: 2 });
     const commit = {
       label: "Commit",
@@ -127,6 +169,89 @@ describe("when: local changes are behind upstream", () => {
       pushDisabledReason({ ...behind, aheadCount: 1 }),
       "Branch is behind upstream. Pull/rebase before pushing.",
     );
+    assert.deepEqual(
+      resolveQuickAction(
+        {
+          ...behind,
+          pr: {
+            number: 13,
+            title: "Open PR",
+            url: "https://example.com/pr/13",
+            baseRef: "main",
+            headRef: "feature/test",
+            state: "open",
+          },
+        },
+        false,
+      ),
+      commit,
+    );
+  });
+});
+
+describe("when: ref has no upstream configured", () => {
+  it("resolveQuickAction runs push and create PR when no upstream and commits are ahead", () => {
+    const quick = resolveQuickAction(
+      status({
+        hasUpstream: false,
+        aheadCount: 2,
+        pr: null,
+      }),
+      false,
+    );
+    assert.deepInclude(quick, {
+      kind: "run_action",
+      action: "create_pr",
+      label: "Push & create PR",
+      disabled: false,
+    });
+  });
+
+  it("resolveQuickAction publishes when no origin remote exists", () => {
+    const quick = resolveQuickAction(
+      status({
+        hasUpstream: false,
+        aheadCount: 2,
+        pr: null,
+      }),
+      false,
+      false,
+      false,
+    );
+    assert.deepEqual(quick, {
+      kind: "open_publish",
+      label: "Publish repository",
+      disabled: false,
+    });
+  });
+});
+
+describe("when: the ref is on GitLab", () => {
+  const gitLab = {
+    sourceControlProvider: {
+      kind: SourceControlProviderKind.make("gitlab"),
+      name: "GitLab",
+      baseUrl: "https://gitlab.com",
+    },
+  };
+
+  it("names merge requests in actions and the default-ref dialog", () => {
+    const ahead = status({ ...gitLab, hasUpstream: false, aheadCount: 2 });
+    assert.equal(resolveQuickAction(ahead, false).label, "Push & create MR");
+    assert.equal(
+      resolveQuickAction(status({ ...gitLab, hasWorkingTreeChanges: true }), false).label,
+      "Commit, push & MR",
+    );
+    assert.equal(buildMenuItems(ahead, false).find((item) => item.id === "pr")?.label, "Create MR");
+
+    const copy = resolveDefaultBranchActionDialogCopy({
+      action: "create_pr",
+      branchName: "main",
+      includesCommit: false,
+      terminology: sourceControlClients.get("gitlab").changeRequest,
+    });
+    assert.equal(copy.title, "Push & create MR from default ref?");
+    assert.include(copy.description, "create a merge request on");
   });
 });
 
@@ -134,7 +259,9 @@ describe("requiresDefaultBranchConfirmation", () => {
   it("requires confirmation for push actions on default ref", () => {
     assert.isFalse(requiresDefaultBranchConfirmation("commit", true));
     assert.isTrue(requiresDefaultBranchConfirmation("push", true));
+    assert.isTrue(requiresDefaultBranchConfirmation("create_pr", true));
     assert.isTrue(requiresDefaultBranchConfirmation("commit_push", true));
+    assert.isTrue(requiresDefaultBranchConfirmation("commit_push_pr", true));
     assert.isFalse(requiresDefaultBranchConfirmation("commit_push", false));
     assert.isFalse(requiresDefaultBranchConfirmation("push", false));
   });

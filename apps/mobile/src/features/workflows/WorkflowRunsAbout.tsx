@@ -15,6 +15,7 @@ import { cn } from "../../lib/cn";
 import { useServerConfigs } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { PullRequestSectionHeading } from "../pull-requests/PullRequestSectionHeading";
 import { WORKFLOW_TONE_CLASS, WorkflowChip } from "./WorkflowsScreen";
 
 /** The workflow runs whose subject is `item`, on its own screen; hidden while there are none. */
@@ -38,7 +39,7 @@ export function WorkflowRunsAbout(props: {
   const nodes = allWorkflowRunNodes(groupWorkflowRuns([], about.data.runs, about.data.questions));
   return (
     <View className="gap-2">
-      <Text className="text-base font-t3-semibold">{gt("Workflow runs")}</Text>
+      <PullRequestSectionHeading>{gt("Workflow runs")}</PullRequestSectionHeading>
       {nodes.map((node) => {
         const state = workflowRunState(node, m);
         const question = node.questions[0];

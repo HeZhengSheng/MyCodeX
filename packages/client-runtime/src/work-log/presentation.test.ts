@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { compactT3McpToolOutput } from "@t3tools/shared/toolOutput";
 
 import {
   resolveViewedImageAsset,
@@ -162,6 +163,62 @@ describe("resolveWorkEntryToolPresentation", () => {
     ).toEqual({ displayName: "Taking a snapshot of the preview page", icon: "browser" });
   });
 
+  it("names the reported outcome when it contradicts the row's verb", () => {
+    const row = (tool: string, output: unknown) =>
+      resolveWorkEntryToolPresentation({
+        label: `T3-code.${tool}`,
+        toolLifecycleStatus: "completed",
+        toolData: { output: compactT3McpToolOutput(`mx-code.${tool}`, output) },
+      })?.displayName;
+    expect(row("pull_request_create", { number: 470, created: false })).toBe(
+      "Found 1 open pull request",
+    );
+    expect(row("pull_request_create", { number: 470, created: true })).toBe(
+      "Opened a pull request",
+    );
+    expect(row("ci_rerun", { number: 883, checks: [] })).toBe("Found no failed checks to re-run");
+    expect(row("ci_rerun", { number: 883, checks: [{ name: "ci", rerun: true }] })).toBe(
+      "Re-ran CI",
+    );
+    expect(row("pull_request_merge", { number: 1, state: "open" })).toBe(
+      "Queued 1 pull request to merge",
+    );
+  });
+
+  it("distinguishes pull request searches from unqueried lists in rows and groups", () => {
+    const list: WorkLogPresentationEntry = {
+      id: "pull-request-list",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      label: "T3-code.pull_request_list",
+      tone: "tool",
+      itemType: "dynamic_tool",
+      toolLifecycleStatus: "completed",
+      toolData: { input: { state: "open" } },
+    };
+    const search = {
+      ...list,
+      id: "pull-request-search",
+      toolData: { input: { query: "is:pr is:open gitlab" }, output: { pullRequests: [] } },
+    };
+    expect(resolveWorkEntryToolPresentation(list)?.displayName).toBe("Listed pull requests");
+    expect(resolveWorkEntryToolPresentation(search)?.displayName).toBe("Searched pull requests");
+    expect(
+      resolveWorkEntryToolPresentation({
+        ...search,
+        toolData: { input: { args: search.toolData.input } },
+      })?.displayName,
+    ).toBe("Searched pull requests");
+    expect(
+      resolveWorkEntryToolPresentation({
+        ...search,
+        toolLifecycleStatus: "failed",
+      })?.displayName,
+    ).toBe("Failed to search pull requests");
+    expect(summarizeToolGroup([search, { ...search, id: "second-query" }]).summary).toBe(
+      "Searched pull requests 2 times",
+    );
+  });
+
   it("uses the summary's state only when the provider omitted a lifecycle status", () => {
     const entry = { label: "T3-code.preview_click" };
     expect(resolveWorkEntryToolPresentation(entry, "inProgress")?.displayName).toBe(
@@ -178,6 +235,19 @@ describe("resolveWorkEntryToolPresentation", () => {
       resolveWorkEntryToolPresentation({ ...entry, toolLifecycleStatus: "failed" }, "completed")
         ?.displayName,
     ).toBe("Failed to click in the preview browser");
+  });
+
+  it.each([
+    ["https://github.com/acme/web/pull/7", "PR #7"],
+    ["https://gitlab.com/acme/web/-/merge_requests/7", "MR #7"],
+  ])("names a linked change request with its host's term (%s)", (url, target) => {
+    expect(
+      resolveWorkEntryToolPresentation({
+        label: "T3-code.link_pull_request",
+        toolLifecycleStatus: "completed",
+        toolData: { arguments: { url } },
+      })?.displayName,
+    ).toMatch(new RegExp(` ${target}$`));
   });
 
   it("does not brand unknown tools or another server's matching tool name", () => {

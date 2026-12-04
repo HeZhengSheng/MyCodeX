@@ -41,6 +41,10 @@ import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionDriver from "./driver.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
 import {
+  PullRequestRoutingPermissions,
+  pullRequestRoutingConnectionKey,
+} from "./pullRequestRoutingPermissions.ts";
+import {
   RELAY_ROUTE_ID,
   connectionRouteId,
   connectionRoutes,
@@ -230,6 +234,7 @@ export const make = Effect.gen(function* () {
   const ownedDataCleanup = yield* Persistence.EnvironmentOwnedDataCleanup;
   const profiles = yield* ConnectionProfileStore.ConnectionProfileStore;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+  const pullRequestRoutingPermissions = yield* PullRequestRoutingPermissions;
   const connectivity = yield* Connectivity.Connectivity;
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
@@ -522,15 +527,30 @@ export const make = Effect.gen(function* () {
     yield* createServiceScope(entry);
   });
 
+  const forgetRoutingTrust = (
+    environmentId: EnvironmentId,
+    operation: "register-connection" | "set-connection-routes",
+  ) =>
+    pullRequestRoutingPermissions.forget(environmentId).pipe(
+      Effect.mapError(
+        (error) =>
+          new Persistence.ConnectionPersistenceError({
+            operation,
+            message: error.message,
+          }),
+      ),
+    );
+
   const persistedRoutes = (entry: ConnectionCatalogEntry) =>
     connectionRoutes(entry).map((route) => route.target as PersistedConnectionTarget);
 
   /**
-   * An unsupported verdict belongs to the saved addresses. A changed address is checked again.
+   * Pull request routing trust and an unsupported verdict both belong to the saved addresses: a changed set may
+   * reach a different server, so both are dropped and the next connection decides.
    */
   const withRoutes = (previous: ConnectionCatalogEntry, routes: ReadonlyArray<ConnectionRoute>) => {
     const next = entryWithRoutes(previous, routes);
-    if (connectionAddressesKey(previous) === connectionAddressesKey(next)) {
+    if (pullRequestRoutingConnectionKey(previous) === pullRequestRoutingConnectionKey(next)) {
       return { entry: next, addressesChanged: false };
     }
     const { unsupportedReason: _reason, serverUpdateRequired: _update, ...rest } = next;
@@ -596,6 +616,9 @@ export const make = Effect.gen(function* () {
               connectionRouteId(existing.target) === connectionRouteId(route.target),
           );
           const next = withRoutes(previous, upsertRoute(routes, route));
+          if (next.addressesChanged) {
+            yield* forgetRoutingTrust(environmentId, "register-connection");
+          }
           entry = next.entry;
         }
         yield* registrations.register(
@@ -618,6 +641,9 @@ export const make = Effect.gen(function* () {
   ) {
     const environmentId = previous.target.environmentId;
     const next = withRoutes(previous, routes);
+    if (next.addressesChanged) {
+      yield* forgetRoutingTrust(environmentId, "set-connection-routes");
+    }
     yield* registrations.setRoutes(environmentId, persistedRoutes(next.entry));
     yield* installEntryLocked(next.entry);
   });
@@ -642,10 +668,30 @@ export const make = Effect.gen(function* () {
           const previous = (yield* SubscriptionRef.get(entries)).get(target.environmentId);
           const entry: ConnectionCatalogEntry =
             previous?.unsupportedReason !== undefined &&
-            connectionAddressesKey(previous) === connectionAddressesKey(registered)
+            pullRequestRoutingConnectionKey(previous) ===
+              pullRequestRoutingConnectionKey(registered)
               ? { ...registered, ...unsupportedState(previous) }
               : registered;
           const persisted = (yield* Ref.get(persistedEnvironmentIds)).has(target.environmentId);
+          if (
+            persisted ||
+            (previous !== undefined &&
+              pullRequestRoutingConnectionKey(previous) !== pullRequestRoutingConnectionKey(entry))
+          ) {
+            const revoked = yield* pullRequestRoutingPermissions.forget(target.environmentId).pipe(
+              Effect.tapError((error) =>
+                Effect.logWarning(
+                  "Could not clear pull request routing permission for a platform environment.",
+                  {
+                    environmentId: target.environmentId,
+                    error,
+                  },
+                ),
+              ),
+              Effect.exit,
+            );
+            if (Exit.isFailure(revoked)) return false;
+          }
           yield* Ref.update(platformEnvironmentIds, (current) => {
             const next = new Set(current);
             next.add(target.environmentId);
@@ -757,6 +803,19 @@ export const make = Effect.gen(function* () {
         environmentId,
         Effect.gen(function* () {
           const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
+          const revoked = yield* pullRequestRoutingPermissions.forget(environmentId).pipe(
+            Effect.tapError((error) =>
+              Effect.logWarning(
+                "Could not clear pull request routing permission after platform removal.",
+                {
+                  environmentId,
+                  error,
+                },
+              ),
+            ),
+            Effect.exit,
+          );
+          if (Exit.isFailure(revoked)) return false;
           yield* Ref.update(platformEnvironmentIds, (current) => {
             const next = new Set(current);
             next.delete(environmentId);
@@ -840,6 +899,7 @@ export const make = Effect.gen(function* () {
     }
     const entry = yield* getEntry(environmentId);
 
+    yield* pullRequestRoutingPermissions.forget(environmentId);
     yield* registrations.remove(environmentId);
     yield* Ref.update(persistedEnvironmentIds, (current) => {
       const next = new Set(current);
@@ -1221,53 +1281,3 @@ export const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(EnvironmentRegistry, make);
-
-function connectionAddressesKey(entry: ConnectionCatalogEntry): string | null {
-  const routes = [
-    { target: entry.target, profile: entry.profile },
-    ...(entry.alternateRoutes ?? []),
-  ].filter((route) => {
-    const profile = Option.getOrNull(route.profile);
-    return !(profile?._tag === "BearerConnectionProfile" && profile.learned === true);
-  });
-  if (routes.length === 1) return routeConnectionKey(routes[0]!.target, routes[0]!.profile);
-  const keys = routes.map((route) => routeConnectionKey(route.target, route.profile));
-  return keys.every((key) => key !== null) ? JSON.stringify([...keys].sort()) : null;
-}
-
-function routeConnectionKey(
-  target: ConnectionCatalogEntry["target"],
-  routeProfile: ConnectionCatalogEntry["profile"],
-): string | null {
-  if (target._tag === "RelayConnectionTarget")
-    return JSON.stringify([target._tag, target.environmentId]);
-  const profile = Option.getOrNull(routeProfile);
-  if (target._tag === "SshConnectionTarget") {
-    if (profile?._tag !== "SshConnectionProfile") return null;
-    const { alias, hostname, username, port } = profile.target;
-    return JSON.stringify([target._tag, target.environmentId, alias, hostname, username, port]);
-  }
-  const baseUrls =
-    target._tag === "PrimaryConnectionTarget"
-      ? [target.httpBaseUrl, target.wsBaseUrl]
-      : profile?._tag === "BearerConnectionProfile"
-        ? [profile.httpBaseUrl, profile.wsBaseUrl]
-        : null;
-  if (baseUrls === null) return null;
-  try {
-    const urls = baseUrls.map((baseUrl) => new URL(baseUrl));
-    if (
-      !["http:", "https:"].includes(urls[0]!.protocol) ||
-      !["ws:", "wss:"].includes(urls[1]!.protocol) ||
-      urls.some((url) => url.username || url.password)
-    )
-      return null;
-    return JSON.stringify([
-      target._tag,
-      target.environmentId,
-      ...urls.map((url) => url.href.replace(/\/+$/, "")),
-    ]);
-  } catch {
-    return null;
-  }
-}

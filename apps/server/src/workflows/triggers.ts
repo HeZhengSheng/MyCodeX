@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 
 import { parseTimeOfDay } from "../scheduledTasks/Schedule.ts";
 import { checkOptions, durationOf } from "./options.ts";
+import type { Issue, PullRequest } from "./WorkflowForge.ts";
 
 /** The time a scheduled run was due, which is not the time it started. */
 export const Tick = Schema.Struct({ scheduledAt: Schema.String });
@@ -36,8 +37,17 @@ export interface WebhookTrigger {
   readonly name: string;
   readonly key: ((request: WebhookRequest) => string | undefined) | undefined;
 }
+/** New issues or pull requests of a project, which the engine looks for by itself. */
+export interface OpenedTrigger {
+  readonly kind: "issues" | "pullRequests";
+  /** Stable across restarts: where this trigger keeps how far it has looked. */
+  readonly id: string;
+  readonly project: string;
+  readonly labels?: ReadonlyArray<string> | undefined;
+  readonly query?: string | undefined;
+}
 /** `Fires` is what the trigger gives the run it starts. */
-export type Trigger<Fires> = (ScheduleTrigger | WebhookTrigger) & {
+export type Trigger<Fires> = (ScheduleTrigger | WebhookTrigger | OpenedTrigger) & {
   readonly fires?: (value: Fires) => void;
 };
 
@@ -123,18 +133,58 @@ export const webhook = (
 /** Refuses two hooks of one name, or two triggers that would fire on the same thing. */
 export const checkTriggers = (
   workflow: string,
-  triggers: ReadonlyArray<ScheduleTrigger | WebhookTrigger>,
+  triggers: ReadonlyArray<ScheduleTrigger | WebhookTrigger | OpenedTrigger>,
 ) => {
   const seen = new Set<string>();
   for (const trigger of triggers) {
-    const id = trigger.kind === "webhook" ? `webhook:${trigger.name}` : trigger.id;
+    // Labels are all-of, so repeats match the same issues; saved ids keep them to keep cursors.
+    const id =
+      trigger.kind === "webhook"
+        ? `webhook:${trigger.name}`
+        : trigger.kind === "issues"
+          ? openedId("issues", { ...trigger, labels: [...new Set(trigger.labels)] })
+          : trigger.id;
     if (seen.has(id)) {
       throw new Error(
         trigger.kind === "webhook"
           ? `workflow("${workflow}") has two hooks named "${trigger.name}". Give each its own name.`
-          : `workflow("${workflow}") lists the same schedule twice. List it once.`,
+          : `workflow("${workflow}") lists the same ${trigger.kind === "schedule" ? "schedule" : "trigger"} twice. List it once.`,
       );
     }
     seen.add(id);
   }
+};
+
+const openedId = (
+  kind: OpenedTrigger["kind"],
+  options: Pick<OpenedTrigger, "project" | "labels" | "query">,
+) =>
+  // A tuple, so no label or query can be read as part of another.
+  JSON.stringify([kind, options.project, options.labels?.toSorted() ?? [], options.query ?? ""]);
+
+/**
+ * A run for each issue opened in the project's tracker from now on, with the issue as its
+ * payload (`Issue`). Issues that were already there when the workflow was first loaded start
+ * nothing. `labels` are ones the issue must carry, all of them; `query` is free text for the
+ * tracker. The tracker is asked about once a minute.
+ */
+export const issuesOpened = (options: {
+  readonly project: string;
+  readonly labels?: ReadonlyArray<string>;
+  readonly query?: string;
+}): Trigger<Issue> => {
+  checkOptions("issues.opened", options, ["project", "labels", "query"]);
+  return { kind: "issues", id: openedId("issues", options), ...options };
+};
+
+/**
+ * A run for each pull request opened against the project's repository from now on, with the pull
+ * request as its payload (`PullRequest`). `query` is free text for the host.
+ */
+export const pullRequestsOpened = (options: {
+  readonly project: string;
+  readonly query?: string;
+}): Trigger<PullRequest> => {
+  checkOptions("pullRequests.opened", options, ["project", "query"]);
+  return { kind: "pullRequests", id: openedId("pullRequests", options), ...options };
 };

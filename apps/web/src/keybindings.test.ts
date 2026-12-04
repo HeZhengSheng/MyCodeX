@@ -987,14 +987,20 @@ describe("isSidebarToggleShortcut", () => {
   });
 });
 
-describe("composer and thread shortcuts", () => {
-  it("keeps the saved thread reference binding", () => {
+describe("composer and pull request shortcuts", () => {
+  it("fills missing number shortcuts without replacing the saved URL binding", () => {
+    const olderServerBindings = DEFAULT_RESOLVED_KEYBINDINGS.filter(
+      (binding) =>
+        binding.command !== "pullRequest.copyNumber" && binding.command !== "thread.copyReference",
+    );
     const bindings = mergeWithDefaultKeybindings([
+      ...olderServerBindings,
       ...compileResolvedKeybindingsConfig([
         { key: "mod+shift+8", command: "thread.copyReference", when: "!terminalFocus" },
       ]),
     ]);
     for (const [key, command] of [
+      ["k", "pullRequest.copyNumber"],
       ["8", "thread.copyReference"],
       ["c", null],
       ["y", null],

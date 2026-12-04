@@ -145,6 +145,10 @@ vi.mock("../../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
 
 import { resolveNativeReviewDiffView } from "./nativeReviewDiffSurface";
 import { useNativeReviewDiffBridge } from "../review/useNativeReviewDiffBridge";
+import {
+  handlePullRequestDiffDebugEvent,
+  pullRequestDiffInitialPosition,
+} from "../pull-requests/pullRequestDiffDebug";
 
 function setup(integrated = false) {
   vi.useFakeTimers();
@@ -208,10 +212,10 @@ function setup(integrated = false) {
   };
   const ids: string[] = [];
   let collapsedFileIds: ReadonlyArray<string> = ids;
-  function ReviewDiff({ targetFileId }: { targetFileId?: string }) {
+  function PullRequestDiff({ targetFileId }: { targetFileId?: string }) {
     const bridge = useNativeReviewDiffBridge({
       threadKey: null,
-      sectionId: "git:working-tree",
+      sectionId: "pull-request:test:1:all",
       diff: "test diff",
       data,
       collapsedFileIds,
@@ -220,14 +224,31 @@ function setup(integrated = false) {
       canHighlight: true,
     });
     const nativeView = useRef(null);
+    const jumpStarted = useRef(true);
+    const onDebug: NonNullable<NativeReviewDiffViewProps["onDebug"]> = (event) =>
+      handlePullRequestDiffDebugEvent(event, {
+        rowCount: data.rows.length,
+        lastShownRowIndex: data.rows.length - 1,
+        targetFileId,
+        focusIndex: -1,
+        isIos: true,
+        nativeView,
+        jumpStarted: () => jumpStarted.current,
+        setJumpStarted: (started) => {
+          jumpStarted.current = started;
+        },
+        loadMore: () => {},
+        onDebug: bridge.onDebug,
+      });
     return (
       <NativeDiff
         {...bridge}
-        {...(targetFileId !== undefined ? { initialFileId: targetFileId } : {})}
+        {...pullRequestDiffInitialPosition(targetFileId, -1)}
         nativeViewRef={nativeView}
         appearanceScheme="light"
         rowHeight={20}
         contentWidth={300}
+        onDebug={onDebug}
       />
     );
   }
@@ -247,8 +268,8 @@ function setup(integrated = false) {
   }
   return {
     container,
-    async mountReviewDiff(targetFileId?: string) {
-      await act(async () => root.render(<ReviewDiff targetFileId={targetFileId} />));
+    async mountPullRequest(targetFileId?: string) {
+      await act(async () => root.render(<PullRequestDiff targetFileId={targetFileId} />));
     },
     async showSection(contentResetKey: string, loadingFallback?: ReactNode) {
       await act(async () =>
@@ -267,7 +288,7 @@ function setup(integrated = false) {
     },
     async collapseFiles(fileIds: ReadonlyArray<string>) {
       collapsedFileIds = fileIds;
-      await act(async () => root.render(<ReviewDiff />));
+      await act(async () => root.render(<PullRequestDiff />));
     },
     async updateComment() {
       data = {
@@ -276,7 +297,7 @@ function setup(integrated = false) {
           row.kind === "comment" ? { ...row, commentText: "Updated comment" } : row,
         ),
       };
-      await act(async () => root.render(<ReviewDiff />));
+      await act(async () => root.render(<PullRequestDiff />));
     },
     get isDefaultLoadingShown() {
       return container.querySelector("[data-testid=default-loading]") !== null;
@@ -409,7 +430,7 @@ it.each([false, undefined])(
   "keeps colors queued until native accepts them and recovers rejected patches (%s)",
   async (rejected) => {
     using screen = setup(true);
-    await screen.mountReviewDiff();
+    await screen.mountPullRequest();
     let accept!: (accepted: boolean) => void;
     mocks.tokenCompletion = new Promise((resolve) => {
       accept = resolve;
@@ -440,10 +461,10 @@ it.each([false, undefined])(
 );
 
 it.each(["retry", "comment update"])(
-  "re-highlights accepted rows after a native row failure, %s, and viewport revisit",
+  "re-highlights accepted rows after a native row failure, PR %s, and viewport revisit",
   async (recovery) => {
     using screen = setup(true);
-    await screen.mountReviewDiff();
+    await screen.mountPullRequest();
     mocks.tokens.mockClear();
     await screen.jump(0);
     await screen.deliverPayloads();
@@ -468,7 +489,7 @@ it.each(["retry", "comment update"])(
 it("delivers the selected file first with a warm highlighter and no startup command", async () => {
   using screen = setup(true);
   mocks.autoViewport = true;
-  await screen.mountReviewDiff("last-file");
+  await screen.mountPullRequest("last-file");
   await screen.deliverPayloads();
   await screen.deliverPayloads();
   expect(screen.tokenRows).toBe("r900");
@@ -498,7 +519,7 @@ it("recognizes registration races for the installed native view name", async () 
 
 it("cancels stale collapse work and highlights expansion without resetting accepted tokens", async () => {
   using screen = setup(true);
-  await screen.mountReviewDiff();
+  await screen.mountPullRequest();
   await screen.jump(0);
   await screen.deliverPayloads();
   expect(screen.tokenRows).toBe("r0");

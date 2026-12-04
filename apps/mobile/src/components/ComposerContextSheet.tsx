@@ -1,6 +1,8 @@
 import { T, useGT, useMessages, Var } from "gt-react-native";
 
 import { Button } from "./ui/Button";
+import * as Dialog from "./ui/Dialog";
+import { useOpenPullRequest } from "../native/useOpenPullRequest";
 import { SourceFileSurface } from "../features/files/SourceFileSurface";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import type {
@@ -11,9 +13,11 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { changeRequestTermKind } from "../lib/changeRequestTerm";
 import { videoMimeType } from "@t3tools/shared/video";
 import { useState } from "react";
-import { ScrollView, View } from "react-native";
+import { Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ReviewCommentCard, useReviewCommentColors } from "../features/review/ReviewCommentCard";
 import { reviewCommentRangeText } from "../features/review/reviewCommentSelection";
@@ -96,6 +100,7 @@ export function ComposerContextSheet(props: {
   readonly onClose: () => void;
   readonly onRemove?: () => void;
   readonly onOpenAttachment?: () => void;
+  readonly onOpenPullRequest?: () => void;
   readonly skillDescription?: string;
   readonly onOpenSkill?: () => void;
   readonly onOpenThread?: (thread: ScopedThreadRef) => void;
@@ -104,6 +109,12 @@ export function ComposerContextSheet(props: {
   readonly records?: ReadonlyArray<ComposerContextRecord>;
   readonly attachments?: ReadonlyArray<DraftComposerAttachment>;
 }) {
+  const openPullRequest = useOpenPullRequest({
+    context:
+      props.environmentId && props.projectId
+        ? { environmentId: props.environmentId, projectId: props.projectId }
+        : undefined,
+  });
   const gt = useGT();
   const messages = useMessages();
   const reviewColors = useReviewCommentColors();
@@ -190,6 +201,16 @@ export function ComposerContextSheet(props: {
             (entry) => entry.contextId === record.screenshotContextId && "attachmentId" in entry,
           )
         : undefined;
+  const pullRequestUrl =
+    record?.kind === "review-comment" && "pullRequest" in record
+      ? record.pullRequest?.url
+      : undefined;
+  const term = changeRequestTermKind(
+    (
+      (pullRequestUrl ? sourceControlClients.findByChangeRequestUrl(pullRequestUrl) : undefined) ??
+      sourceControlClients.get(undefined)
+    ).changeRequest,
+  );
   const terminal = record?.kind === "terminal" && !("payload" in record) ? record : null;
   return (
     <Sheet title={terminal?.terminalLabel ?? props.label} onClose={props.onClose}>
@@ -253,14 +274,32 @@ export function ComposerContextSheet(props: {
             ) : null}
             {record.kind === "review-comment" ? (
               <>
-                <ReviewCommentCard
-                  comment={{
-                    ...record,
-                    id: record.contextId,
-                    rangeLabel: reviewCommentRangeText(record.rangeLabel, messages),
-                  }}
-                  colors={reviewColors}
-                />
+                {record.pullRequest ? (
+                  <ContextField
+                    label={`#${record.pullRequest.number} · ${
+                      record.pullRequest.isDraft
+                        ? gt("draft", { $context: "pull request state" })
+                        : record.pullRequest.state === "open"
+                          ? gt("open", { $context: "pull request state" })
+                          : record.pullRequest.state === "closed"
+                            ? gt("closed", { $context: "pull request state" })
+                            : gt("merged", { $context: "pull request state" })
+                    }`}
+                    value={`${record.pullRequest.title}\n${record.pullRequest.headBranch} → ${record.pullRequest.baseBranch}`}
+                  />
+                ) : null}
+                {!record.sectionId.startsWith("pull-request:") ? (
+                  <>
+                    <ReviewCommentCard
+                      comment={{
+                        ...record,
+                        id: record.contextId,
+                        rangeLabel: reviewCommentRangeText(record.rangeLabel, messages),
+                      }}
+                      colors={reviewColors}
+                    />
+                  </>
+                ) : null}
               </>
             ) : null}
             {record.kind === "preview-annotation" ? (
@@ -407,11 +446,47 @@ export function ComposerContextSheet(props: {
             )}
           />
         ) : null}
+        {pullRequestUrl && /^https?:\/\//i.test(pullRequestUrl) ? (
+          <Pressable
+            accessibilityRole="link"
+            onPress={() => {
+              props.onClose();
+              void openPullRequest(pullRequestUrl).catch(() =>
+                Dialog.alert(
+                  gt(
+                    "Could not open {term, select, mr {merge request} cr {change request} other {pull request}}",
+                    { term },
+                  ),
+                  gt("Try again when connected."),
+                ),
+              );
+            }}
+            className="rounded-xl bg-subtle p-4"
+          >
+            <Text className="text-foreground">
+              {gt(
+                "Open {term, select, mr {merge request} cr {change request} other {pull request}}",
+                { term },
+              )}
+            </Text>
+          </Pressable>
+        ) : null}
         {props.onOpenAttachment ? (
           <Button
             label={gt("Open attachment")}
             tone="secondary"
             onPress={props.onOpenAttachment}
+            fullWidth
+          />
+        ) : null}
+        {props.onOpenPullRequest && !pullRequestUrl ? (
+          <Button
+            label={gt(
+              "Open {term, select, mr {merge request} cr {change request} other {pull request}}",
+              { term },
+            )}
+            tone="secondary"
+            onPress={props.onOpenPullRequest}
             fullWidth
           />
         ) : null}

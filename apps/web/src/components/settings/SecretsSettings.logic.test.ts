@@ -22,6 +22,9 @@ const settings = Schema.decodeSync(ServerSettings)({
       environment: [{ name: "CODEX_TOKEN", value: "", secret: personal("op://c/env") }],
     },
   },
+  sourceControlHosts: {
+    github: { tokens: { "github.com": personal("op://gh"), "ghe.acme.test": work } },
+  },
   usageLimitSources: {
     hub: { kind: "cliproxy", url: "https://hub.test", managementKey: personal("op://hub") },
   },
@@ -45,12 +48,13 @@ it.each([
     [
       "Antigravity Work · API_TOKEN",
       "Codex · CODEX_TOKEN",
+      "GitHub · github.com",
       "https://hub.test · Management Key",
       "Expo Simulators · Access Token",
       "Simlock Pool · Agent Token",
     ],
   ],
-  ["work", ["Antigravity Work · OTHER_TOKEN"]],
+  ["work", ["Antigravity Work · OTHER_TOKEN", "GitHub · ghe.acme.test"]],
   ["unused", []],
 ])("lists what reads from secret provider %s", (providerId, uses) => {
   expect(secretProviderUses(settings, providerId).map((use) => use.label)).toEqual(uses);

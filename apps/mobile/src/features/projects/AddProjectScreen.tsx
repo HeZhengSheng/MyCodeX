@@ -1,4 +1,3 @@
-import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 import { errorDisplayMessage, type MarkedText } from "@t3tools/client-runtime/errors";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -9,6 +8,10 @@ import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { Button } from "../../components/ui/Button";
 import {
+  addProjectRemoteSourceLabel,
+  addProjectRemoteSourcePathHint,
+  addProjectRemoteSourceProvider,
+  buildAddProjectRemoteSourceReadiness,
   buildProjectCreateCommand,
   canCreateProjectInEnvironment,
   findExistingAddProject,
@@ -17,10 +20,19 @@ import {
   getCloneDestinationPath,
   getCloneDirectoryPath,
   getCloneDirectoryName,
+  getDefaultCloneUrl,
   getNewProjectPathPreview,
+  getNewProjectPublishTarget,
+  getNewProjectPublishTargets,
+  getNewProjectRepository,
+  githubIncompleteOwnerRepositoryMessage,
   defaultHostCloneUrl,
   normalizePastedCloneUrl,
+  parseAddProjectRemoteSource,
   resolveAddProjectPath,
+  sortAddProjectProviderSources,
+  type OfferedSourceControlProviders,
+  type AddProjectRemoteSource,
 } from "@t3tools/client-runtime/operations/projects";
 import {
   connectionStatusText,
@@ -50,6 +62,7 @@ import {
   type ScopedThreadRef,
   type TurnItemId,
   resolveEnvironmentMachineKind,
+  SourceControlProviderKind,
 } from "@t3tools/contracts";
 import {
   StackActions,
@@ -83,8 +96,12 @@ import { sourceControlEnvironment } from "../../state/sourceControl";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
+import { SourceControlIcon } from "./SourceControlIcon";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { uuidv4 } from "../../lib/uuid";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { suggestAppAccessForRemote } from "./suggestAppAccess";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import {
   useRemoteConnectionStatus,
@@ -116,6 +133,7 @@ interface EnvironmentOption {
   readonly i18nConnectionError?: MarkedText;
   readonly connectionErrorTraceId: string | null;
   readonly ghqCloneLayout: boolean;
+  readonly offeredSourceControlProviders: OfferedSourceControlProviders | undefined;
 }
 
 const environmentOptionOrder = Order.mapInput(
@@ -141,6 +159,10 @@ function errorMessage(error: unknown): string {
 function stringParam(value: string | string[] | undefined): string | null {
   if (Array.isArray(value)) return value[0] ?? null;
   return value ?? null;
+}
+
+function sourceFromParam(value: string | string[] | undefined): AddProjectRemoteSource {
+  return parseAddProjectRemoteSource(stringParam(value));
 }
 
 function SectionTitle(props: { readonly children: string }) {
@@ -458,6 +480,7 @@ function useEnvironmentOptions(
           : { i18nConnectionError: runtime.i18nConnectionError }),
         connectionErrorTraceId: runtime?.connectionErrorTraceId ?? null,
         ghqCloneLayout: config?.settings.ghqCloneLayout === true,
+        offeredSourceControlProviders: config?.settings.offeredSourceControlProviders,
       };
     });
     return Arr.sort(
@@ -518,6 +541,69 @@ function EmptyEnvironmentState() {
   );
 }
 
+function SourceControlRow(props: {
+  readonly source: AddProjectRemoteSource;
+  readonly selectedEnvironmentId: EnvironmentId;
+  readonly ready: boolean;
+  readonly hint: string;
+  readonly isFirst: boolean;
+}) {
+  const navigation = useNavigation();
+  const gt = useGT();
+  const messages = useMessages();
+  const title =
+    props.source === "url"
+      ? gt("Git URL")
+      : gt("{provider} repository", {
+          provider: addProjectRemoteSourceLabel(props.source, messages),
+        });
+  const subtitle =
+    props.source === "url"
+      ? gt("Clone from a remote URL")
+      : gt("Clone {provider} {hint}", {
+          provider: addProjectRemoteSourceLabel(props.source, messages),
+          hint: props.hint,
+        });
+  const icon =
+    props.source === "url" ? (
+      <SymbolView
+        name="link"
+        size={Platform.OS === "android" ? 24 : 17}
+        tintColorClassName="accent-icon"
+        type="monochrome"
+      />
+    ) : (
+      <SourceControlIcon
+        icon={sourceControlClients.get(props.source).icon}
+        size={Platform.OS === "android" ? 24 : 18}
+        colorClassName="accent-icon"
+      />
+    );
+
+  if (!props.ready) {
+    return (
+      <ListRow title={title} subtitle={props.hint} icon={icon} disabled isFirst={props.isFirst} />
+    );
+  }
+
+  return (
+    <ListRow
+      title={title}
+      subtitle={subtitle}
+      icon={icon}
+      isFirst={props.isFirst}
+      onPress={() =>
+        navigation.dispatch(
+          StackActions.push("AddProjectRepository", {
+            environmentId: props.selectedEnvironmentId,
+            source: props.source,
+          }),
+        )
+      }
+    />
+  );
+}
+
 export function AddProjectSourceScreen(props: { readonly environmentId?: string | string[] }) {
   const navigation = useNavigation();
   const { environmentOptions, selectedEnvironment, setSelectedEnvironmentId } =
@@ -532,6 +618,16 @@ export function AddProjectSourceScreen(props: { readonly environmentId?: string 
   );
   const isConnected = canCreateProjectInEnvironment(selectedEnvironment?.connectionState);
   const canCloneProject = isConnected && canWriteSourceControl && canCreateProject;
+  const discoveryState = useEnvironmentQuery(
+    selectedEnvironment === null || !isConnected
+      ? null
+      : sourceControlEnvironment.discovery({
+          environmentId: selectedEnvironment.environmentId,
+          input: {},
+        }),
+  );
+  const messages = useMessages();
+  const readiness = buildAddProjectRemoteSourceReadiness(discoveryState.data, messages);
   const gt = useGT();
 
   return (
@@ -625,32 +721,34 @@ export function AddProjectSourceScreen(props: { readonly environmentId?: string 
                 )
               }
             />
-            <ListRow
-              title={gt("Git URL")}
-              subtitle={
-                canCloneProject
-                  ? gt("Clone from a remote URL")
-                  : gt("This connection cannot clone projects.")
-              }
-              icon={
-                <SymbolView
-                  name="link"
-                  size={Platform.OS === "android" ? 24 : 17}
-                  tintColorClassName="accent-icon"
-                  type="monochrome"
-                />
-              }
-              disabled={!canCloneProject}
-              onPress={() =>
-                navigation.dispatch(
-                  StackActions.push("AddProjectRepository", {
-                    environmentId: selectedEnvironment.environmentId,
-                    source: "url",
-                  }),
-                )
-              }
-            />
+            {(
+              [
+                "url",
+                ...sortAddProjectProviderSources(
+                  readiness,
+                  selectedEnvironment.offeredSourceControlProviders,
+                ),
+              ] as AddProjectRemoteSource[]
+            ).map((candidate) => (
+              <SourceControlRow
+                key={candidate}
+                source={candidate}
+                selectedEnvironmentId={selectedEnvironment.environmentId}
+                ready={canCloneProject && readiness(candidate).ready}
+                hint={
+                  !canCloneProject
+                    ? gt("This connection cannot clone projects.")
+                    : readiness(candidate).ready
+                      ? addProjectRemoteSourcePathHint(candidate, messages)
+                      : (readiness(candidate).hint ?? "")
+                }
+                isFirst={false}
+              />
+            ))}
           </ListSection>
+          {discoveryState.isPending ? (
+            <AppActivityIndicator colorClassName="accent-icon-muted" />
+          ) : null}
         </>
       ) : null}
     </AddProjectShell>
@@ -746,7 +844,8 @@ function useOpenExistingProject(environment: EnvironmentOption | null) {
     // A folder holding another repository is not this clone; let the clone report it occupied.
     if (
       clone &&
-      existing.repositoryIdentity?.canonicalKey !== normalizeGitRemoteUrl(clone.remoteUrl)
+      existing.repositoryIdentity?.canonicalKey !==
+        sourceControlClients.repositoryKeyFromRemote(clone.remoteUrl)
     ) {
       return false;
     }
@@ -870,45 +969,119 @@ export function AddProjectRepositoryScreen(props: {
   readonly environmentId?: string | string[];
   readonly source?: string | string[];
 }) {
+  const lookupRepositoryQuery = useAtomQueryRunner(sourceControlEnvironment.repository, {
+    reportFailure: false,
+  });
   const navigation = useNavigation();
   const originRoute = useRoute();
   const environment = useEnvironmentFromParam(props.environmentId);
+  const source = sourceFromParam(props.source);
   const [repositoryInput, setRepositoryInput] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pendingLookup = useRef<AbortController | null>(null);
   const gt = useGT();
+  const messages = useMessages();
 
-  const submit = () => {
-    if (!environment || repositoryInput.trim().length === 0) return;
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- cancels the repository lookup when its screen unmounts
+  useEffect(() => () => pendingLookup.current?.abort(), []);
+
+  const changeRepositoryInput = (nextInput: string) => {
+    setRepositoryInput(nextInput);
+    if (nextInput === repositoryInput) return;
+    pendingLookup.current?.abort();
+    pendingLookup.current = null;
+    setIsSubmitting(false);
+  };
+
+  const lookupRepository = async () => {
+    if (!environment || repositoryInput.trim().length === 0 || pendingLookup.current) return;
     if (!isActiveRoute(navigation, originRoute)) return;
-    const remoteUrl = normalizePastedCloneUrl(repositoryInput);
-    navigation.dispatch(
-      StackActions.push("AddProjectDestination", {
-        environmentId: environment.environmentId,
-        source: "url",
-        remoteUrl,
-        repositoryTitle: remoteUrl,
-        repositoryName: getCloneDirectoryName(remoteUrl),
-      }),
+    const incompleteOwnerMessage = githubIncompleteOwnerRepositoryMessage(
+      source,
+      repositoryInput,
+      m,
     );
+    if (incompleteOwnerMessage) {
+      setError(incompleteOwnerMessage);
+      return;
+    }
+    setError(null);
+    setIsSubmitting(true);
+    const provider = addProjectRemoteSourceProvider(source);
+    if (!provider) {
+      const remoteUrl = normalizePastedCloneUrl(repositoryInput);
+      navigation.dispatch(
+        StackActions.push("AddProjectDestination", {
+          environmentId: environment.environmentId,
+          source,
+          remoteUrl,
+          repositoryTitle: remoteUrl,
+          repositoryName: getCloneDirectoryName(remoteUrl),
+        }),
+      );
+      setIsSubmitting(false);
+      return;
+    }
+
+    const lookup = new AbortController();
+    pendingLookup.current = lookup;
+    const result = await lookupRepositoryQuery(
+      {
+        environmentId: environment.environmentId,
+        input: {
+          provider,
+          repository: repositoryInput.trim(),
+        },
+      },
+      { signal: lookup.signal },
+    );
+    if (lookup.signal.aborted) return;
+    pendingLookup.current = null;
+    setIsSubmitting(false);
+    if (!isActiveRoute(navigation, originRoute)) return;
+    if (AsyncResult.isFailure(result)) {
+      setError(errorMessage(Cause.squash(result.cause)));
+    } else {
+      const repository = result.value;
+      navigation.dispatch(
+        StackActions.push("AddProjectDestination", {
+          environmentId: environment.environmentId,
+          source,
+          remoteUrl: getDefaultCloneUrl(repository),
+          repositoryTitle: repository.nameWithOwner,
+          repositoryName: getCloneDirectoryName(repository.nameWithOwner),
+        }),
+      );
+    }
   };
 
   return (
-    <AddProjectShell title={gt("Git URL")}>
+    <AddProjectShell
+      title={source === "url" ? gt("Git URL") : addProjectRemoteSourceLabel(source, messages)}
+    >
+      {error ? <ErrorBanner message={error} /> : null}
       {environment ? (
         <>
           <TextInput
             className="h-12 min-h-12 rounded-[24px] px-4 py-0 text-base leading-snug"
             value={repositoryInput}
-            onChangeText={setRepositoryInput}
+            onChangeText={changeRepositoryInput}
             autoCapitalize="none"
             autoCorrect={false}
-            placeholder={defaultHostCloneUrl("org/repo")}
+            placeholder={
+              source === "url"
+                ? (defaultHostCloneUrl("org/repo") ?? "https://example.com/org/repo.git")
+                : addProjectRemoteSourcePathHint(source, messages)
+            }
             returnKeyType="next"
-            onSubmitEditing={submit}
+            onSubmitEditing={() => void lookupRepository()}
           />
           <PrimaryActionButton
-            label={gt("Continue")}
-            disabled={repositoryInput.trim().length === 0}
-            onPress={submit}
+            label={source === "url" ? gt("Continue") : gt("Lookup repository")}
+            disabled={isSubmitting || repositoryInput.trim().length === 0}
+            onPress={() => void lookupRepository()}
+            loading={isSubmitting}
           />
         </>
       ) : (
@@ -1050,7 +1223,29 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
   );
   const environment = resolveAddProjectEnvironment(environmentOptions, selectedEnvironmentId);
   const createNew = useAtomCommand(projectEnvironment.createNew, { reportFailure: false });
+  const checkPublishedAppAccess = useAtomCommand(sourceControlEnvironment.checkAppAccess, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const publishRepository = useAtomCommand(sourceControlEnvironment.publishRepository, {
+    reportFailure: false,
+  });
+  const discoveryState = useEnvironmentQuery(
+    environment === null
+      ? null
+      : sourceControlEnvironment.discovery({
+          environmentId: environment.environmentId,
+          input: {},
+        }),
+  );
+  const publishTargets = getNewProjectPublishTargets(
+    discoveryState.data,
+    environment?.offeredSourceControlProviders,
+  );
   const [name, setName] = useState("");
+  const [publishes, setPublishes] = useState(false);
+  const [publishKind, setPublishKind] = useState<SourceControlProviderKind | null>(null);
+  const publishTarget = getNewProjectPublishTarget(publishTargets, publishKind);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const trimmedName = name.trim();
@@ -1115,9 +1310,37 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
       setError(errorMessage(Cause.squash(result.cause)));
       return;
     }
-    const { projectId, commitError } = result.value;
+    const { projectId, workspaceRoot, commitError } = result.value;
     if (commitError !== undefined) {
       Dialog.alert(m(msg("Created without a first commit")), commitError);
+    }
+    if (publishes && publishTarget !== null) {
+      void publishRepository({
+        environmentId: environment.environmentId,
+        input: {
+          cwd: workspaceRoot,
+          provider: publishTarget.definition.kind,
+          repository: getNewProjectRepository(publishTarget, workspaceRoot),
+          visibility: "private",
+        },
+      }).then((publishResult) => {
+        if (AsyncResult.isFailure(publishResult)) {
+          Dialog.alert(
+            m(
+              msg("Could not create the {provider} repository", {
+                provider: publishTarget.definition.label,
+              }),
+            ),
+            errorMessage(Cause.squash(publishResult.cause)),
+          );
+        } else {
+          void suggestAppAccessForRemote(
+            checkPublishedAppAccess,
+            environment.environmentId,
+            publishResult.value.remoteUrl,
+          );
+        }
+      });
     }
     // The draft screen resolves its project from the client store, so it
     // must not open before the create event has arrived.
@@ -1181,6 +1404,69 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
             </Text>
           ) : null}
           {machineRows}
+          {publishTarget !== null ? (
+            <ListSection>
+              <ListRow
+                title={gt("Create private repository on {provider}", {
+                  provider: publishTarget.definition.label,
+                })}
+                subtitle={
+                  trimmedName.length > 0 && pathPreview !== null
+                    ? getNewProjectRepository(publishTarget, pathPreview)
+                    : publishTarget.owner
+                }
+                icon={
+                  <SourceControlIcon
+                    icon={publishTarget.definition.icon}
+                    size={Platform.OS === "android" ? 24 : 18}
+                    colorClassName="accent-icon"
+                  />
+                }
+                isFirst
+                right={
+                  <ThemedSwitch
+                    accessibilityLabel={gt("Create private repository on {provider}", {
+                      provider: publishTarget.definition.label,
+                    })}
+                    value={publishes}
+                    onValueChange={setPublishes}
+                  />
+                }
+                onPress={() => setPublishes((current) => !current)}
+              />
+              {publishes && publishTargets.length > 1
+                ? publishTargets.map((target) => {
+                    const selected = target.definition.kind === publishTarget.definition.kind;
+                    return (
+                      <ListRow
+                        key={target.definition.kind}
+                        title={target.definition.label}
+                        icon={
+                          <SourceControlIcon
+                            icon={target.definition.icon}
+                            size={Platform.OS === "android" ? 24 : 17}
+                            colorClassName="accent-icon"
+                          />
+                        }
+                        selected={selected}
+                        disabled={isSubmitting}
+                        right={
+                          selected ? (
+                            <SymbolView
+                              name="checkmark"
+                              size={Platform.OS === "android" ? 20 : 14}
+                              tintColorClassName="accent-icon"
+                              type="monochrome"
+                            />
+                          ) : null
+                        }
+                        onPress={() => setPublishKind(target.definition.kind)}
+                      />
+                    );
+                  })
+                : null}
+            </ListSection>
+          ) : null}
           <PrimaryActionButton
             label={gt("Create project")}
             disabled={isSubmitting || trimmedName.length === 0}
@@ -1302,6 +1588,10 @@ export function AddProjectDestinationScreen(props: {
   const startProjectClone = useAtomCommand(sourceControlEnvironment.startProjectClone, {
     reportFailure: false,
   });
+  const checkAppAccess = useAtomCommand(sourceControlEnvironment.checkAppAccess, {
+    reportFailure: false,
+    reportDefect: false,
+  });
   const navigation = useNavigation();
   const environment = useEnvironmentFromParam(props.environmentId);
   const canWriteSourceControl = useEnvironmentScope(
@@ -1410,6 +1700,7 @@ export function AddProjectDestinationScreen(props: {
     if (AsyncResult.isFailure(startResult)) {
       setError(errorMessage(Cause.squash(startResult.cause)));
     } else {
+      void suggestAppAccessForRemote(checkAppAccess, environment.environmentId, remoteUrl);
       const { projectId } = startResult.value;
       if (handoff) {
         const clone = await waitForHandoffClone(environment.environmentId, projectId);

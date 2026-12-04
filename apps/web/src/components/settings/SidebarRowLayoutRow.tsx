@@ -56,6 +56,8 @@ import { previewThreads } from "./sidebarRowPreviewThreads";
 
 import { cn } from "~/lib/utils";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
+import { IssueGlyph } from "../issue/issuePresentation";
+import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import {
   DEFAULT_SIDEBAR_ROW_LAYOUT,
   SIDEBAR_ROW_ITEMS,
@@ -793,6 +795,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                 wokeAt={sample.wokeAt}
                 isActive={sample.thread.id === selectedId}
                 isRouteThread={false}
+                readOpensPullRequestsInRightPanel={() => false}
                 jumpLabel={null}
                 environmentLabel={
                   showsEnvironments && sample.remote
@@ -846,6 +849,8 @@ const ITEM_ICONS: Record<Exclude<SidebarRowItemId, "spacer">, typeof TypeIcon> =
   branch: GitBranchIcon,
   terminals: TerminalIcon,
   subagents: BotIcon,
+  pullRequest: PullRequestGlyph.pullRequest,
+  issues: IssueGlyph.issue,
   agents: CpuIcon,
   time: ClockIcon,
 };

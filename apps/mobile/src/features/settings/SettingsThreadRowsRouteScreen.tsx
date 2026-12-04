@@ -31,6 +31,7 @@ import { Sheet } from "../../components/ui/Sheet";
 import { cn } from "../../lib/cn";
 import { relativeTime } from "../../lib/time";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { presentThreadPr } from "../../state/thread-pr-presentation";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   ThreadRowLines,
@@ -72,6 +73,19 @@ function useSampleContent() {
       faviconPath: null,
     },
     branch: "t3/mobile-workflows",
+    issues: [{ displayKey: "#41" }, { displayKey: "#42" }],
+    pr: presentThreadPr(
+      {
+        number: 18642,
+        title,
+        url: "https://example.com/pull/18642",
+        baseRef: "main",
+        headRef: "t3/mobile-workflows",
+        state: "merged",
+      },
+      null,
+      m,
+    ),
     environmentLabel: gt("Studio Mac", { $context: "sample machine name" }),
     environmentMachine: "laptop",
     agents: {
@@ -98,6 +112,8 @@ function useSampleContent() {
     ...full,
     title: gt("Quick question about the sidebar", { $context: "sample thread title" }),
     branch: null,
+    issues: undefined,
+    pr: null,
     environmentLabel: null,
     agents: null,
     subagents: 0,
@@ -106,6 +122,8 @@ function useSampleContent() {
   const done: ThreadRowItemContent = {
     ...full,
     title: gt("Fix the flaky deploy check", { $context: "sample thread title" }),
+    issues: undefined,
+    pr: null,
     subagents: 0,
     timeLabel: relativeTime(new Date(SAMPLE_NOW - 26 * HOUR).toISOString(), SAMPLE_NOW, m),
   };

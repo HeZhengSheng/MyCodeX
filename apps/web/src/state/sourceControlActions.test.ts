@@ -2,7 +2,10 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   EnvironmentId,
+  ThreadId,
+  SourceControlProviderKind,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -54,11 +57,18 @@ vi.mock("./git", () => ({
   gitEnvironment: { preparePullRequestThread: { action: "prepare" } },
 }));
 
-import { useGitStackedAction, useVcsInitAction, useVcsPullAction } from "./sourceControlActions";
+import {
+  useGitStackedAction,
+  usePreparePullRequestThreadAction,
+  useSourceControlPublishRepositoryAction,
+  useVcsInitAction,
+  useVcsPullAction,
+} from "./sourceControlActions";
 
 const primary = EnvironmentId.make("primary");
 const secondary = EnvironmentId.make("secondary");
 const scope = { environmentId: secondary, cwd: "/repo" };
+const threadId = ThreadId.make("thread");
 const cases = [
   {
     name: "init",
@@ -81,6 +91,33 @@ const cases = [
       return {
         isAllowed: action.isAllowed,
         run: () => action.run({ actionId: "action", action: "commit" }),
+      };
+    },
+  },
+  {
+    name: "publish",
+    create: () => {
+      const action = useSourceControlPublishRepositoryAction(scope);
+      return {
+        isAllowed: action.isAllowed,
+        run: () =>
+          action.run({
+            provider: SourceControlProviderKind.make("github"),
+            repository: "owner/repo",
+            visibility: "private",
+            remoteName: "origin",
+            protocol: "ssh",
+          }),
+      };
+    },
+  },
+  {
+    name: "prepare",
+    create: () => {
+      const action = usePreparePullRequestThreadAction(scope);
+      return {
+        isAllowed: action.isAllowed,
+        run: () => action.run({ reference: "1", mode: "local" }),
       };
     },
   },
@@ -110,5 +147,57 @@ describe("source control callback grants", () => {
     expect((await action.run())._tag).toBe("Failure");
     expect(state.requests).toEqual([]);
     expect(create().isAllowed).toBe(false);
+  });
+});
+
+describe("pull request worktree attachment permission", () => {
+  it.each([
+    ["local", threadId, false, true],
+    ["worktree", undefined, false, true],
+    ["worktree", threadId, false, false],
+    ["worktree", threadId, true, true],
+  ] as const)(
+    "mode %s / thread %s / task grant %s",
+    async (mode, attachedThreadId, operate, allowed) => {
+      state.scopes.get(secondary)!.add(AuthSourceControlWriteScope);
+      if (operate) state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
+      const result = await usePreparePullRequestThreadAction(scope).run({
+        reference: "1",
+        mode,
+        ...(attachedThreadId !== undefined ? { threadId: attachedThreadId } : {}),
+      });
+      expect(result._tag).toBe(allowed ? "Success" : "Failure");
+      expect(state.requests).toHaveLength(allowed ? 1 : 0);
+      if (result._tag === "Failure") {
+        expect(Cause.squash(result.cause)).toMatchObject({
+          requiredScope: AuthOrchestrationOperateScope,
+        });
+      }
+    },
+  );
+
+  it.each([false, true])(
+    "reads the fresh task grant before attaching a worktree: %s",
+    async (allowed) => {
+      state.scopes.get(secondary)!.add(AuthSourceControlWriteScope);
+      if (!allowed) state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
+      const action = usePreparePullRequestThreadAction(scope);
+      if (allowed) state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
+      else state.scopes.get(secondary)!.delete(AuthOrchestrationOperateScope);
+      const result = await action.run({ reference: "1", mode: "worktree", threadId });
+      expect(result._tag).toBe(allowed ? "Success" : "Failure");
+      expect(state.requests).toHaveLength(allowed ? 1 : 0);
+    },
+  );
+
+  it("still requires source-control permission when the task grant is present", async () => {
+    state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
+    const result = await usePreparePullRequestThreadAction(scope).run({
+      reference: "1",
+      mode: "worktree",
+      threadId,
+    });
+    expect(result._tag).toBe("Failure");
+    expect(state.requests).toEqual([]);
   });
 });

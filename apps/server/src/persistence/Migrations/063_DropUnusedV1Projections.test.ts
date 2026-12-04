@@ -34,7 +34,11 @@ layer("063_DropUnusedV1Projections", (it) => {
       ]) {
         assert.isFalse(tables.has(dropped), dropped);
       }
-      for (const kept of ["projection_threads", "projection_thread_messages"]) {
+      for (const kept of [
+        "projection_threads",
+        "projection_thread_messages",
+        "projection_thread_pull_requests",
+      ]) {
         assert.isTrue(tables.has(kept), kept);
       }
       assert.deepEqual(yield* sql`SELECT message_id FROM projection_thread_messages`, [

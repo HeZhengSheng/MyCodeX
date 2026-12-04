@@ -1,5 +1,3 @@
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import type {
   CommandId,
@@ -8,7 +6,11 @@ import type {
   ProjectTrackedFolder,
   ProjectId,
   ServerConfig,
+  ServerSettings,
+  SourceControlDiscoveryResult,
+  SourceControlRepositoryInfo,
 } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts";
 import {
   cloneUrlProtocol,
   cloneUrlRepositoryPath,
@@ -21,6 +23,9 @@ import {
   isHostPath,
   newProjectFolderName,
 } from "@t3tools/shared/path";
+import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 
 import {
   appendBrowsePathSegment,
@@ -33,6 +38,13 @@ import {
   resolveProjectPathForDispatch,
 } from "../state/projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
+import { sourceControlClients } from "../sourceControlClients.ts";
+import type { SourceControlDefinition } from "../sourceControlClients.ts";
+import { mFallback, msg } from "gt-i18n";
+import type { MFunctionType } from "gt-i18n/types";
+import { sourceControlInstallHintText } from "../contractLabels.ts";
+
+export type AddProjectRemoteSource = SourceControlProviderKind | "url";
 
 export function canCreateProjectInEnvironment(
   connectionPhase: EnvironmentConnectionPhase | null | undefined,
@@ -49,46 +61,173 @@ export function availableScratchWorkspaceRoot(
     : null;
 }
 
-export function defaultHostCloneUrl(repository: string): string {
+export interface AddProjectRemoteSourceReadinessEntry {
+  readonly ready: boolean;
+  readonly hint: string | null;
+}
+
+export type AddProjectRemoteSourceReadiness = (
+  source: AddProjectRemoteSource,
+) => AddProjectRemoteSourceReadinessEntry;
+
+export type AddProjectCloneFlow =
+  | {
+      readonly step: "repository";
+      readonly environmentId: EnvironmentId;
+      readonly source: AddProjectRemoteSource;
+    }
+  | {
+      readonly step: "confirm";
+      readonly environmentId: EnvironmentId;
+      readonly source: AddProjectRemoteSource;
+      readonly repositoryInput: string;
+      readonly repository: SourceControlRepositoryInfo | null;
+      readonly remoteUrl: string;
+    };
+
+const ADD_PROJECT_REMOTE_PROVIDER_SOURCES: ReadonlyArray<SourceControlProviderKind> =
+  sourceControlClients.definitions.map((definition) => definition.kind);
+
+export function addProjectRemoteSourceLabel(
+  source: AddProjectRemoteSource,
+  resolve: MFunctionType = mFallback,
+): string {
+  return source === "url" ? resolve(msg("Git URL")) : sourceControlClients.get(source).pickerLabel;
+}
+
+export function addProjectRemoteSourcePathHint(
+  source: AddProjectRemoteSource,
+  resolve: MFunctionType = mFallback,
+): string {
+  return source === "url"
+    ? resolve(msg("URL", { $context: "placeholder for a git URL field" }))
+    : sourceControlClients.get(source).repositoryPathHint;
+}
+
+export function addProjectRemoteSourceProvider(
+  source: AddProjectRemoteSource,
+): SourceControlProviderKind | null {
+  return source === "url" ? null : source;
+}
+
+export function parseAddProjectRemoteSource(
+  value: string | null | undefined,
+): AddProjectRemoteSource {
+  return (value ? sourceControlClients.find(value)?.kind : undefined) ?? "url";
+}
+
+const REPOSITORY_SHORTHAND = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]+(?:\.git)?$/;
+
+/**
+ * The clone URL of `owner/name` on the public host of the host a repository reads as before it
+ * reports one. Null when that host has no public host.
+ */
+export function defaultHostCloneUrl(repository: string): string | null {
+  const definition = sourceControlClients.get(undefined);
+  if (definition.publicHost === null) return null;
   const path = repository.endsWith(".git") ? repository : `${repository}.git`;
-  return `https://github.com/${path}`;
+  return definition.defaultCloneTransport === "https"
+    ? `https://${definition.publicHost}/${path}`
+    : `git@${definition.publicHost}:${path}`;
+}
+
+/** Owner present, repository name missing: `owner/` or `owner//`. */
+const INCOMPLETE_GITHUB_OWNER_PATH = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,38})\/+$/;
+
+/**
+ * Message to show when a GitHub add-project field is only `owner/`.
+ * Lookup would send that to GitHub and come back as a generic failure.
+ * Returns null for complete names, bare repo names, URLs, and other sources.
+ */
+export function githubIncompleteOwnerRepositoryMessage(
+  source: AddProjectRemoteSource,
+  input: string,
+  resolve: MFunctionType = mFallback,
+): string | null {
+  if (source !== "github") return null;
+  if (!INCOMPLETE_GITHUB_OWNER_PATH.test(input.trim())) return null;
+  return resolve(msg("Enter the full owner/repository name."));
 }
 
 export function normalizePastedCloneUrl(input: string): string {
   const trimmed = input.trim();
-  if (/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]+$/.test(trimmed)) {
-    return defaultHostCloneUrl(trimmed);
-  }
-  if (!/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (REPOSITORY_SHORTHAND.test(trimmed)) return defaultHostCloneUrl(trimmed) ?? trimmed;
+  return sourceControlClients.repositoryUrlFromPage(trimmed) ?? trimmed;
+}
 
-  const page = URL.parse(trimmed);
-  if (page === null) return trimmed;
-  const { hostname, pathname } = page;
-  const route = pathname.indexOf("/-/");
-  if (
-    route > 0 &&
-    pathname.slice(0, route).split("/").filter(Boolean).length >= 2 &&
-    !pathname.slice(0, route).includes("/src/branch/")
-  ) {
-    page.pathname = pathname.slice(0, route);
-  } else {
-    const routes =
-      hostname === "bitbucket.org"
-        ? "src|commits|branch"
-        : hostname === "github.com" || hostname === "git.cafe" || hostname === "source.tanstack.com"
-          ? "tree|blob|commit|commits"
-          : null;
-    const repoPath =
-      routes === null
-        ? null
-        : new RegExp(`^(/[^/]+/[^/]+)/(?:${routes})(?:/|$)`).exec(pathname)?.[1];
-    if (!repoPath) return trimmed;
-    page.pathname =
-      hostname === "source.tanstack.com" ? repoPath.replace(/^\/%40/i, "/@") : repoPath;
-  }
-  page.search = "";
-  page.hash = "";
-  return page.toString();
+export function getDefaultCloneUrl(
+  repository: Pick<SourceControlRepositoryInfo, "provider" | "url" | "sshUrl">,
+): string {
+  return sourceControlClients.get(repository.provider).defaultCloneTransport === "https"
+    ? repository.url
+    : repository.sshUrl;
+}
+
+export type OfferedSourceControlProviders = ServerSettings["offeredSourceControlProviders"];
+
+/** Whether the project pickers offer a host. Only the default host is on until the user turns others on. */
+export function isSourceControlProviderOffered(
+  offered: OfferedSourceControlProviders | undefined,
+  kind: SourceControlProviderKind,
+): boolean {
+  return offered?.[kind] ?? kind === sourceControlClients.get(undefined).kind;
+}
+
+export function sortAddProjectProviderSources(
+  readiness: AddProjectRemoteSourceReadiness,
+  offered: OfferedSourceControlProviders | undefined,
+): ReadonlyArray<SourceControlProviderKind> {
+  return Arr.sort(
+    ADD_PROJECT_REMOTE_PROVIDER_SOURCES.filter((source) =>
+      isSourceControlProviderOffered(offered, source),
+    ),
+    Order.mapInput(
+      Order.Struct({
+        ready: Order.flip(Order.Boolean),
+        label: Order.String,
+      }),
+      (source: SourceControlProviderKind) => ({
+        ready: readiness(source).ready,
+        label: addProjectRemoteSourceLabel(source),
+      }),
+    ),
+  );
+}
+
+const READY: AddProjectRemoteSourceReadinessEntry = { ready: true, hint: null };
+const UNAVAILABLE_HINT = msg(
+  "Provider status unavailable. Open Source Control settings and rescan.",
+);
+
+export function buildAddProjectRemoteSourceReadiness(
+  discovery: SourceControlDiscoveryResult | null,
+  resolve: MFunctionType = mFallback,
+): AddProjectRemoteSourceReadiness {
+  const providerByKind = new Map(
+    (discovery?.sourceControlProviders ?? []).map((provider) => [provider.kind, provider]),
+  );
+  return (source) => {
+    if (source === "url") return READY;
+    const provider = providerByKind.get(source);
+    if (!provider) return { ready: false, hint: resolve(UNAVAILABLE_HINT) };
+    if (provider.status !== "available") {
+      return { ready: false, hint: sourceControlInstallHintText(provider.installHint, resolve) };
+    }
+    if (provider.auth.status === "unauthenticated") {
+      return {
+        ready: false,
+        hint:
+          Option.getOrNull(provider.auth.detail) ??
+          resolve(
+            msg(
+              "{provider} is not authenticated. Open Source Control settings for setup guidance.",
+              { provider: provider.label },
+            ),
+          ),
+      };
+    }
+    return READY;
+  };
 }
 
 export function getAddProjectInitialQuery(baseDirectory: string | null | undefined): string {
@@ -164,6 +303,44 @@ export function getCloneDestinationPath(
 
 export function getNewProjectPathPreview(newProjectsRoot: string, name: string): string {
   return getCloneDestinationPath(newProjectsRoot, newProjectFolderName(name));
+}
+
+export interface NewProjectPublishTarget {
+  readonly definition: SourceControlDefinition;
+  readonly owner: string | null;
+}
+
+export function getNewProjectPublishTargets(
+  discovery: SourceControlDiscoveryResult | null,
+  offered: OfferedSourceControlProviders | undefined,
+): ReadonlyArray<NewProjectPublishTarget> {
+  const readiness = buildAddProjectRemoteSourceReadiness(discovery);
+  return sourceControlClients.definitions.flatMap((definition) => {
+    if (!isSourceControlProviderOffered(offered, definition.kind)) return [];
+    if (!readiness(definition.kind).ready) return [];
+    const provider = discovery?.sourceControlProviders.find(
+      (candidate) => candidate.kind === definition.kind,
+    );
+    const placement = definition.newRepositoryOwner(
+      provider ? Option.getOrNull(provider.auth.account) : null,
+    );
+    return placement === null ? [] : [{ definition, owner: placement.owner }];
+  });
+}
+
+export function getNewProjectPublishTarget(
+  targets: ReadonlyArray<NewProjectPublishTarget>,
+  kind: SourceControlProviderKind | null,
+): NewProjectPublishTarget | null {
+  return targets.find((target) => target.definition.kind === kind) ?? targets[0] ?? null;
+}
+
+export function getNewProjectRepository(
+  target: Pick<NewProjectPublishTarget, "owner">,
+  workspaceRoot: string,
+): string {
+  const folderName = workspaceRoot.split(/[\\/]/).filter(Boolean).at(-1) ?? "";
+  return target.owner ? `${target.owner}/${folderName}` : folderName;
 }
 
 export function getCloneDestinationBrowsePath(input: {

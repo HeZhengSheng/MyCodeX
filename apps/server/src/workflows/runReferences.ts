@@ -1,9 +1,16 @@
-// What a run touched, for a person reading the run. Anything that touches something calls
-// `noteReference`; a new kind of thing is a new caller, and nothing else changes.
-import { WorkflowReferenceKind } from "@t3tools/contracts";
+// What a run touched, for a person reading the run: the issue that started it, the pull request a
+// step merged. Anything that touches something calls `noteReference`; a new kind of thing is a
+// new caller, and nothing else changes.
+import {
+  type IssueRef,
+  type IssueState,
+  type PullRequestRef,
+  WorkflowReferenceKind,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import type * as Schema from "effect/Schema";
 
 import type { ReferenceInput, WorkflowStore } from "./WorkflowStore.ts";
 
@@ -53,50 +60,39 @@ export const stepReferences = (
 ): Context.Context<StepReferences> =>
   Context.make(StepReferences, { note: (reference) => noteFor(store, runId, step, reference) });
 
-/** What `subject` and `runs({ subject })` take: `{ threadId }` or a web address. */
-export type SubjectInput = string | { readonly threadId: string };
+/** An issue, with its title and where it stands when the toucher read them. */
+export const issueReference = (
+  ref: IssueRef,
+  seen?: { readonly title: string; readonly url: string; readonly state: IssueState },
+): ReferenceInput => ({
+  kind: WorkflowReferenceKind.issue,
+  key: JSON.stringify([ref.tracker, ref.host ?? "", ref.scope.toLowerCase(), ref.key]),
+  address: {
+    projectId: ref.projectId,
+    tracker: ref.tracker,
+    ...(ref.host === undefined ? {} : { host: ref.host }),
+    scope: ref.scope,
+    key: ref.key,
+  } satisfies Schema.Json,
+  title: seen?.title ?? "",
+  url: seen?.url,
+  state: seen?.state.category,
+});
 
-const badSubject = (caller: string, message: string): never => {
-  throw new Error(`${caller}: ${message}`);
-};
-
-const webAddress = (caller: string, text: string): string => {
-  let parsed: URL;
-  try {
-    parsed = new URL(text);
-  } catch {
-    return badSubject(caller, `${JSON.stringify(text)} is not a web address.`);
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return badSubject(caller, `${JSON.stringify(text)} is not a web address.`);
-  }
-  return parsed.toString();
-};
-
-export const subjectReference = (caller: string, value: SubjectInput): ReferenceInput => {
-  if (typeof value === "string") {
-    const url = webAddress(caller, value);
-    return {
-      kind: WorkflowReferenceKind.url,
-      key: url,
-      address: { url },
-      title: "",
-      url,
-    };
-  }
-  if (
-    typeof value === "object" &&
-    value !== null &&
-    "threadId" in value &&
-    typeof value.threadId === "string" &&
-    value.threadId.trim() !== ""
-  ) {
-    return {
-      kind: WorkflowReferenceKind.thread,
-      key: value.threadId,
-      address: { threadId: value.threadId },
-      title: "",
-    };
-  }
-  return badSubject(caller, "subject takes `{ threadId }` or a web address.");
-};
+/** A pull request by its normalized host and repository, so every way of naming it is one. */
+export const pullRequestReference = (
+  ref: Pick<PullRequestRef, "projectId" | "repository" | "number"> & { readonly host: string },
+  seen?: { readonly title?: string; readonly url?: string; readonly state?: string },
+): ReferenceInput => ({
+  kind: WorkflowReferenceKind.pullRequest,
+  key: JSON.stringify([ref.host, ref.repository, ref.number]),
+  address: {
+    projectId: ref.projectId,
+    host: ref.host,
+    repository: ref.repository,
+    number: ref.number,
+  },
+  title: seen?.title ?? "",
+  url: seen?.url,
+  state: seen?.state,
+});

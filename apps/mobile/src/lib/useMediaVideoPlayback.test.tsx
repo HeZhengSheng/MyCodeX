@@ -4,7 +4,7 @@ import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import type { AppStateStatus } from "react-native";
 import { expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 
 const mocks = vi.hoisted(() => ({
   focused: true,
@@ -115,6 +115,11 @@ import {
   ThreadMarkdownVideo,
   ThreadMediaVisibleContext,
 } from "../features/threads/ThreadMarkdownVideo";
+import {
+  PullRequestMedia,
+  PullRequestMediaContext,
+  PullRequestMediaVisibleContext,
+} from "../features/pull-requests/PullRequestMedia";
 import { MediaVideoPlayer } from "../components/MediaVideoPlayer";
 
 function createPlayer() {
@@ -146,7 +151,7 @@ function createPlayer() {
   };
 }
 
-function setup(kind: "thread" | "files") {
+function setup(kind: "thread" | "PR" | "files", compact = false) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mocks.focused = true;
   mocks.appState = "active";
@@ -176,7 +181,7 @@ function setup(kind: "thread" | "files") {
                 visible={visible}
                 resolvePlaybackUri={mocks.refresh}
               />
-            ) : (
+            ) : kind === "thread" ? (
               <ThreadMediaVisibleContext value={visible}>
                 <ThreadMarkdownVideo
                   source={{
@@ -185,13 +190,23 @@ function setup(kind: "thread" | "files") {
                     mimeType: "video/mp4",
                     environmentId,
                     resource: {
-                      _tag: "media-file",
-                      threadId: ThreadId.make("thread-1"),
-                      path: "clip.mp4",
+                      _tag: "github-media",
+                      cwd: "/project",
+                      url: "https://github.com/user-attachments/assets/video",
                     },
                   }}
                 />
               </ThreadMediaVisibleContext>
+            ) : (
+              <PullRequestMediaContext value={{ environmentId, cwd: "/project" }}>
+                <PullRequestMediaVisibleContext value={visible}>
+                  <PullRequestMedia
+                    url="https://github.com/user-attachments/assets/video"
+                    kind="video"
+                    compact={compact}
+                  />
+                </PullRequestMediaVisibleContext>
+              </PullRequestMediaContext>
             )}
           </RegistryContext.Provider>,
         ),
@@ -224,7 +239,7 @@ function setup(kind: "thread" | "files") {
   };
 }
 
-it.each(["thread"] as const)(
+it.each(["thread", "PR"] as const)(
   "retains the %s player and position while hidden and requires deliberate resume",
   async (kind) => {
     using screen = setup(kind);
@@ -242,7 +257,7 @@ it.each(["thread"] as const)(
   },
 );
 
-it.each(["thread"] as const)(
+it.each(["thread", "PR"] as const)(
   "does not start a hidden %s video when signing or native loading finishes late",
   async (kind) => {
     using screen = setup(kind);
@@ -264,15 +279,19 @@ it.each(["thread"] as const)(
   },
 );
 
-it.each(["files"] as const)(
-  "stops inactive %s thumbnail requests and restarts on return",
-  async (kind) => {
-    using screen = setup(kind);
+it.each([
+  ["PR", false],
+  ["PR", true],
+  ["files", false],
+] as const)(
+  "stops inactive %s thumbnail requests (compact: %s) and restarts on return",
+  async (kind, compact) => {
+    using screen = setup(kind, compact);
     mocks.thumbnail.mockReturnValue(new Promise(() => {}));
     screen.render(false);
     expect(mocks.thumbnail).not.toHaveBeenCalled();
     await act(async () => screen.render(true));
-    const requests = 2;
+    const requests = kind === "files" ? 2 : 1;
     expect(mocks.thumbnail).toHaveBeenCalledTimes(requests);
     const aborted = Promise.all(
       mocks.thumbnail.mock.calls.map(([, , signal]) => {
@@ -309,7 +328,7 @@ it("pauses on screen blur and app inactivity without resuming on return", async 
   expect(player.replaceAsync).toHaveBeenCalledTimes(1);
 });
 
-it.each(["thread"] as const)(
+it.each(["thread", "PR"] as const)(
   "keeps the %s play request cancelled when loading finishes after returning",
   async (kind) => {
     using screen = setup(kind);

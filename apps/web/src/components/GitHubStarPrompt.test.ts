@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { toastManager } from "./ui/toast";
@@ -26,6 +27,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   },
 }));
 
+const environmentId = EnvironmentId.make("environment-1");
 const IDLE_MS = 30_000;
 
 function setup({ sent = 0, writable = true, alreadyStarred = false } = {}) {
@@ -67,11 +69,11 @@ async function startSession() {
   return {
     // Sends a prompt, then leaves the page idle long enough to ask.
     send: async () => {
-      const sent = session.recordPromptSent();
+      const sent = session.recordPromptSent(environmentId);
       await vi.advanceTimersByTimeAsync(IDLE_MS);
       await sent;
     },
-    sendWithoutWaiting: () => void session.recordPromptSent(),
+    sendWithoutWaiting: () => void session.recordPromptSent(environmentId),
   };
 }
 

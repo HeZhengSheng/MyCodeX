@@ -41,7 +41,7 @@ function Workspace() {
 describe("PanelLayoutControls right panel toggle", () => {
   it("focuses the chat composer when a click closes the panel from inside it", async () => {
     using _focus = {
-      [Symbol.dispose]: startWorkspaceFocus(),
+      [Symbol.dispose]: startWorkspaceFocus({ subscribe: () => () => {} } as never),
     };
     await using screen = await render(<Workspace />);
     await userEvent.click(screen.getByRole("textbox", { name: "Message side chat" }));
@@ -55,7 +55,7 @@ describe("PanelLayoutControls right panel toggle", () => {
 
   it("keeps focus on the toggle when a keyboard close follows a press released off it", async () => {
     using _focus = {
-      [Symbol.dispose]: startWorkspaceFocus(),
+      [Symbol.dispose]: startWorkspaceFocus({ subscribe: () => () => {} } as never),
     };
     await using screen = await render(<Workspace />);
     const toggle = screen.getByRole("button", { name: "Toggle right panel" });

@@ -51,10 +51,21 @@ import {
   type Woke,
   type WorkflowDefinition,
 } from "./workflow.ts";
-import { stepReferences, subjectSet } from "./runReferences.ts";
+import { issueReference, noteFor, stepReferences, subjectSet } from "./runReferences.ts";
 import { forStep, KeyValues, layerKeyValues, EngineLink, layerEngineLink } from "./stepServices.ts";
 import { WorkflowAgents } from "./WorkflowAgents.ts";
 import { answerProblem, settleTurn, TurnEnd, TurnWatch } from "./workflowAgent.ts";
+import {
+  type Issue,
+  isSettled,
+  type PullRequest,
+  type PullRequestAddress,
+  type PullRequestWatch,
+  pullRequestReferenceOf,
+  standingOf,
+  unavailable,
+  WorkflowForge,
+} from "./WorkflowForge.ts";
 import {
   hookId as hookIdOf,
   WorkflowHookBusyError,
@@ -71,6 +82,8 @@ const STOP_RETRY_EVERY = Duration.seconds(30);
 // A remote peer may need time both to answer its probe and to start an MCP session.
 const STOP_TIMEOUT = Duration.seconds(30);
 const STOP_CONCURRENCY = 4;
+const LOOK_EVERY = Duration.minutes(1);
+const LOOK_AT_MOST = 100;
 const DEFAULT_SIGNAL_TTL = Duration.days(7);
 const RESUME_LOOK_EVERY = Duration.millis(25);
 const RESUME_LOOKS = 80;
@@ -111,6 +124,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const store = yield* WorkflowStore.WorkflowStore;
   const keyValues = yield* KeyValues;
   const link = yield* EngineLink;
+  const trackers = Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable);
   const messages = yield* Effect.serviceOption(MessageStorage.MessageStorage);
   const sharding = yield* Effect.serviceOption(Sharding.Sharding);
   const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
@@ -119,6 +133,21 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     <Args extends ReadonlyArray<unknown>, A, E>(call: (...args: Args) => Effect.Effect<A, E>) =>
     (...args: Args) =>
       call(...args).pipe(Effect.provideService(SqlClient.SafeIntegers, false));
+  const forge = WorkflowForge.of({
+    issues: {
+      list: plain(trackers.issues.list),
+      read: plain(trackers.issues.read),
+      comment: plain(trackers.issues.comment),
+      setState: plain(trackers.issues.setState),
+      create: plain(trackers.issues.create),
+    },
+    pullRequests: {
+      list: plain(trackers.pullRequests.list),
+      read: plain(trackers.pullRequests.read),
+      comment: plain(trackers.pullRequests.comment),
+      act: plain(trackers.pullRequests.act),
+    },
+  });
   const scope = yield* Scope.Scope;
   const agents = yield* WorkflowAgents;
   const stopTurn = plain(agents.interrupt);
@@ -425,13 +454,151 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     }
   }).pipe(Effect.withSpan("Workflows.fireSchedules"));
 
+  // Trackers and hosts count requests, and nothing here is in that much of a hurry.
+  const lookedAt = new Map<string, number>();
+  // Said once per engine: the same item is in every look until newer ones push it out.
+  const turnedDown = new Set<string>();
+  const millisOf = (at: string) =>
+    Option.match(DateTime.make(at), { onNone: () => undefined, onSome: DateTime.toEpochMillis });
+  /**
+   * Start a run for each issue or pull request opened since the trigger last looked. The first
+   * look only notes the time, so a workflow never starts on everything that was already there.
+   */
+  const fireOpened = Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    for (const definition of latestDefinitions) {
+      for (const trigger of definition.triggers) {
+        if (trigger.kind !== "issues" && trigger.kind !== "pullRequests") continue;
+        const id = stateId(definition, trigger);
+        const since = yield* store.triggerNext(id);
+        if (since === undefined) {
+          yield* store.triggerSet(id, DateTime.formatIso(now));
+          continue;
+        }
+        const last = lookedAt.get(id);
+        const at = DateTime.toEpochMillis(now);
+        if (last !== undefined && at - last < Duration.toMillis(LOOK_EVERY)) continue;
+        lookedAt.set(id, at);
+        const found =
+          trigger.kind === "issues"
+            ? forge.issues.list({
+                project: trigger.project,
+                // Closed ones too: an item can open and close between two looks.
+                state: "all",
+                sort: "created",
+                limit: LOOK_AT_MOST,
+                labels: trigger.labels,
+                query: trigger.query,
+              })
+            : forge.pullRequests.list({
+                project: trigger.project,
+                state: "all",
+                limit: LOOK_AT_MOST,
+                query: trigger.query,
+              });
+        const sinceMillis = millisOf(since) ?? at;
+        yield* found.pipe(
+          Effect.flatMap(
+            Effect.fnUntraced(function* (entries: ReadonlyArray<Issue | PullRequest>) {
+              // From the mark on, not after it: two items can share a moment. As times, since a
+              // host writes them in its own format and the mark is ours.
+              const fresh = entries
+                .flatMap((entry) => {
+                  const created = millisOf(entry.createdAt);
+                  return created === undefined || created < sinceMillis ? [] : [{ entry, created }];
+                })
+                .toSorted((a, b) => a.created - b.created);
+              if (entries.length >= LOOK_AT_MOST && fresh.length === entries.length) {
+                yield* Effect.logWarning(
+                  "More new items than one look reads; older ones among them start no run",
+                  { trigger: id, read: entries.length },
+                );
+              }
+              for (const { entry, created } of fresh) {
+                // The key is the address, so an issue seen twice is still one run. One the
+                // workflow turns down is passed over, so it does not hold back the ones after it.
+                const key = `trigger:${id}:${entry.url}`;
+                if (
+                  !turnedDown.has(key) &&
+                  (yield* store.runByKey(definition.name, key)) === undefined
+                ) {
+                  yield* start(definition.name, entry, { idempotencyKey: key }).pipe(
+                    // What started the run is the first thing it touched.
+                    Effect.flatMap(({ runId }) =>
+                      noteFor(
+                        store,
+                        runId,
+                        null,
+                        "tracker" in entry
+                          ? issueReference(entry, entry)
+                          : pullRequestReferenceOf(entry, entry),
+                      ),
+                    ),
+                    Effect.catchTags({
+                      WorkflowInputError: (error) =>
+                        Effect.andThen(
+                          Effect.sync(() => turnedDown.add(key)),
+                          Effect.logWarning("A workflow turned down an item it was started on", {
+                            trigger: id,
+                            item: entry.url,
+                            error,
+                          }),
+                        ),
+                    }),
+                  );
+                }
+                yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
+              }
+            }),
+          ),
+          Effect.catch((error) =>
+            Effect.logWarning("A workflow could not look for new work", { trigger: id, error }),
+          ),
+        );
+      }
+    }
+  }).pipe(Effect.withSpan("Workflows.fireOpened"));
+
+  const noChecksSince = new Map<string, number>();
+  /** End each wait on a pull request that has got where the wait wanted it. */
   const fireWatches = Effect.gen(function* () {
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
     for (const wait of yield* store.watches) {
       const watched = WorkflowStore.jsonValue(wait.watch_json ?? "null");
       // An agent's turn is watched by a fiber of its own, started again here after a reload.
       if (typeof watched === "object" && watched !== null && "agent" in watched) {
         yield* seeTurn(wait);
+        continue;
       }
+      const id = `watch:${wait.run_id}/${wait.name}`;
+      const last = lookedAt.get(id);
+      if (last !== undefined && now - last < Duration.toMillis(LOOK_EVERY)) continue;
+      lookedAt.set(id, now);
+      const watch = watched as unknown as PullRequestWatch;
+      yield* forge.pullRequests.read(watch.pullRequest as PullRequestAddress).pipe(
+        // Each look keeps where the pull request stands on the wait's own step.
+        Effect.provideContext(stepReferences(store, wait.run_id, wait.name)),
+        Effect.flatMap(
+          Effect.fnUntraced(function* (detail) {
+            const standing = standingOf(detail);
+            // How long the host has listed no checks, not how long the wait is open: a push can
+            // clear the list for a moment in the middle of a long wait.
+            if (standing.checks !== "none") noChecksSince.delete(id);
+            else if (!noChecksSince.has(id)) noChecksSince.set(id, now);
+            const without = now - (noChecksSince.get(id) ?? now);
+            if (!isSettled(watch.until, standing, without)) return;
+            const woke = { expired: false, value: standing };
+            if (!(yield* store.waitSignalled(wait.run_id, wait.name, woke))) return;
+            lookedAt.delete(id);
+            noChecksSince.delete(id);
+            yield* wake(wait, woke);
+          }),
+        ),
+        // The wait's own timeout is what ends a wait on something that cannot be read.
+        Effect.catch((error) =>
+          Effect.logWarning("A workflow could not look at a pull request", { wait: id, error }),
+        ),
+      );
     }
   }).pipe(Effect.withSpan("Workflows.fireWatches"));
 
@@ -621,7 +788,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
             }),
           ),
         ),
-        Effect.provideContext(forStep(store, keyValues, link, row.run_id, END_STEP)),
+        Effect.provideContext(forStep(store, keyValues, link, forge, row.run_id, END_STEP)),
         // The sweep that runs it reads the engine's BigInts; the cleanup's own code must not.
         Effect.provideService(SqlClient.SafeIntegers, false),
         Effect.matchCauseEffect({
@@ -687,6 +854,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     for (const child of yield* store.untold) yield* ended(child.run_id);
     yield* store.mailExpire;
     yield* fireSchedules;
+    yield* fireOpened;
     yield* fireWatches;
     const at = yield* DateTime.now;
     // A run with a step still going is ended by its cancel, which waits for that step.
@@ -737,6 +905,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const triggerText = (trigger: WorkflowDefinition["triggers"][number]) => {
     if (trigger.kind === "webhook") return `webhook ${trigger.name}`;
+    if (trigger.kind !== "schedule") {
+      return `new ${trigger.kind === "issues" ? "issues" : "pull requests"} in ${trigger.project}`;
+    }
     if (trigger.schedule.type === "interval") {
       return `every ${Duration.format(Duration.millis(trigger.schedule.everyMs))}`;
     }
@@ -1221,13 +1392,32 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         .map(toRun);
     }),
     about: Effect.fn("Workflows.about")(function* (item) {
+      // Keyed as the subject was kept, so an item named without its address is found too.
+      const identity =
+        item.issue !== undefined
+          ? issueReference(item.issue)
+          : item.pullRequest !== undefined
+            ? pullRequestReferenceOf(item.pullRequest, { url: item.subject })
+            : undefined;
       // Each partition is capped on its own, as in `list`, so skipped runs cannot push out the rest.
       const newestFirst = (left: { started_at: string }, right: { started_at: string }) =>
         right.started_at.localeCompare(left.started_at);
       const found = [];
       for (const skippedTopLevel of [false, true]) {
-        const rows = yield* store.runsWhere({ subject: item.subject, skippedTopLevel });
-        found.push(...rows.toSorted(newestFirst).slice(0, 500));
+        const rows = [
+          ...(yield* store.runsWhere({ subject: item.subject, skippedTopLevel })),
+          ...(identity === undefined
+            ? []
+            : yield* store.runsWhere({
+                subject: { kind: identity.kind, key: identity.key },
+                skippedTopLevel,
+              })),
+        ];
+        found.push(
+          ...[...new Map(rows.map((row) => [row.run_id, row])).values()]
+            .toSorted(newestFirst)
+            .slice(0, 500),
+        );
       }
       // The two lookups are separate reads, so a run that turned skipped between them can be in both.
       const runs = [...new Map(found.map((row) => [row.run_id, row])).values()]
