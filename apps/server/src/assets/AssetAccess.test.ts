@@ -3,14 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeFSP from "node:fs/promises";
-import {
-  AssetAccessError,
-  AssetCreateUrlInput,
-  AssetPreviewTypeValidationError,
-  SOURCE_CONTROL_MEDIA_ASSET,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+import { AssetPreviewTypeValidationError, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { PROJECT_FAVICON_FALLBACK_MARKER } from "@t3tools/shared/projectFavicon";
 import { MCP_APP_MAX_HTML_BYTES } from "@t3tools/shared/mcpApp";
 import { describe, expect, it } from "@effect/vitest";
@@ -20,9 +13,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
-import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClientRequest, HttpClientResponse, HttpServerResponse } from "effect/http";
+import { HttpServerResponse } from "effect/http";
 import { vi } from "vite-plus/test";
 
 import * as AssetSigner from "./AssetSigner.ts";
@@ -37,12 +29,7 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { assetFileResponse } from "../http.ts";
 import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from "./AssetAccess.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
-import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
-import { fakeSourceControlDriverInstance } from "@t3tools/source-control-testing/fakeSourceControlDriver";
-import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
-import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
-import { sourceControlMediaResponse } from "./sourceControlMediaResponse.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -104,35 +91,8 @@ const oversizedScreenshotItem = {
   },
 };
 
-const gitHubMedia = sourceControlDefinitions.mediaUrl(
-  "https://raw.githubusercontent.com/owner/repo/main/shot.png",
-)!.definition;
-
-/** Only GitHub's driver, as with TanStack Source's feature flag off (the default). */
-const gitHubMediaDriver = (respond: (url: string) => Response, upstreamMillis = () => 0) =>
-  Layer.succeed(BuiltInDrivers.SourceControlDrivers, [
-    {
-      driver: { kind: gitHubMedia.kind, definition: gitHubMedia },
-      instance: fakeSourceControlDriverInstance(gitHubMedia.kind, {
-        pullRequests: null,
-        fetchMedia: (request) =>
-          TestClock.adjust(upstreamMillis()).pipe(
-            Effect.andThen(
-              Effect.sync(() =>
-                HttpClientResponse.fromWeb(
-                  HttpClientRequest.get(request.url),
-                  respond(request.url),
-                ),
-              ),
-            ),
-          ),
-      }),
-    },
-  ]);
-
 const layerTest = Layer.mergeAll(
   NodeHttpPlatform.layer,
-  gitHubMediaDriver(() => new Response(null, { status: 404 })),
   Layer.mock(Orchestrator.OrchestratorV2)({
     getTurnItem: ({ itemId }) =>
       Effect.succeed(
@@ -2049,182 +2009,4 @@ describe("AssetAccess", () => {
       expect(result.relativeUrl).toMatch(/\/v[0-9a-f]{64}-saved\.svg$/);
     }).pipe(Effect.provide(layerTest)),
   );
-
-  it.effect("preserves the change request repository through RPC decoding and signed media", () =>
-    Effect.gen(function* () {
-      const decodeAssetCreateUrlInput = Schema.decodeEffect(AssetCreateUrlInput);
-      const resource = {
-        _tag: SOURCE_CONTROL_MEDIA_ASSET,
-        cwd: "/personal-fork",
-        url: "https://github.com/user-attachments/assets/1a1842fb-6383-492f-873c-57aa0033fa6c",
-        repository: "enterprise/private",
-      };
-      const input = yield* decodeAssetCreateUrlInput({ resource });
-      const issued = yield* issueAssetUrl(input);
-      const suffix = issued.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-      const separator = suffix.indexOf("/");
-      const resolved = yield* resolveAsset(suffix.slice(0, separator), suffix.slice(separator + 1));
-
-      expect(resolved).toEqual({
-        kind: "source-control-media",
-        url: resource.url,
-        cwd: resource.cwd,
-        repository: resource.repository,
-        expiresAt: issued.expiresAt,
-      });
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("serves a host's credentialed media through that host's driver", () => {
-    const fetched: Array<{
-      url: string;
-      headers: Readonly<Record<string, string>>;
-      repository?: string;
-    }> = [];
-    const url = "https://github.com/owner/repo/blob/main/docs/shot.png";
-    const media = sourceControlDefinitions.mediaUrl(url)!;
-    const layerDrivers = Layer.succeed(BuiltInDrivers.SourceControlDrivers, [
-      {
-        driver: { kind: media.definition.kind, definition: media.definition },
-        instance: fakeSourceControlDriverInstance(media.definition.kind, {
-          pullRequests: null,
-          fetchMedia: (request) =>
-            Effect.sync(() => {
-              fetched.push(request);
-              return HttpClientResponse.fromWeb(
-                HttpClientRequest.get(request.url),
-                new Response("bytes", { status: 206, headers: { "content-length": "5" } }),
-              );
-            }),
-        }),
-      },
-    ]);
-    // Clients that predate `repository` get the checkout's.
-    const layerIdentities = Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
-      resolve: () =>
-        Effect.succeed({
-          canonicalKey: "github.com/owner/repo",
-          locator: { source: "git-remote", remoteName: "origin", remoteUrl: "" },
-          provider: media.definition.kind,
-          owner: "owner",
-          name: "repo",
-        }),
-    });
-    return Effect.gen(function* () {
-      const decodeAssetCreateUrlInput = Schema.decodeEffect(AssetCreateUrlInput);
-
-      // Every client and server release spells the resource this way on the wire.
-      const { resource } = yield* decodeAssetCreateUrlInput({
-        resource: { _tag: "github-media", cwd: "/repo", url },
-      });
-      const issued = yield* issueAssetUrl({ resource });
-      const suffix = issued.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-      const separator = suffix.indexOf("/");
-      const asset = yield* resolveAsset(suffix.slice(0, separator), suffix.slice(separator + 1));
-      expect(asset).toEqual({
-        kind: "source-control-media",
-        url: media.fetchUrl,
-        cwd: "/repo",
-        expiresAt: issued.expiresAt,
-      });
-      if (asset?.kind !== "source-control-media") return;
-
-      const response = yield* sourceControlMediaResponse(asset, {
-        range: "bytes=0-4",
-        cookie: "session",
-      });
-      expect(fetched).toEqual([
-        { url: media.fetchUrl, headers: { range: "bytes=0-4" }, repository: "owner/repo" },
-      ]);
-      expect(response.status).toBe(206);
-      // The upstream sent no type, so it comes from the file name the host gave the media.
-      expect(response.headers["content-type"]).toBe("image/png");
-      expect(response.headers["content-length"]).toBe("5");
-
-      // A pull request's own repository wins over the checkout it is shown in.
-      yield* sourceControlMediaResponse({ ...asset, repository: "enterprise/private" }, {});
-      expect(fetched.at(-1)?.repository).toBe("enterprise/private");
-    }).pipe(Effect.provide(Layer.mergeAll(layerTest, layerDrivers, layerIdentities)));
-  });
-
-  it.effect("refuses media no host keeps behind a credential, without echoing the URL", () =>
-    Effect.gen(function* () {
-      const encodeAssetAccessError = Schema.encodeEffect(Schema.fromJsonString(AssetAccessError));
-
-      for (const url of [
-        "https://example.com/shot.png",
-        "https://example.com/shot.png?token=private-media-token",
-        // Claimed by TanStack Source, whose driver is off: clients then load it directly.
-        "https://source.tanstack.com/acme/app/assets/shot.png",
-      ]) {
-        const error = yield* issueAssetUrl({
-          resource: { _tag: SOURCE_CONTROL_MEDIA_ASSET, cwd: "/repo", url },
-        }).pipe(Effect.flip);
-        expect(error._tag).toBe("AssetGitHubMediaUrlValidationError");
-        const encoded = yield* encodeAssetAccessError(error);
-        expect(encoded).not.toContain(url);
-      }
-    }).pipe(Effect.provide(layerTest)),
-  );
-
-  it.effect("caches proxied media no longer than the upstream allows, and never a failure", () => {
-    const upstream = { current: new Response(null, { status: 404 }), millis: 0 };
-    const mediaResponse = (url: string) =>
-      sourceControlMediaResponse(
-        { url, cwd: "/repo", repository: "owner/repo", expiresAt: 3_600_000 },
-        {},
-      );
-    const branchFile = "https://raw.githubusercontent.com/owner/repo/main/shot.png";
-    const commitFile = `https://raw.githubusercontent.com/owner/repo/${"a".repeat(40)}/shot.png`;
-    const image = (cacheControl?: string, age?: string) =>
-      new Response("png", {
-        headers: {
-          "content-type": "image/png",
-          ...(cacheControl ? { "cache-control": cacheControl } : {}),
-          ...(age ? { age } : {}),
-        },
-      });
-    return Effect.gen(function* () {
-      upstream.current = new Response("Not found", { status: 404 });
-      expect((yield* mediaResponse(branchFile)).headers["cache-control"]).toBe("private, no-store");
-      upstream.current = image("private, max-age=60");
-      expect((yield* mediaResponse(branchFile)).headers["cache-control"]).toBe(
-        "private, max-age=60",
-      );
-      upstream.current = image();
-      expect((yield* mediaResponse(branchFile)).headers["cache-control"]).toBe("private, no-store");
-      // Bytes at a commit never change, so they keep the signed URL's lifetime.
-      upstream.current = image("max-age=300");
-      expect((yield* mediaResponse(commitFile)).headers["cache-control"]).toBe(
-        "private, max-age=3600",
-      );
-      upstream.current = image("no-store");
-      expect((yield* mediaResponse(commitFile)).headers["cache-control"]).toBe("private, no-store");
-      // Bytes that sat in a shared cache upstream are that much closer to stale.
-      upstream.current = image("max-age=60", "55");
-      expect((yield* mediaResponse(branchFile)).headers["cache-control"]).toBe(
-        "private, max-age=5",
-      );
-      // So are bytes from a slow upstream; one that outlives the signed URL is not cached at all.
-      upstream.millis = 20_000;
-      upstream.current = image("max-age=60");
-      expect((yield* mediaResponse(branchFile)).headers["cache-control"]).toBe(
-        "private, max-age=40",
-      );
-      upstream.millis = 3_600_000;
-      upstream.current = image("max-age=300");
-      expect((yield* mediaResponse(commitFile)).headers["cache-control"]).toBe("private, no-store");
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          layerTest,
-          gitHubMediaDriver(
-            () => upstream.current,
-            () => upstream.millis,
-          ),
-          Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
-        ),
-      ),
-    );
-  });
 });

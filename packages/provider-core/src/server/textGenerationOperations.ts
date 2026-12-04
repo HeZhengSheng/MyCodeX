@@ -9,15 +9,9 @@ import type { ProviderTextGeneration } from "./textGeneration.ts";
 import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
-  buildPrContentPrompt,
-  buildReviewGuidePrompt,
   buildThreadTitlePrompt,
 } from "./textGenerationPrompts.ts";
-import {
-  sanitizeCommitSubject,
-  sanitizePrTitle,
-  sanitizeThreadTitle,
-} from "./textGenerationUtils.ts";
+import { sanitizeCommitSubject, sanitizeThreadTitle } from "./textGenerationUtils.ts";
 
 export type Operation = keyof ProviderTextGeneration;
 
@@ -38,12 +32,10 @@ export interface Request<S extends Schema.Top> {
     | undefined;
 }
 
-const INVESTIGATION_TIMEOUT_MS = 15 * 60_000;
-
 export const investigationUnsupported = (operation: Operation, provider: string) =>
   new TextGenerationError({
     operation,
-    detail: `${provider} cannot investigate a checkout read-only. Choose another review guide model, or source control writer model when none is set.`,
+    detail: `${provider} cannot investigate a checkout read-only.`,
   });
 
 export type Runner = <S extends Schema.Top>(
@@ -113,28 +105,6 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
     };
   });
 
-  const generatePrContent: ProviderTextGeneration["generatePrContent"] = Effect.fn(
-    `${name}.generatePrContent`,
-  )(function* (input) {
-    const generated = yield* run({
-      operation: "generatePrContent",
-      cwd: input.cwd,
-      modelSelection: input.modelSelection,
-      ...buildPrContentPrompt({
-        baseBranch: input.baseBranch,
-        headBranch: input.headBranch,
-        commitSummary: input.commitSummary,
-        diffSummary: input.diffSummary,
-        diffPatch: input.diffPatch,
-        policy: input.policy,
-        changeRequestTemplate: input.changeRequestTemplate,
-        threadContext: input.threadContext,
-        producedBy: input.producedBy,
-      }),
-    });
-    return { title: sanitizePrTitle(generated.title), body: generated.body.trim() };
-  });
-
   const generateBranchName: ProviderTextGeneration["generateBranchName"] = Effect.fn(
     `${name}.generateBranchName`,
   )(function* (input) {
@@ -176,23 +146,9 @@ export function fromRunner(name: string, run: Runner): ProviderTextGeneration {
     };
   });
 
-  const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = Effect.fn(
-    `${name}.generateReviewGuide`,
-  )(function* (input) {
-    return yield* run({
-      operation: "generateReviewGuide",
-      cwd: input.cwd,
-      modelSelection: input.modelSelection,
-      investigate: { timeoutMs: INVESTIGATION_TIMEOUT_MS, projectCwd: input.projectCwd },
-      ...buildReviewGuidePrompt(input),
-    });
-  });
-
   return {
     generateCommitMessage,
-    generatePrContent,
     generateBranchName,
     generateThreadTitle,
-    generateReviewGuide,
   } satisfies ProviderTextGeneration;
 }

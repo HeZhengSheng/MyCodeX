@@ -1,7 +1,3 @@
-import {
-  isMonochromeSourceControlIcon,
-  sourceControlClients,
-} from "@t3tools/client-runtime/source-control-clients";
 import type { ImageSourcePropType } from "react-native";
 
 import { SOURCE_CONTROL_LINK_ICON_SOURCES } from "./markdownLinkIcons.generated";
@@ -12,11 +8,16 @@ export interface MarkdownLinkIcon {
   readonly tints: boolean;
 }
 
-// `vp run sync:link-icons` renders each host's artwork into the bundled image this reads.
+const HOST_ICONS: Readonly<Record<string, string | undefined>> = {
+  "bitbucket.org": "bitbucket",
+  "dev.azure.com": "azure-devops",
+  "git.cafe": "gitcafe",
+  "github.com": "github",
+  "gitlab.com": "gitlab",
+};
+
 export function markdownLinkIcon(host: string): MarkdownLinkIcon | null {
-  const definition = sourceControlClients.findByPublicDomain(host);
-  const source = definition && SOURCE_CONTROL_LINK_ICON_SOURCES[definition.kind];
-  return definition?.icon && source
-    ? { source, tints: isMonochromeSourceControlIcon(definition.icon) }
-    : null;
+  const key = HOST_ICONS[host];
+  const source = key && SOURCE_CONTROL_LINK_ICON_SOURCES[key];
+  return source ? { source, tints: key === "github" || key === "gitcafe" } : null;
 }

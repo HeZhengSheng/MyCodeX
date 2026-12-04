@@ -1,7 +1,6 @@
 import { presentThreadShell, type EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import {
   type EnvironmentId,
-  IssueTrackerKind,
   type OrchestrationV2ThreadShell,
   ProjectId,
   type ProviderInstanceId,
@@ -31,12 +30,6 @@ interface PreviewSpec {
   readonly status: PreviewStatus;
   readonly project: 0 | 1;
   readonly branch: string | null;
-  readonly pullRequest: {
-    readonly number: number;
-    readonly state: "open" | "merged" | "closed";
-    readonly draft: boolean;
-  } | null;
-  readonly issues: number;
   readonly minutesAgo: number;
   /** Which machine the sample runs on, when the preview shows several. */
   readonly remote: boolean;
@@ -81,8 +74,6 @@ const EXAMPLES: ReadonlyArray<PreviewSpec> = [
     status: "working",
     project: 0,
     branch: BRANCHES[0],
-    pullRequest: { number: 18642, state: "open", draft: false },
-    issues: 2,
     minutesAgo: 4,
     remote: false,
     subagents: 0,
@@ -93,8 +84,6 @@ const EXAMPLES: ReadonlyArray<PreviewSpec> = [
     status: "input",
     project: 1,
     branch: BRANCHES[2],
-    pullRequest: null,
-    issues: 0,
     minutesAgo: 12,
     remote: true,
     subagents: 0,
@@ -104,8 +93,6 @@ const EXAMPLES: ReadonlyArray<PreviewSpec> = [
     status: "done",
     project: 0,
     branch: BRANCHES[1],
-    pullRequest: { number: 18630, state: "merged", draft: false },
-    issues: 1,
     minutesAgo: 35,
     remote: false,
     subagents: 0,
@@ -115,8 +102,6 @@ const EXAMPLES: ReadonlyArray<PreviewSpec> = [
     status: "approval",
     project: 1,
     branch: BRANCHES[3],
-    pullRequest: { number: 18660, state: "open", draft: true },
-    issues: 0,
     minutesAgo: 50,
     remote: true,
     subagents: 0,
@@ -126,8 +111,6 @@ const EXAMPLES: ReadonlyArray<PreviewSpec> = [
     status: "woke",
     project: 1,
     branch: null,
-    pullRequest: null,
-    issues: 0,
     minutesAgo: 180,
     remote: false,
     subagents: 0,
@@ -137,8 +120,6 @@ const EXAMPLES: ReadonlyArray<PreviewSpec> = [
     status: "waiting",
     project: 0,
     branch: BRANCHES[3],
-    pullRequest: null,
-    issues: 3,
     minutesAgo: 9,
     remote: true,
     subagents: 2,
@@ -148,8 +129,6 @@ const EXAMPLES: ReadonlyArray<PreviewSpec> = [
     status: "failed",
     project: 0,
     branch: BRANCHES[4],
-    pullRequest: { number: 18501, state: "closed", draft: false },
-    issues: 0,
     minutesAgo: 300,
     remote: false,
     subagents: 0,
@@ -159,8 +138,6 @@ const EXAMPLES: ReadonlyArray<PreviewSpec> = [
     status: "idle",
     project: 0,
     branch: null,
-    pullRequest: null,
-    issues: 0,
     minutesAgo: 2880,
     remote: false,
     subagents: 0,
@@ -193,15 +170,6 @@ function randomSpecs(random: () => number): ReadonlyArray<PreviewSpec> {
       status,
       project: random() < 0.6 ? 0 : 1,
       branch: random() < 0.7 ? pick(BRANCHES) : null,
-      pullRequest:
-        random() < 0.5
-          ? {
-              number: 18000 + Math.floor(random() * 900),
-              state: pick(["open", "open", "merged", "closed"] as const),
-              draft: random() < 0.2,
-            }
-          : null,
-      issues: random() < 0.4 ? 1 + Math.floor(random() * 3) : 0,
       // A run in progress started minutes ago; anything else may be days old.
       minutesAgo: running ? 1 + Math.floor(random() * 45) : Math.floor(2 + random() * 4000),
       remote: random() < 0.4,
@@ -307,40 +275,6 @@ function previewThread(
     settledAt: null,
     lastVisitedAt: unseen ? at(spec.minutesAgo + 5) : at(Math.max(0, spec.minutesAgo - 1)),
     deletedAt: null,
-    pullRequests: spec.pullRequest
-      ? [
-          {
-            host: "github.com",
-            repository: "pingdotgg/mxcode",
-            number: spec.pullRequest.number,
-            url: `https://github.com/pingdotgg/mxcode/pull/${spec.pullRequest.number}`,
-            source: "manual",
-            linkedAt: iso(now, spec.minutesAgo),
-            snapshot: {
-              state: spec.pullRequest.state,
-              title: title,
-              headBranch: spec.branch ?? "main",
-              baseBranch: "main",
-              isDraft: spec.pullRequest.draft,
-              updatedAt: iso(now, spec.minutesAgo),
-              syncedAt: iso(now, spec.minutesAgo),
-            },
-            stack: null,
-          },
-        ]
-      : [],
-    issues: Array.from({ length: spec.issues }, (_, issue) => ({
-      tracker: IssueTrackerKind.make("github"),
-      host: "github.com",
-      scope: "pingdotgg/mxcode",
-      key: String(41 + issue),
-      projectId: project.id,
-      url: `https://github.com/pingdotgg/mxcode/issues/${41 + issue}`,
-      source: "manual" as const,
-      linkedAt: iso(now, spec.minutesAgo),
-      displayKey: `#${41 + issue}`,
-      title: title,
-    })),
   };
   return {
     thread: presentThreadShell(environmentId, shell),

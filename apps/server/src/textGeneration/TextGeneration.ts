@@ -17,8 +17,6 @@ import { TextGenerationError } from "@t3tools/contracts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
-import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
-import * as ThreadTitleLinks from "./ThreadTitleLinks.ts";
 import * as TextGenerators from "./TextGenerators.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
@@ -27,10 +25,6 @@ export type {
   BranchNameGenerationResult,
   CommitMessageGenerationInput,
   CommitMessageGenerationResult,
-  PrContentGenerationInput,
-  PrContentGenerationResult,
-  ReviewGuideGenerationInput,
-  ReviewGuideGenerationResult,
   ThreadTitleGenerationInput,
   ThreadTitleGenerationResult,
 } from "@t3tools/provider-core/server/textGeneration";
@@ -39,12 +33,7 @@ export class TextGeneration extends Context.Service<TextGeneration, ProviderText
   "t3/textGeneration/TextGeneration",
 ) {}
 
-type TextGenerationOp =
-  | "generateCommitMessage"
-  | "generatePrContent"
-  | "generateBranchName"
-  | "generateThreadTitle"
-  | "generateReviewGuide";
+type TextGenerationOp = "generateCommitMessage" | "generateBranchName" | "generateThreadTitle";
 
 const resolveInstance = (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
@@ -64,13 +53,9 @@ const resolveInstance = (
     ),
   );
 
-// Review guides investigate the checkout read-only; the other drivers reject that request.
-const INVESTIGATING_DRIVERS = new Set(["codex", "claudeAgent"]);
-
 /** @public */
 export const make = Effect.gen(function* () {
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
-  const sourceControl = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const textGenerators = yield* TextGenerators.TextGenerators;
@@ -84,11 +69,7 @@ export const make = Effect.gen(function* () {
     ) => Effect.Effect<A, TextGenerationError>,
   ) {
     const textGenerator = yield* textGenerators.runner(selection.instanceId);
-    // A review guide reaches a text generator only through a fallback; it needs an agent instead.
-    const textGeneratorId = selection.instanceId;
-    const textGeneratorCannotRun =
-      textGenerator !== undefined && operation === "generateReviewGuide";
-    if (textGenerator !== undefined && !textGeneratorCannotRun) {
+    if (textGenerator !== undefined) {
       return yield* invoke(
         TextGenerationOperations.fromRunner("TextGenerator", textGenerator),
         selection,
@@ -104,7 +85,6 @@ export const make = Effect.gen(function* () {
     const selectedDisabled = selected?.enabled === false;
     // Only a failed probe counts: a pending one is also not installed yet.
     const unusable =
-      textGeneratorCannotRun ||
       selectedDisabled ||
       (selected?.enabled === true &&
         (!isProviderTextGenerationCapable(selected) ||
@@ -127,7 +107,7 @@ export const make = Effect.gen(function* () {
       const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
           settings.providerInstances,
-          (instanceId, driver, model) => {
+          (instanceId, _driver, model) => {
             const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
             return (
               (sameInstance ? model !== rejected.model : instanceId !== rejected.instanceId) &&
@@ -140,7 +120,6 @@ export const make = Effect.gen(function* () {
               isProviderTextGenerationCapable(provider) &&
               provider.models.find((candidate) => candidate.slug === model)
                 ?.supportsTextGeneration !== false &&
-              (operation !== "generateReviewGuide" || INVESTIGATING_DRIVERS.has(driver)) &&
               !exhaustedUsageWindow(provider, now, model)
             );
           },
@@ -148,13 +127,6 @@ export const make = Effect.gen(function* () {
         );
       // Another instance first; the rejected instance's other models only when none qualifies.
       selection = fallbackWhere(false) ?? fallbackWhere(true) ?? selection;
-    }
-    if (textGeneratorCannotRun && selection.instanceId === textGeneratorId) {
-      return yield* new TextGenerationError({
-        operation,
-        detail:
-          "Review guides need a coding agent that can read the checkout. None is ready. Pick Codex or Claude as the review guide model in Settings → Source control & issues.",
-      });
     }
     if (selectedDisabled && selection.instanceId === selected.instanceId) {
       return yield* new TextGenerationError({
@@ -179,14 +151,6 @@ export const make = Effect.gen(function* () {
         (service, modelSelection) => service.generateCommitMessage({ ...input, modelSelection }),
       );
     }),
-    generatePrContent: Effect.fn("TextGeneration.generatePrContent")(function (input) {
-      return generate(
-        "generatePrContent",
-        input.modelSelection,
-        input.projectId,
-        (service, modelSelection) => service.generatePrContent({ ...input, modelSelection }),
-      );
-    }),
     generateBranchName: Effect.fn("TextGeneration.generateBranchName")(function (input) {
       return generate(
         "generateBranchName",
@@ -195,34 +159,15 @@ export const make = Effect.gen(function* () {
         (service, modelSelection) => service.generateBranchName({ ...input, modelSelection }),
       );
     }),
-    generateReviewGuide: Effect.fn("TextGeneration.generateReviewGuide")(function (input) {
-      return generate(
-        "generateReviewGuide",
-        input.modelSelection,
-        input.projectId,
-        (service, modelSelection) => service.generateReviewGuide({ ...input, modelSelection }),
-      );
-    }),
     generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function (input) {
       return generate(
         "generateThreadTitle",
         input.modelSelection,
         input.projectId,
         (textGeneration, modelSelection) =>
-          Effect.gen(function* () {
-            const linkedContext =
-              input.linkedContext ??
-              (yield* ThreadTitleLinks.resolveThreadTitleLinks(input).pipe(
-                Effect.provideService(
-                  SourceControlProviderRegistry.SourceControlProviderRegistry,
-                  sourceControl,
-                ),
-              ));
-            return yield* textGeneration.generateThreadTitle({
-              ...input,
-              linkedContext,
-              modelSelection,
-            });
+          textGeneration.generateThreadTitle({
+            ...input,
+            modelSelection,
           }),
       );
     }),

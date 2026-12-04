@@ -1,11 +1,17 @@
-import type { EnvironmentId, PullRequestLinkedThreadsResult } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 
 import type { DraftId } from "./composerDraftStore";
 import { dispatchCommandPalette, isCommandPaletteMounted } from "./commandPaletteStore";
 
 export interface CommandPaletteLinkedThreads {
   readonly environmentId: EnvironmentId;
-  readonly threads: PullRequestLinkedThreadsResult["threads"];
+  readonly threads: ReadonlyArray<{
+    readonly id: ThreadId;
+    readonly projectId: ProjectId;
+    readonly title: string;
+    readonly archivedAt: string | null;
+    readonly settled?: boolean;
+  }>;
 }
 
 export interface CommandPaletteOpenDetail {

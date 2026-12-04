@@ -1,10 +1,6 @@
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 import {
-  type IssueRef,
-  type PullRequestRef,
-  WorkflowIssueAddress,
-  WorkflowPullRequestAddress,
   WorkflowReferenceKind,
   type WorkflowQuestion,
   type WorkflowRun,
@@ -14,8 +10,6 @@ import {
   type WorkflowStep,
   type WorkflowSummary,
 } from "@t3tools/contracts";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { parseUrl } from "@t3tools/shared/url";
@@ -897,23 +891,6 @@ export function workflowSaidStart(said: string, limit: number): string | null {
   return kept === said ? null : kept;
 }
 
-const decodeIssueAddress = Schema.decodeUnknownOption(WorkflowIssueAddress);
-const decodePullRequestAddress = Schema.decodeUnknownOption(WorkflowPullRequestAddress);
-
-/** A reference's issue, when it is one and its address reads as one. */
-export function workflowReferenceIssue(reference: WorkflowRunSubject): IssueRef | null {
-  return reference.kind === WorkflowReferenceKind.issue
-    ? Option.getOrNull(decodeIssueAddress(reference.address))
-    : null;
-}
-
-/** A reference's pull request, when it is one and its address reads as one. */
-export function workflowReferencePullRequest(reference: WorkflowRunSubject): PullRequestRef | null {
-  return reference.kind === WorkflowReferenceKind.pullRequest
-    ? Option.getOrNull(decodePullRequestAddress(reference.address))
-    : null;
-}
-
 /** A reference's thread, when it is one, in the run's own environment. */
 export function workflowReferenceThreadId(reference: WorkflowRunSubject): string | null {
   const threadId = field(reference.address, "threadId");
@@ -927,10 +904,6 @@ export function workflowReferenceThreadId(reference: WorkflowRunSubject): string
  * tracker's own key such as `ENG-12`, and otherwise the title, or the host of its web address.
  */
 export function workflowReferenceLabel(reference: WorkflowRunSubject): string {
-  const pullRequest = workflowReferencePullRequest(reference);
-  if (pullRequest !== null) return `#${pullRequest.number}`;
-  const issue = workflowReferenceIssue(reference);
-  if (issue !== null) return /^\d+$/.test(issue.key) ? `#${issue.key}` : issue.key;
   if (reference.title !== "") return reference.title;
   const url = reference.url === null ? null : parseUrl(reference.url);
   return url?.host ?? reference.kind;

@@ -9,10 +9,6 @@ import {
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import {
-  sourceControlClients,
-  type SourceControlDefinition,
-} from "@t3tools/client-runtime/source-control-clients";
 import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as Schema from "effect/Schema";
 import { decodeMsg, msg, useMessages } from "gt-react";
@@ -107,7 +103,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/general": msg("General"),
   "/settings/appearance": msg("Appearance"),
   "/settings/chat": msg("Chat"),
-  "/settings/diffs": msg("Diffs & pull requests"),
+  "/settings/diffs": msg("Changes"),
   "/settings/keybindings": msg("Keybindings"),
   "/settings/providers": msg("Providers"),
   "/settings/tools": msg("MCP & Skills"),
@@ -115,7 +111,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
-  "/settings/source-control": msg("Source control & issues"),
+  "/settings/source-control": msg("Source control"),
   "/settings/worktrees": msg("Worktrees"),
   "/settings/connections": msg("Environments"),
   "/settings/access": msg("Sharing & access"),
@@ -129,7 +125,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
 /** Sidebar labels; an entry of its own lets a translator shorten one below its page title. */
 export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string>> = {
   ...SETTINGS_SECTION_LABELS,
-  "/settings/source-control": msg("Source control & issues", {
+  "/settings/source-control": msg("Source control", {
     $context: "settings navigation item",
   }),
   "/settings/access": msg("Sharing & access", { $context: "settings navigation item" }),
@@ -213,47 +209,6 @@ const KEYBINDING_SEARCH_ITEMS = STATIC_KEYBINDING_COMMANDS.toSorted((left, right
     ...(defaultKeys.length === 0 ? { targetId: "keybindings" } : {}),
   };
 });
-
-export function sourceControlHostSettingsSearchId(kind: string) {
-  return `source-control-host-${kind}` as const;
-}
-
-/** Each host's own settings: its accounts and token, or the fields of its settings form. */
-export function sourceControlHostSearchItems(
-  definitions: ReadonlyArray<SourceControlDefinition>,
-): ReadonlyArray<
-  SettingsSearchItem & { readonly id: ReturnType<typeof sourceControlHostSettingsSearchId> }
-> {
-  return definitions.flatMap((definition) => {
-    if (!definition.settings) return [];
-    const names = [definition.label, ...(definition.searchKeywords ?? [])].join(" ");
-    const { credentials } = definition;
-    return [
-      {
-        id: sourceControlHostSettingsSearchId(definition.kind),
-        title: credentials
-          ? msg("{label} accounts and token", { label: definition.label })
-          : msg("{label} credentials", { label: definition.label }),
-        to: "/settings/source-control" as const,
-        searchTerms: [
-          credentials
-            ? `${names} ${credentials.cliName} account login user host switch multiple accounts disable sign in token personal access token pat api key credential`
-            : `${names} ${Object.keys(definition.settings.fields).join(" ")} token credentials sign in`,
-        ],
-        environmentOnly: true,
-        scope: "environment-defaults" as const,
-      },
-    ];
-  });
-}
-
-/** For settings that apply to every host. */
-const SOURCE_CONTROL_HOST_LABELS = sourceControlClients.definitions
-  .map((definition) => definition.label)
-  .join(" ");
-const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
-  .flatMap((definition) => [definition.label, ...(definition.searchKeywords ?? [])])
-  .join(" ");
 
 export const SETTINGS_SEARCH_ITEMS = [
   {
@@ -400,7 +355,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
     searchTerms: [
       msg(
-        "customize show hide panel card environment editor scripts branch pull request git changes servers automations lineage usage limits 5 hour weekly quota tokens context window",
+        "customize show hide panel card environment editor scripts branch git changes servers automations lineage usage limits 5 hour weekly quota tokens context window",
       ),
     ],
   },
@@ -410,7 +365,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
     searchTerms: [
       msg(
-        "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
+        "customize layout sidebar thread row card line branch worktree environment machine project terminals agents hide move",
       ),
     ],
   },
@@ -529,7 +484,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/labs",
     // Shown inside the boring sidebar row only while it is on, so search lands on the parent.
     targetId: "boring-sidebar",
-    searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
+    searchTerms: [msg("beta boring sidebar folder rows multiline branch details")],
   },
 
   {
@@ -638,23 +593,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("claude context compaction idle cache tokens usage summary resume")],
   },
   {
-    id: "auto-settle-merged-threads",
-    title: msg("Auto-settle merged threads"),
-    to: "/settings/threads",
-    searchTerms: [msg("pull request merge closed automatically sidebar")],
-    requiresThreadAutoSettlement: true,
-    scope: "project-defaults",
-  },
-  {
-    id: "keep-threads-with-pull-requests",
-    title: msg("Keep threads with a PR"),
-    to: "/settings/threads",
-    targetId: "auto-settle-inactive-threads",
-    searchTerms: [msg("pull request inactivity auto-settle merge close sidebar")],
-    requiresThreadAutoSettlement: true,
-    scope: "project-defaults",
-  },
-  {
     id: "days-before-auto-settle",
     title: msg("Days of inactivity before auto-settle"),
     to: "/settings/threads",
@@ -708,7 +646,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "default-diff-file-state",
     title: msg("Default diff file state"),
     to: "/settings/diffs",
-    searchTerms: [msg("collapsed expanded collapse expand files pull request pr code tab")],
+    searchTerms: [msg("collapsed expanded collapse expand files code tab")],
   },
   {
     id: "diff-layout",
@@ -718,11 +656,9 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "proactive-panels",
-    title: msg("Open pull requests and changes panels proactively"),
+    title: msg("Open Changes automatically"),
     to: "/settings/diffs",
-    searchTerms: [
-      msg("proactive automatically open diff pull request pr right panel agent completion"),
-    ],
+    searchTerms: [msg("proactive automatically open diff right panel agent completion")],
   },
   {
     id: "skills-in-slash-menu",
@@ -1129,14 +1065,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("address bar duckduckgo google bing brave kagi ecosia custom url")],
   },
   {
-    id: "pull-request-links-open-in-app",
-    title: msg("Open pull requests in MX Code"),
-    to: "/settings/diffs",
-    searchTerms: [
-      `pr commit links ${SOURCE_CONTROL_HOST_LABELS} browser external click default pull request view panel`,
-    ],
-  },
-  {
     id: "browser-auto-show-floating-preview",
     title: msg("Auto-show floating preview"),
     to: "/settings/browser",
@@ -1150,36 +1078,11 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("auto pull default branch current checkout fast forward upstream")],
   },
   {
-    id: "remove-agent-credits-on-merge",
-    title: msg("Remove agent credits when merging"),
-    to: "/settings/source-control",
-    scope: "project-defaults",
-    searchTerms: [
-      `pull request ${SOURCE_CONTROL_HOST_LABELS} squash co-authored-by attribution claude codex generated`,
-    ],
-  },
-  {
-    id: "pull-request-merge-method",
-    title: msg("Default merge method"),
-    to: "/settings/source-control",
-    scope: "project-defaults",
-    searchTerms: [msg("pull request merge squash rebase last selected")],
-  },
-  {
-    id: "issue-trackers",
-    title: msg("Issue trackers"),
-    to: "/settings/source-control",
-    scope: "environment-defaults",
-    searchTerms: [msg("linear jira issues tracker team api key connect bind project")],
-  },
-  {
     id: "source-control",
     title: msg("Source control"),
     to: "/settings/source-control",
     scope: "environment-defaults",
-    searchTerms: [
-      `version control git ${SOURCE_CONTROL_HOST_TERMS} hosting integrations credentials scan server environment`,
-    ],
+    searchTerms: [`version control git scan server environment`],
   },
   {
     id: "git-fetch-interval",
@@ -1200,24 +1103,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     environmentOnly: true,
     scope: "project-defaults",
   },
-  ...sourceControlHostSearchItems(sourceControlClients.definitions),
   {
     id: "source-control-writing-style",
-    title: msg("Commit and pull request writing"),
+    title: msg("Commit message writing"),
     to: "/settings/source-control",
     searchTerms: [
       msg(
-        "repository conventions conventional commits custom instructions commit messages change pr pull request merge request titles descriptions body style prompt write my own",
+        "repository conventions conventional commits custom instructions commit messages title body style prompt write my own",
       ),
-    ],
-    environmentOnly: true,
-  },
-  {
-    id: "follow-change-request-templates",
-    title: msg("Follow pull request templates"),
-    to: "/settings/source-control",
-    searchTerms: [
-      msg("repository pr pull request merge request change request description structure"),
     ],
     environmentOnly: true,
   },
@@ -1225,35 +1118,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "source-control-writer-model",
     title: msg("Source control writer model"),
     to: "/settings/source-control",
-    searchTerms: [
-      msg("override generated commit change request pr titles descriptions branch bookmark"),
-    ],
-    environmentOnly: true,
-    scope: "project-defaults",
-  },
-  {
-    id: "review-guides",
-    title: msg("Review guides (beta)"),
-    to: "/settings/source-control",
-    searchTerms: [msg("pull request pr guided review guide tour beta experimental")],
-    environmentOnly: true,
-  },
-  {
-    id: "review-guide-model",
-    title: msg("Review guide model"),
-    to: "/settings/source-control",
-    // Hidden until review guides are on, so a search lands on the switch that shows it.
-    targetId: "review-guides",
-    searchTerms: [msg("pull request pr guided review guide brief maintainer")],
-    environmentOnly: true,
-    scope: "project-defaults",
-  },
-  {
-    id: "review-guide-instructions",
-    title: msg("Review guide instructions"),
-    to: "/settings/source-control",
-    targetId: "review-guides",
-    searchTerms: [msg("pull request pr guided review guide preferences taste prompt custom")],
+    searchTerms: [msg("override generated commit messages branch bookmark")],
     environmentOnly: true,
     scope: "project-defaults",
   },
@@ -1404,14 +1269,6 @@ export const SETTINGS_SEARCH_ITEMS = [
       msg(
         "automatic machine environment resources cpu memory capacity preference weight shared projects",
       ),
-    ],
-  },
-  {
-    id: "pull-request-routing",
-    title: msg("Pull request sharing"),
-    to: "/settings/connections",
-    searchTerms: [
-      `pull request routing trusted environments shared credentials permissions read actions source control ${SOURCE_CONTROL_HOST_LABELS}`,
     ],
   },
   {

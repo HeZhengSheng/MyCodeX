@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
@@ -87,7 +87,6 @@ const repositoryIdentity = {
     remoteName: "upstream",
     remoteUrl: "https://github.com/t3tools/mxcode.git",
   },
-  provider: SourceControlProviderKind.make("github"),
   owner: "t3tools",
   name: "mxcode",
   displayName: "MX Code",

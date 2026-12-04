@@ -1,4 +1,3 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
@@ -10,10 +9,7 @@ import {
   getCloneDirectoryName,
   getCloneDirectoryPath,
   getAddProjectInitialQuery,
-  getDefaultCloneUrl,
-  githubIncompleteOwnerRepositoryMessage,
   normalizePastedCloneUrl,
-  sortAddProjectProviderSources,
 } from "./projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
 import { isFilesystemBrowseQuery } from "../state/projects.ts";
@@ -26,44 +22,6 @@ describe("add project shared logic", () => {
     expect(getAddProjectInitialQuery("~")).toBe("~/");
     expect(getAddProjectInitialQuery("./work")).toBe("./work/");
     expect(getAddProjectInitialQuery("C:\\dev")).toBe("C:\\dev\\");
-  });
-
-  it("offers only GitHub until other hosts are turned on", () => {
-    const ready = () => ({ ready: true, hint: null });
-    expect(sortAddProjectProviderSources(ready, {})).toEqual(["github"]);
-    expect(sortAddProjectProviderSources(ready, { gitlab: true, github: false })).toEqual([
-      "gitlab",
-    ]);
-  });
-
-  it("asks for a repository name when GitHub input is only an owner path", () => {
-    const github = SourceControlProviderKind.make("github");
-    expect(githubIncompleteOwnerRepositoryMessage(github, "pingdotgg/")).toBe(
-      "Enter the full owner/repository name.",
-    );
-    expect(githubIncompleteOwnerRepositoryMessage(github, "  pingdotgg//  ")).toBe(
-      "Enter the full owner/repository name.",
-    );
-    expect(githubIncompleteOwnerRepositoryMessage(github, "mona-cat_octo/")).toBe(
-      "Enter the full owner/repository name.",
-    );
-
-    for (const input of [
-      "pingdotgg/mxcode",
-      "mona-cat_octo/repo",
-      "pingdotgg",
-      "https://github.com/pingdotgg/mxcode.git",
-      "git@github.com:pingdotgg/mxcode.git",
-    ]) {
-      expect(githubIncompleteOwnerRepositoryMessage(github, input)).toBeNull();
-    }
-    expect(
-      githubIncompleteOwnerRepositoryMessage(SourceControlProviderKind.make("gitlab"), "group/"),
-    ).toBeNull();
-    expect(githubIncompleteOwnerRepositoryMessage("url", "owner/")).toBeNull();
-    expect(
-      githubIncompleteOwnerRepositoryMessage(SourceControlProviderKind.make("forgejo"), "owner/"),
-    ).toBeNull();
   });
 
   it("routes owner/repository shorthand to GitHub over HTTPS", () => {
@@ -121,23 +79,6 @@ describe("add project shared logic", () => {
         );
       }
     }
-  });
-
-  it("uses HTTPS for repositories selected through a provider", () => {
-    expect(
-      getDefaultCloneUrl({
-        provider: SourceControlProviderKind.make("github"),
-        url: "https://github.com/imputnet/helium",
-        sshUrl: "git@github.com:imputnet/helium.git",
-      }),
-    ).toBe("https://github.com/imputnet/helium");
-    expect(
-      getDefaultCloneUrl({
-        provider: SourceControlProviderKind.make("forgejo"),
-        url: "https://forgejo.example.test:8443/owner/repo.git",
-        sshUrl: "ssh://git@forgejo.example.test:2222/owner/repo.git",
-      }),
-    ).toBe("https://forgejo.example.test:8443/owner/repo.git");
   });
 
   it("derives the clone folder name from any pasted clone URL", () => {

@@ -146,45 +146,13 @@ it("readThread preserves caller access errors and matches shell status and lates
       childThreadId,
     },
   ];
-  const pullRequestLink = (number: number, state: "open" | "merged", watched: boolean) => ({
-    host: "github.com",
-    repository: "acme/web",
-    number,
-    url: `https://github.com/acme/web/pull/${number}`,
-    source: "agent",
-    linkedAt: `2026-08-04T11:0${number}:00.000Z`,
-    snapshot: { state },
-    stack: null,
-    ...(watched
-      ? {
-          watch: {
-            startedAt: "2026-08-04T11:30:00.000Z",
-            headSha: null,
-            failedChecks: [],
-            passed: false,
-            passedChecks: [],
-            remarksThrough: "2026-08-04T11:30:00.000Z",
-            remarkIds: [],
-            conflicting: false,
-            wakes: 0,
-          },
-        }
-      : {}),
-  });
   const projection = {
-    thread: {
-      ...baseThread({
-        threadId: parentThreadId,
-        title: "Parent",
-        instanceId: parentInstanceId,
-        model: "gpt-5.4",
-      }),
-      pullRequests: [
-        pullRequestLink(1, "merged", false),
-        pullRequestLink(2, "open", true),
-        ...[3, 4, 5, 6, 7, 8].map((number) => pullRequestLink(number, "open", false)),
-      ],
-    },
+    thread: baseThread({
+      threadId: parentThreadId,
+      title: "Parent",
+      instanceId: parentInstanceId,
+      model: "gpt-5.4",
+    }),
     runs: [
       makeRun({ id: activeRunId, ordinal: 1, status: "running" }),
       makeRun({ id: cancelledRunId, ordinal: 2, status: "cancelled" }),
@@ -264,27 +232,6 @@ it("readThread preserves caller access errors and matches shell status and lates
     expect(result.thread.pendingBackgroundTasks).toEqual([
       { taskId: "task-subagent", kind: "subagent", childThreadId },
     ]);
-    // Every page read must not repeat each linked PR, and an open PR shows whether it is watched.
-    // A thread with many open PRs previews a few, watched first, then newest.
-    const listed = result.thread.pullRequests ?? [];
-    expect(listed.map((link) => link.number)).toEqual([2, 8, 7, 6, 5]);
-    expect(result.thread.openPullRequestCount).toBe(7);
-    expect(listed.find((link) => link.number === 2)).toMatchObject({
-      watching: true,
-      watchStartedAt: "2026-08-04T11:30:00.000Z",
-    });
-    const laterPage = yield* service.readThread(makeScope(), {
-      threadId: parentThreadId,
-      afterPosition: 0,
-    });
-    expect(laterPage.thread.pullRequests).toBeUndefined();
-    expect(laterPage.thread.pullRequestCount).toBe(8);
-    // A read from past the tail is the newest page, which a linked environment asks for.
-    const newestPage = yield* service.readThread(makeScope(), {
-      threadId: parentThreadId,
-      beforePosition: Number.MAX_SAFE_INTEGER,
-    });
-    expect(newestPage.thread.pullRequests?.map((link) => link.number)).toEqual([2, 8, 7, 6, 5]);
 
     Object.assign(projection, {
       runs: [

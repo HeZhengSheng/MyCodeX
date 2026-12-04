@@ -20,7 +20,6 @@ import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -34,8 +33,6 @@ import {
   WorkflowAgentError,
   WorkflowAgents,
 } from "./WorkflowAgents.ts";
-import { noteReference } from "./runReferences.ts";
-import { type IssueAddress, linkedPullRequestReferences, WorkflowForge } from "./WorkflowForge.ts";
 import { withoutRoutineSpans } from "@t3tools/shared/observability";
 
 // A turn can run for hours. Each look is bounded so a wait that lost its event is asked again.
@@ -54,48 +51,6 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const digest = yield* Digest.Digest;
   const linked = yield* WorkflowAgentLinks.make;
-  const forge = yield* WorkflowForge;
-  const threadIssues = yield* ThreadIssueService.ThreadIssueService;
-  // A tracker that is down must not cost the step its agent.
-  const showIssue = (issue: IssueAddress | undefined, threadId: string) =>
-    issue === undefined
-      ? Effect.void
-      : forge.issues.read(issue).pipe(
-          Effect.flatMap((detail) =>
-            threadIssues.link({
-              threadId: ThreadId.make(threadId),
-              ref: {
-                projectId: detail.projectId,
-                tracker: detail.tracker,
-                host: detail.host,
-                scope: detail.scope,
-                key: detail.key,
-              },
-              url: detail.url,
-              displayKey: detail.displayKey,
-              title: detail.title,
-              source: "agent",
-            }),
-          ),
-          Effect.catch((error) =>
-            Effect.logWarning("Could not link a workflow agent's thread to its issue", {
-              threadId,
-              reason: error.message,
-            }),
-          ),
-        );
-  // What the agent opened or linked while it worked is part of what its step touched.
-  const noteLinked = (threadId: ThreadId, sinceMillis: number | undefined) =>
-    threads.getThreadShell(threadId).pipe(
-      Effect.flatMap((shell) =>
-        shell === null
-          ? Effect.void
-          : Effect.forEach(linkedPullRequestReferences(shell, sinceMillis), noteReference, {
-              discard: true,
-            }),
-      ),
-      Effect.ignore,
-    );
   const here = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
@@ -175,7 +130,6 @@ const make = Effect.gen(function* () {
             creationSource: "server",
           })
           .pipe(Effect.mapError(failed("Could not send to the thread")));
-        yield* showIssue(input.issue, threadId);
         return { threadId, turnId: sent.run.id };
       }
 
@@ -231,7 +185,6 @@ const make = Effect.gen(function* () {
           reason: `Thread ${launched.threadId} started without a turn for its first message.`,
         });
       }
-      yield* showIssue(input.issue, launched.threadId);
       return { threadId: launched.threadId, turnId: run.id };
     }),
     result: Effect.fn("WorkflowAgentThreads.result")(function* (turn, options) {
@@ -291,7 +244,6 @@ const make = Effect.gen(function* () {
           if (!latest.timedOut && latest.run.ordinal <= quietSince) break;
           quietSince = latest.timedOut ? quietSince : latest.run.ordinal;
         }
-        yield* noteLinked(threadId, turn.startedAt);
         if (run.status !== "completed") {
           // Interrupted or cancelled is someone stopping it; the rest is the turn dying.
           const ending = run.status === "failed" ? ("failed" as const) : ("stopped" as const);

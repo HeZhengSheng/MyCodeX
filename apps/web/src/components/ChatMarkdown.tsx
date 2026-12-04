@@ -18,12 +18,7 @@ import {
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import { isHostPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
-import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
-import {
-  AuthFilesystemReadScope,
-  AuthOrchestrationOperateScope,
-  SOURCE_CONTROL_MEDIA_ASSET,
-} from "@t3tools/contracts";
+import { AuthFilesystemReadScope, AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -56,7 +51,6 @@ import {
   type ServerConfig,
   type ScopedThreadRef,
   type ServerProviderSkill,
-  type ThreadPullRequestKey,
 } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
@@ -155,9 +149,6 @@ import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
-import { useOpenIssueLink } from "../lib/openIssueLink";
-import { issueTrackerEnvironment } from "../state/issueTrackers";
-import { useEnvironmentQuery } from "../state/query";
 import { readThreadShell, useProjects } from "../state/entities";
 import { serverEnvironment } from "../state/server";
 import { shellEnvironment } from "../state/shell";
@@ -180,15 +171,7 @@ import {
   WORKSPACE_BASENAME_LOOKUP_LIMIT,
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
-import { resolvePullRequestPreviewTarget } from "@t3tools/client-runtime/change-request-links";
-import {
-  mayContainStandaloneIssueLink,
-  resolveIssueLinkTarget,
-} from "@t3tools/client-runtime/issue-links";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { textDirection } from "~/textDirection";
-import { useOpenLink } from "../browser/useOpenLink";
 import { loopbackWebPort, useOpenInSystemBrowser } from "../browser/useOpenInSystemBrowser";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { isPreviewAvailableFor } from "../browser/previewRuntime";
@@ -200,8 +183,6 @@ import {
   isBrowserSettingsReadError,
 } from "../browser/openFileInPreview";
 import { resolveLinkTarget } from "../browser/browserLinkTarget";
-import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
-import { IssueLinkPreview, IssueLinkPreviewFallback } from "./issue/IssueLinkPreview";
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./chat/MarkdownCodeBlock";
 import { createMarkdownRenderer } from "./chat/markdownRenderer";
 import type { MarkdownExtensions, WordsHastOptions } from "../markdown/wordsHast";
@@ -253,7 +234,6 @@ interface ChatMarkdownProps {
   /** Folders the agent worked in before writing `text`, the latest first; read when a link opens. */
   agentDirectories?: (() => ReadonlyArray<string>) | undefined;
   threadRef?: ScopedThreadRef | undefined;
-  pullRequestPanelRef?: ScopedThreadRef | undefined;
   environmentId?: EnvironmentId | undefined;
   onTaskListChange?: ((input: { markerOffset: number; checked: boolean }) => void) | undefined;
   isStreaming?: boolean;
@@ -273,9 +253,7 @@ interface ChatMarkdownProps {
   renderContextReference?: ((reference: ChatMarkdownContextReference) => ReactNode) | undefined;
   /** Loads media a source control host keeps behind a credential through the server, which holds
       `cwd`'s; without it a private repository's uploads load unauthenticated and 404. */
-  sourceControlMedia?: boolean | undefined;
   /** The change request's repository, when it can differ from the checkout at `cwd`. */
-  sourceControlMediaRepository?: string | undefined;
   headingLevelOffset?: number | undefined;
 }
 
@@ -464,8 +442,6 @@ type MarkdownServerConfigFields = ReturnType<typeof markdownServerConfigFields>;
 
 function markdownServerConfigFields(config: ServerConfig | null) {
   return {
-    pullRequestsEnabled: config !== null,
-    issuesEnabled: config?.environment.capabilities.issues === true,
     isMacOS: config?.environment.platform.os === "darwin",
     availableEditors: config?.availableEditors ?? NO_MARKDOWN_EDITORS,
     revealInFileManager:
@@ -480,8 +456,6 @@ function markdownServerConfigFieldsEqual(
   next: MarkdownServerConfigFields,
 ): boolean {
   return (
-    previous.pullRequestsEnabled === next.pullRequestsEnabled &&
-    previous.issuesEnabled === next.issuesEnabled &&
     previous.isMacOS === next.isMacOS &&
     previous.revealInFileManager === next.revealInFileManager &&
     previous.availableEditors.length === next.availableEditors.length &&
@@ -589,7 +563,6 @@ function useChatMarkdownState(
     cwd,
     agentDirectories,
     threadRef,
-    pullRequestPanelRef,
     environmentId: explicitEnvironmentId,
     onTaskListChange,
     isStreaming = false,
@@ -602,8 +575,6 @@ function useChatMarkdownState(
     onImageExpand,
     renderContextReference,
     headingLevelOffset = 0,
-    sourceControlMedia = false,
-    sourceControlMediaRepository,
   }: ChatMarkdownProps,
   streamingBlocks: ReadonlyArray<string> | null,
 ) {
@@ -657,7 +628,6 @@ function useChatMarkdownState(
   const openPreview = useAtomCommand(previewEnvironment.open, {
     reportFailure: false,
   });
-  const pullRequestLinking = usePullRequestLinking(threadRef?.environmentId);
   const environmentId = threadRef?.environmentId ?? explicitEnvironmentId ?? null;
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
@@ -735,8 +705,9 @@ function useChatMarkdownState(
       },
     );
   };
-  const { pullRequestsEnabled, issuesEnabled, availableEditors, revealInFileManager, isMacOS } =
-    useAtomValue(markdownServerConfigFieldsAtom(environmentId));
+  const { availableEditors, revealInFileManager, isMacOS } = useAtomValue(
+    markdownServerConfigFieldsAtom(environmentId),
+  );
   const revealInFileManagerLabel =
     revealInFileManager === undefined
       ? undefined
@@ -745,15 +716,6 @@ function useChatMarkdownState(
           revealInFileManager === "files"
         ? revealInFileExplorerLabelForKind(revealInFileManager, messages)
         : revealInFileExplorerLabelForOs(revealInFileManager, messages);
-  const projects = useProjects();
-  const issueProjects = projects.filter((project) => project.environmentId === environmentId);
-  // Only text naming a standalone tracker asks for its bindings, whose read probes the tracker.
-  const issueTrackers =
-    useEnvironmentQuery(
-      issuesEnabled && environmentId !== null && mayContainStandaloneIssueLink(text)
-        ? issueTrackerEnvironment.connections({ environmentId, input: {} })
-        : null,
-    ).data ?? undefined;
   const [preferredEditor] = usePreferredEditor(availableEditors);
   const preferredEditorMenuLabel = openInEditorMenuLabel(preferredEditor, messages);
   const openInPreferredEditor = useOpenInPreferredEditor(environmentId, availableEditors, cwd);
@@ -796,9 +758,6 @@ function useChatMarkdownState(
         : payload.html,
     );
   };
-  const openChangeRequestLink = useOpenChangeRequestLink(threadRef, pullRequestPanelRef);
-  const openIssueLink = useOpenIssueLink(threadRef, pullRequestPanelRef);
-  const openDeferredMarkdownLink = useOpenLink(threadRef);
   const openInSystemBrowser = useOpenInSystemBrowser(environmentId);
   const openExternalLink = (href: string) =>
     openInSystemBrowser(href).catch((cause: unknown) => {
@@ -820,29 +779,6 @@ function useChatMarkdownState(
   const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, isStreaming ? (streamingBlocks ?? splitMarkdownBlocks(text) ?? [text]) : null)}`;
   const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
     resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir);
-  const resolveThreadPullRequest = (
-    href: string,
-  ): (ThreadPullRequestKey & { readonly url: string }) | null => {
-    if (
-      threadRef === undefined ||
-      readThreadShell(threadRef) === null ||
-      !pullRequestLinking.canLink(href)
-    )
-      return null;
-    const parsed = sourceControlClients.parseChangeRequestUrl(href)?.link;
-    return parsed === undefined ? null : { ...parsed, url: href };
-  };
-  const linkedThreadPullRequestFor = (href: string) => {
-    if (threadRef === undefined || !pullRequestLinking.isLinked(readThreadShell(threadRef), href))
-      return null;
-    const parsed = sourceControlClients.parseChangeRequestUrl(href)?.link;
-    return parsed === undefined ? null : { ...parsed, url: href };
-  };
-  const updateThreadPullRequestLink = async (href: string, linked: boolean) => {
-    if (threadRef === undefined || (!linked && linkedThreadPullRequestFor(href) === null)) return;
-    if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
-    await pullRequestLinking.changeLink(threadRef, href, linked);
-  };
   const openExternalLinkInPreview = (url: string) => {
     if (!threadRef || !canOperatePreview) {
       return Promise.resolve(
@@ -894,6 +830,7 @@ function useChatMarkdownState(
       openPreview,
     });
   };
+  const projects = useProjects();
   const findWorkspaceFileMatch = async (fileLinkMeta: MarkdownFileLinkMeta) => {
     const workspaceRelativePath = fileLinkMeta.workspaceLookupPath;
     if (
@@ -1124,8 +1061,6 @@ function useChatMarkdownState(
     environmentId,
     expandMedia,
     fileLinkChip,
-    sourceControlMedia,
-    sourceControlMediaRepository,
     renderContextReference,
     headingLevelOffset,
     imageBaseDir,
@@ -1140,23 +1075,12 @@ function useChatMarkdownState(
     onTaskListChange,
     onUseArtifactTemplate,
     onRunShellCommand,
-    openChangeRequestLink,
-    openIssueLink,
-    openDeferredMarkdownLink,
     openExternalLink,
     openExternalLinkInPreview,
     openMarkdownMedia,
-    projects,
-    issueProjects,
-    issueTrackers,
-    linkedThreadPullRequestFor,
-    resolveThreadPullRequest,
     resolvedTheme,
-    pullRequestsEnabled,
-    issuesEnabled,
     skills,
     threadRef,
-    updateThreadPullRequestLink,
   };
   return {
     componentState,
@@ -1305,7 +1229,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
   a: function MarkdownAnchor({ node, href, children, title: _title, ...props }) {
     const gt = useGT();
     const {
-      canOperateHost,
       canOperatePreview,
       cwd,
       environmentId,
@@ -1313,20 +1236,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
       markdownFileLinkMetaByHref,
       threadRef,
       openMarkdownMedia,
-      openChangeRequestLink,
-      openIssueLink,
-      openDeferredMarkdownLink,
       linkTargetPreference,
       openExternalLink,
       openExternalLinkInPreview,
-      projects,
-      issueProjects,
-      issueTrackers,
-      linkedThreadPullRequestFor,
-      resolveThreadPullRequest,
-      pullRequestsEnabled,
-      issuesEnabled,
-      updateThreadPullRequestLink,
       fileLinkChip,
       renderContextReference,
     } = use(ChatMarkdownRendererContext);
@@ -1372,41 +1284,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
     if (!fileLinkMeta) {
       const faviconHost = resolveExternalWebLinkHost(href);
       const hasText = hastHasText(node);
-      const pullRequestAutolink = String(
-        (props as Record<string, unknown>)["data-pull-request-autolink"] ?? "",
-      );
-      const pullRequestCopy =
-        pullRequestAutolink === "commit"
-          ? /\/commit\/([0-9a-f]{7,40})$/iu.exec(href ?? "")?.[1]
-          : pullRequestAutolink === "reference" || pullRequestAutolink === "mention"
-            ? plainHastText(node)
-            : undefined;
-      const isPullRequestAutolink = pullRequestCopy !== undefined;
-      const confirmBeforeOpen = pullRequestAutolink === "reference";
-      const pullRequestCandidateUrl =
-        confirmBeforeOpen && href
-          ? sourceControlClients.changeRequestUrlFromReferenceAutolink(href)
-          : href;
-      const pullRequestPreviewTarget = pullRequestCandidateUrl
-        ? resolvePullRequestPreviewTarget({
-            environmentId,
-            projects,
-            pullRequestsEnabled,
-            url: pullRequestCandidateUrl,
-          })
-        : null;
-      const issueTarget =
-        issuesEnabled && environmentId !== null && href
-          ? resolveIssueLinkTarget({
-              url: href,
-              projects: issueProjects,
-              trackers: issueTrackers,
-            })
-          : null;
-      const issuePreviewTarget =
-        issueTarget === null || environmentId === null
-          ? null
-          : { environmentId, input: issueTarget.ref };
       const isSameDocumentLink = href?.startsWith("#") ?? false;
       const onClick = props.onClick;
       const canOpenInPreview =
@@ -1415,8 +1292,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       const link = (
         <a
           {...props}
-          className={cn(props.className, pullRequestAutolink === "commit" && "font-mono")}
-          data-markdown-copy={pullRequestCopy}
+          className={props.className}
           data-markdown-image-link={!hasText || undefined}
           href={href}
           target={isSameDocumentLink ? undefined : "_blank"}
@@ -1449,13 +1325,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
               );
               return;
             }
-            if (
-              !href ||
-              openChangeRequestLink(event, href, undefined, environmentId ?? undefined) ||
-              openIssueLink(event, href, environmentId ?? undefined, issueTrackers)
-            ) {
-              return;
-            }
+            if (!href) return;
             if (event.defaultPrevented) return;
             if (
               resolveLinkTarget({
@@ -1511,17 +1381,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
             const api = readLocalApi();
             if (!api) return;
             const source = contextMenuSourceOf(event);
-            const threadLinkAction = !canOperateHost
-              ? undefined
-              : linkedThreadPullRequestFor(href) !== null
-                ? "unlink-from-thread"
-                : resolveThreadPullRequest(href) === null
-                  ? undefined
-                  : "link-to-thread";
             void showExternalLinkContextMenu({
               href,
               canOpenInPreview,
-              threadLinkAction,
               position: { x: event.clientX, y: event.clientY },
               showContextMenu: (items, position) => api.contextMenu.show(items, position, source),
               openInPreview: async (target) => {
@@ -1540,29 +1402,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
                   unavailableMessage: msg("Clipboard API is unavailable while copying link."),
                   failureMessage: msg("Failed to copy link to the clipboard."),
                 }),
-              updateThreadLink: updateThreadPullRequestLink,
-              reportFailure: (operation, cause) => {
-                reportMarkdownActionFailure({ operation, target: href }, cause);
-                if (
-                  operation === "link-pull-request-to-thread" ||
-                  operation === "unlink-pull-request-from-thread"
-                ) {
-                  toastManager.add(
-                    stackedThreadToast({
-                      type: "error",
-                      title:
-                        operation === "link-pull-request-to-thread"
-                          ? gt("Unable to link pull request")
-                          : gt("Unable to unlink pull request"),
-                      description: thrownErrorMessage(cause, m) ?? gt("The request failed."),
-                    }),
-                  );
-                }
-              },
+              reportFailure: (operation, cause) =>
+                reportMarkdownActionFailure({ operation, target: href }, cause),
             });
           }}
         >
-          {faviconHost && hasText && !isPullRequestAutolink ? (
+          {faviconHost && hasText ? (
             <MarkdownExternalLinkContent host={faviconHost} plainText={plainHastText(node)}>
               {linkChildren}
             </MarkdownExternalLinkContent>
@@ -1573,52 +1418,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
       );
       if (!faviconHost || !href) {
         return link;
-      }
-      if (pullRequestPreviewTarget !== null) {
-        return (
-          <PullRequestLinkPreview
-            link={link}
-            originalUrl={href}
-            target={pullRequestPreviewTarget}
-            confirmBeforeOpen={confirmBeforeOpen}
-            onOpenPullRequest={(targetUrl) =>
-              openChangeRequestLink(
-                {
-                  metaKey: false,
-                  ctrlKey: false,
-                  preventDefault: () => undefined,
-                  stopPropagation: () => undefined,
-                },
-                targetUrl,
-                undefined,
-                environmentId ?? undefined,
-              )
-            }
-            // A reference that is not a pull request may still be an issue this app can show.
-            onOpenFallback={async (url) => {
-              const opened = openIssueLink(
-                {
-                  metaKey: false,
-                  ctrlKey: false,
-                  preventDefault: () => undefined,
-                  stopPropagation: () => undefined,
-                },
-                url,
-                environmentId ?? undefined,
-                issueTrackers,
-              );
-              if (!opened) await openDeferredMarkdownLink(url);
-            }}
-            fallback={
-              issuePreviewTarget === null ? undefined : (
-                <IssueLinkPreviewFallback originalUrl={href} target={issuePreviewTarget} />
-              )
-            }
-          />
-        );
-      }
-      if (issuePreviewTarget !== null) {
-        return <IssueLinkPreview link={link} originalUrl={href} target={issuePreviewTarget} />;
       }
       return <SharedTooltipTrigger render={link} label={href} />;
     }
@@ -1678,9 +1477,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const {
       expandMedia,
       cwd,
-      environmentId,
-      sourceControlMedia,
-      sourceControlMediaRepository,
       imageBaseDir,
       threadRef,
       workspaceMutationId,
@@ -1744,43 +1540,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
       if (fileLinkMeta) return fileLinkChip(fileLinkMeta, copyMarkdown, srcString);
     }
     const kind = mediaKind ?? "image";
-    const directUri = imageSource._tag === "Direct" ? imageSource.uri : null;
-    const hostMediaUrl =
-      directUri === null
-        ? null
-        : (sourceControlClients.mediaUrl(resolveProtocolRelativeMediaUrl(directUri))?.fetchUrl ??
-          null);
-    if (
-      sourceControlMedia &&
-      cwd !== undefined &&
-      environmentId !== null &&
-      directUri !== null &&
-      hostMediaUrl !== null
-    ) {
-      return (
-        <ChatMarkdownAssetImage
-          environmentId={environmentId}
-          resource={{
-            _tag: SOURCE_CONTROL_MEDIA_ASSET,
-            cwd,
-            url: hostMediaUrl,
-            ...(sourceControlMediaRepository ? { repository: sourceControlMediaRepository } : {}),
-          }}
-          alt={altText}
-          kind={kind}
-          copyMarkdown={copyMarkdown}
-          standalone={standalone}
-          className={className}
-          style={authoredSizeStyle}
-          imageProps={imageProps}
-          srcFragment={markdownImageSourceFragment(classifiedSrc)}
-          originalUrl={resolveProtocolRelativeMediaUrl(directUri)}
-          framed={false}
-          fallbackSrc={hostMediaUrl}
-          onImageExpand={imageExpand}
-        />
-      );
-    }
     if (imageSource._tag === "Direct") {
       const mediaSrc = resolveProtocolRelativeMediaUrl(imageSource.uri);
       const originalUrl =

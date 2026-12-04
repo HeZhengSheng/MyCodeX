@@ -1,12 +1,7 @@
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  scopeProjectRef,
-  scopedThreadKey,
-  scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { linkOptions, useNavigate, useParams, useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef } from "react";
@@ -20,17 +15,9 @@ import { isEditableFocused } from "../lib/editableFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
+import { planNextReopen, reopenClosedView } from "../reopenClosedView";
 import {
-  planNextReopen,
-  issuesSearchForRestore,
-  pullRequestsSearchForRestore,
-  reopenClosedView,
-} from "../reopenClosedView";
-import {
-  ISSUES_PANEL_REF,
-  PULL_REQUESTS_PANEL_REF,
   selectActiveRightPanel,
-  selectSelectedRightPanelSurface,
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../rightPanelStore";
@@ -48,8 +35,6 @@ import {
   resolveThreadRouteTarget,
 } from "../threadRoutes";
 import { toastManager } from "./ui/toast";
-import { readIssueListPreferences } from "./issue/issueListPreferences";
-import { readPullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -71,11 +56,6 @@ const PREVIEW_FORWARDED_COMMANDS = [
   "preview.resetZoom",
   "preview.find",
 ] as const;
-
-const isGlobalPullRequests = (ref: ScopedThreadRef) =>
-  scopedThreadKey(ref) === scopedThreadKey(PULL_REQUESTS_PANEL_REF);
-const isGlobalIssues = (ref: ScopedThreadRef) =>
-  scopedThreadKey(ref) === scopedThreadKey(ISSUES_PANEL_REF);
 
 export function ReopenClosedViewShortcut() {
   const gt = useGT();
@@ -113,16 +93,6 @@ export function ReopenClosedViewShortcut() {
     const { drop, restore } = planNextReopen(useClosedViewStore.getState().entries, (entry) => {
       const ref = entry.threadRef;
       const panel = selectThreadRightPanelState(panelsByThread, ref);
-      if (isGlobalPullRequests(ref) || isGlobalIssues(ref)) {
-        return {
-          environmentKnown: true,
-          catalogReady: true,
-          ownerExists: true,
-          sideChatExists: true,
-          shellLive: true,
-          panel,
-        };
-      }
       return {
         environmentKnown: catalog.entries.has(ref.environmentId),
         catalogReady: catalog.isReady,
@@ -143,9 +113,7 @@ export function ReopenClosedViewShortcut() {
     if (!restore) return;
 
     const ref = restore.threadRef;
-    const globalPullRequests = isGlobalPullRequests(ref);
-    const globalIssues = isGlobalIssues(ref);
-    const thread = globalPullRequests || globalIssues ? null : readThreadShell(ref);
+    const thread = readThreadShell(ref);
     const owner = thread ?? drafts.getDraftThreadByRef(ref);
     const project = owner ? readProject(scopeProjectRef(ref.environmentId, owner.projectId)) : null;
     if (!(await reopenClosedView(restore, { openPreview, workspaceAvailable: project !== null }))) {
@@ -155,28 +123,11 @@ export function ReopenClosedViewShortcut() {
     useClosedViewStore.getState().remove(restore.id);
     if (router.history.location !== request.location) return;
 
-    let destination;
-    if (globalPullRequests || globalIssues) {
-      const selected = selectSelectedRightPanelSurface(
-        useRightPanelStore.getState().byThreadKey,
-        ref,
-      );
-      destination = globalPullRequests
-        ? linkOptions({
-            to: "/pull-requests",
-            search: pullRequestsSearchForRestore(readPullRequestListPreferences(), selected),
-          })
-        : linkOptions({
-            to: "/issues",
-            search: issuesSearchForRestore(readIssueListPreferences(), selected),
-          });
-    } else {
-      const draftId = thread === null ? drafts.getDraftIdByRef(ref) : null;
-      destination =
-        draftId !== null
-          ? linkOptions({ to: "/draft/$draftId", params: buildDraftThreadRouteParams(draftId) })
-          : linkOptions({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
-    }
+    const draftId = thread === null ? drafts.getDraftIdByRef(ref) : null;
+    const destination =
+      draftId !== null
+        ? linkOptions({ to: "/draft/$draftId", params: buildDraftThreadRouteParams(draftId) })
+        : linkOptions({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
 
     const { history } = router;
     if (router.buildLocation(destination).publicHref === history.location.href) {

@@ -226,13 +226,12 @@ describe("scoreThreadSearch", () => {
     ).toBe("MX Code vs Gemini Token Volume");
   });
 
-  it("matches pull request numbers, branches, and projects with every token somewhere", () => {
+  it("matches branches and projects with every token somewhere", () => {
     const subject = thread("Trim model lists", {
       branch: "t3/trim-mcp-models",
       projectTitle: "mxcode",
-      pullRequests: [{ number: 22889, title: "Smaller MCP payloads" }],
     });
-    for (const query of ["#22889", "22889", "trim mcp", "payloads mxcode", "models trim"]) {
+    for (const query of ["trim mcp", "models trim", "trim-mcp-models mxcode"]) {
       expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW), query).not.toBeNull();
     }
     expect(scoreThreadSearch("trim lakebed", subject, NOW)).toBeNull();
@@ -245,9 +244,6 @@ describe("scoreThreadSearch", () => {
     expect(
       rankTitles("drga", [thread("Restore drag handles"), thread("Organize indicators")]),
     ).toEqual(["Restore drag handles"]);
-    expect(rankTitles("22889", [thread("Stats", { pullRequests: [{ number: 22189 }] })])).toEqual(
-      [],
-    );
     // Words with digits still forgive one.
     expect(rankTitles("t3coed", [thread("mxcode perf audit"), thread("Other")])).toEqual([
       "mxcode perf audit",
@@ -302,23 +298,20 @@ describe("queries that fold to empty words", () => {
 describe("scoreThreadSearch beyond Latin text and titles", () => {
   it("leaves out a row whose words only meet across unrelated fields", () => {
     const scattered = thread("eMudhra certificate update request", {
-      pullRequests: [
-        { number: 22645, title: "fix model picker" },
-        { number: 22649, title: "CI speedups" },
-      ],
+      branch: "t3/fix-model-picker",
     });
     expect(scoreThreadSearch("fix ci", scattered, NOW)).toBeNull();
     // The project explains its own words; one field explains the rest.
     const lakebed = thread("Weekly notes", {
       projectTitle: "lakebed",
       environmentLabel: "BeeBox",
-      pullRequests: [{ number: 243, title: "perf: faster cold starts" }],
+      branch: "t3/perf-cold-starts",
     });
     expect(scoreThreadSearch("lakebed perf", lakebed, NOW)?.explain?.()).toEqual({
-      field: "pull-request",
-      label: "PR",
-      text: "#243 perf: faster cold starts",
-      ranges: [{ start: 5, end: 9 }],
+      field: "branch",
+      label: "Branch",
+      text: "perf-cold-starts",
+      ranges: [{ start: 0, end: 4 }],
     });
     for (const query of ["lakebed beebox", "beebox lakebed", "lakebed on beebox"]) {
       expect(scoreThreadSearch(query, lakebed, NOW)?.explain?.(), query).toEqual({
@@ -329,23 +322,14 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
       });
     }
     expect(scoreThreadSearch("lakebed beebox perf", lakebed, NOW)?.explain?.()?.field).toBe(
-      "pull-request",
+      "branch",
     );
   });
 
   it("says which field matched when the title does not", () => {
     const subject = thread("Trim model lists", {
       branch: "t3/cleanup-payloads",
-      pullRequests: [{ number: 22889, title: "Smaller MCP payloads" }],
     });
-    for (const query of ["#22889", "pr 22889", "pr22889", "pull request #22889"]) {
-      expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW)?.explain?.(), query).toEqual({
-        field: "pull-request",
-        label: "PR",
-        text: "#22889 Smaller MCP payloads",
-        ranges: [{ start: 1, end: 6 }],
-      });
-    }
     // The app's own worktree prefix is not part of what the branch says.
     expect(scoreThreadSearch("cleanup", subject, NOW)?.explain?.()).toEqual({
       field: "branch",
@@ -433,20 +417,11 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(scoreThreadSearch('" lag"', thread("Fix sidebar lag"), NOW)).not.toBeNull();
     const subject = thread("Trim model lists", {
       branch: "t3/cleanup-payloads",
-      pullRequests: [{ number: 22889, title: "Smaller MCP payloads" }],
     });
+    // A branch pasted in quotes still finds its thread.
     expect(
-      scoreThreadSearch(foldSearchQuery('"mcp payloads"'), subject, NOW)?.explain?.(),
-    ).toMatchObject({
-      label: "PR",
-      text: "#22889 Smaller MCP payloads",
-      ranges: [{ start: 15, end: 27 }],
-    });
-    expect(scoreThreadSearch(foldSearchQuery('"payloads mcp"'), subject, NOW)).toBeNull();
-    // A branch or pull request pasted in quotes still finds its thread.
-    for (const query of ['"t3/cleanup-payloads"', '"#22889"', '"pr 22889"']) {
-      expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW), query).not.toBeNull();
-    }
+      scoreThreadSearch(foldSearchQuery('"t3/cleanup-payloads"'), subject, NOW),
+    ).not.toBeNull();
     expect(scoreSearchTerms(foldSearchQuery('"pull requests"'), ["Open pull requests"])).not.toBe(
       null,
     );
@@ -522,27 +497,11 @@ describe("scoreThreadSearch with heavy use and loose input", () => {
     const subject = thread("Trim model lists", {
       id: "thread-5fe6f59c-4976",
       environmentLabel: "BeeBox",
-      pullRequests: [
-        {
-          number: 22889,
-          references: ["pingdotgg/mxcode#22889", "https://github.com/pingdotgg/mxcode/pull/22889"],
-        },
-      ],
     });
-    for (const query of [
-      "mxcode#22889",
-      "github.com/pingdotgg/mxcode/pull/22889",
-      "https://github.com/pingdotgg/mxcode/pull/22889/files",
-      "5fe6f59c",
-      "beebox",
-    ]) {
+    for (const query of ["5fe6f59c", "beebox"]) {
       expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW), query).not.toBeNull();
     }
-    expect(scoreThreadSearch("github.com", subject, NOW)).toBeNull();
-    // A number is never cut short.
-    for (const query of ["github.com/pingdotgg/mxcode/pull/2288", "mxcode#2288"]) {
-      expect(scoreThreadSearch(foldSearchQuery(query), subject, NOW), query).toBeNull();
-    }
+    expect(scoreThreadSearch("5fe6f59", subject, NOW)).toBeNull();
   });
 });
 

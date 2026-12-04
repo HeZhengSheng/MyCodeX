@@ -301,7 +301,6 @@ describe("mergeEnvironmentSettings", () => {
     const settings = mergeEnvironmentSettings(serverSettings, legacyClientSettings);
 
     expect(settings.sidebarAutoSettleAfterDays).toBe(14);
-    expect(settings.sidebarAutoSettleOnMerge).toBe(false);
   });
 });
 

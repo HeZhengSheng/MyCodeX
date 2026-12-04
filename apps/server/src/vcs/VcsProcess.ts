@@ -20,7 +20,6 @@ import {
   VcsProcessTimeoutError,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import type { SourceControlProcessInput } from "@t3tools/source-control-core/server/SourceControlHost";
 
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -40,9 +39,9 @@ export interface VcsProcessInput {
   readonly maxOutputBytes?: number;
   readonly outputMode?: ProcessRunner.ProcessRunInput["outputMode"];
   readonly appendTruncationMarker?: boolean;
-  readonly classifyFailure?: SourceControlProcessInput["classifyFailure"];
+  readonly classifyFailure?: (stderr: string) => VcsProcessExitFailureKind | null;
   readonly notFoundDetail?: string;
-  readonly concurrency?: SourceControlProcessInput["concurrency"];
+  readonly concurrency?: { readonly key: string; readonly limit: number };
 }
 
 export interface VcsProcessOutput {

@@ -44,7 +44,6 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { useProject, useServerConfigs } from "../../state/entities";
 import { filesystemEnvironment } from "../../state/filesystem";
 import { useEnvironmentQuery } from "../../state/query";
-import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 import { cn } from "../../lib/utils";
 import { SlidersHorizontalIcon } from "lucide-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -89,7 +88,6 @@ interface ThreadDetailsPanelProps extends Pick<
   onActiveThreadBranchOverrideChange?: (branch: string | null) => void;
   startFromOrigin: boolean;
   onStartFromOriginChange: (startFromOrigin: boolean) => void;
-  onCheckoutPullRequestRequest?: (reference: string) => void;
   onComposerFocusRequest: () => void;
   onOpenChanges?: () => void;
   onRunProjectScript: (script: ProjectScript) => void;
@@ -153,9 +151,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     envLocked: props.envLocked,
     forceNewWorktree: props.forceNewWorktree ?? false,
     onComposerFocusRequest: props.onComposerFocusRequest,
-    ...(props.onCheckoutPullRequestRequest
-      ? { onCheckoutPullRequestRequest: props.onCheckoutPullRequestRequest }
-      : {}),
   };
 
   return (
@@ -192,8 +187,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           openIn: density !== "essential" && visible.openIn && props.showOpenInPicker,
           scripts: visible.scripts && props.activeProjectScripts !== undefined,
           branch: offersGit && folderIsRepo && visible.branch,
-          // Without a branch selector, linked pull requests still need somewhere to show.
-          pullRequests: !(offersGit && folderIsRepo) && visible.branch,
           // A plain folder that tracks repositories is not asked to become one itself.
           git:
             offersGit &&
@@ -244,21 +237,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 onDeleteScript={props.onDeleteProjectScript}
               />
             ) : null,
-          branch:
-            show.branch || show.pullRequests ? (
-              <>
-                {show.branch ? (
-                  <BranchToolbar layout="panel" panelSection="branch" {...branchToolbarProps} />
-                ) : null}
-                {show.pullRequests ? (
-                  <ThreadDetailsThreadPrRows
-                    threadRef={activeThreadRef}
-                    project={project}
-                    composerTarget={props.composerDraftTarget}
-                  />
-                ) : null}
-              </>
-            ) : null,
+          branch: show.branch ? (
+            <BranchToolbar layout="panel" panelSection="branch" {...branchToolbarProps} />
+          ) : null,
           git:
             show.git && props.gitCwd ? (
               <GitActionsControl

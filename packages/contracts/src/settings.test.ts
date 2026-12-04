@@ -421,7 +421,7 @@ describe("ServerSettings.sourceControlWritingStyle", () => {
       customInstructions: "Prefer concise wording.\nKeep issue references.",
     },
   ])("normalizes legacy writing style $legacy in snapshots only", ({ legacy, ...expected }) => {
-    const style = { ...expected, followChangeRequestTemplates: true };
+    const style = expected;
     for (const [input, normalized] of [
       [{ sourceControlWritingStyle: legacy }, { sourceControlWritingStyle: style }],
       [

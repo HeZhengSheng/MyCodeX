@@ -46,8 +46,6 @@ import {
   promoteQueuedRun,
   resumeThreadQueue,
   retryWorkspacePreparation,
-  linkThreadPullRequest,
-  linkThreadIssue,
   respondToThreadApproval,
   respondToThreadUserInput,
   dismissThreadUserInput,
@@ -64,15 +62,12 @@ import {
   startThreadTurn,
   stopThreadSession,
   unarchiveThread,
-  unlinkThreadPullRequest,
-  unlinkThreadIssue,
   unpinThread,
   unsettleThread,
   unsnoozeThread,
   updateThreadMetadata,
   withCommandDispatch,
   visitThread,
-  watchThreadPullRequest,
 } from "../operations/commands.ts";
 import { connectionProjectionPhase } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -366,42 +361,12 @@ export function createThreadEnvironmentAtoms<R, E>(
       scheduler,
       concurrency,
     }),
-    linkPullRequest: createEnvironmentCommand(runtime, {
-      label: "environment-data:commands:thread:link-pull-request",
-      execute: linkThreadPullRequest,
-      scheduler,
-      concurrency,
-    }),
-    unlinkPullRequest: createEnvironmentCommand(runtime, {
-      label: "environment-data:commands:thread:unlink-pull-request",
-      execute: unlinkThreadPullRequest,
-      scheduler,
-      concurrency,
-    }),
-    watchPullRequest: createEnvironmentCommand(runtime, {
-      label: "environment-data:commands:thread:watch-pull-request",
-      execute: watchThreadPullRequest,
-      scheduler,
-      concurrency,
-    }),
     setModelSelection: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-model-selection",
       execute: withShellReceipt(
         (input: UpdateThreadMetadataInput & { readonly modelSelection: ModelSelection }) =>
           updateThreadMetadata(input),
       ),
-      scheduler,
-      concurrency,
-    }),
-    linkIssue: createEnvironmentCommand(runtime, {
-      label: "environment-data:commands:thread:link-issue",
-      execute: linkThreadIssue,
-      scheduler,
-      concurrency,
-    }),
-    unlinkIssue: createEnvironmentCommand(runtime, {
-      label: "environment-data:commands:thread:unlink-issue",
-      execute: unlinkThreadIssue,
       scheduler,
       concurrency,
     }),

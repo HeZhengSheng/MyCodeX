@@ -1,4 +1,3 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
 import type { VcsStatusRemoteResult, VcsStatusResult } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -403,7 +402,6 @@ describe("applyGitStatusStreamEvent", () => {
       hasUpstream: true,
       aheadCount: 2,
       behindCount: 1,
-      pr: null,
     };
 
     expect(applyGitStatusStreamEvent(null, { _tag: "remoteUpdated", remote })).toEqual({
@@ -416,18 +414,12 @@ describe("applyGitStatusStreamEvent", () => {
       hasUpstream: true,
       aheadCount: 2,
       behindCount: 1,
-      pr: null,
     });
   });
 
   it("preserves local-only fields when applying a remote update", () => {
     const current: VcsStatusResult = {
       isRepo: true,
-      sourceControlProvider: {
-        kind: SourceControlProviderKind.make("github"),
-        name: "GitHub",
-        baseUrl: "https://github.com",
-      },
       hasPrimaryRemote: true,
       isDefaultRef: false,
       refName: "feature/demo",
@@ -440,14 +432,12 @@ describe("applyGitStatusStreamEvent", () => {
       hasUpstream: false,
       aheadCount: 0,
       behindCount: 0,
-      pr: null,
     };
 
     const remote: VcsStatusRemoteResult = {
       hasUpstream: true,
       aheadCount: 2,
       behindCount: 1,
-      pr: null,
     };
 
     expect(applyGitStatusStreamEvent(current, { _tag: "remoteUpdated", remote })).toEqual({
@@ -455,7 +445,6 @@ describe("applyGitStatusStreamEvent", () => {
       hasUpstream: true,
       aheadCount: 2,
       behindCount: 1,
-      pr: null,
     });
   });
 });

@@ -11,7 +11,7 @@ import { collectMobileAssistantTextSelectors } from "../../lib/assistantCitation
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
-import { useOpenPullRequest } from "../../native/useOpenPullRequest";
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { ThreadMarkdownVideo, ThreadMediaVisibleContext } from "./ThreadMarkdownVideo";
@@ -3151,7 +3151,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const guestShare = useThreadGuestShare(props.detailRef);
   const deviceType = useDeviceType();
   const duoColumns = useNativeWorkspaceColumnsSupported() && isDuoDevice(deviceType);
-  const openPullRequest = useOpenPullRequest();
   const navigation = useNavigation();
   const openThreadLink = useOpenThreadLink(props.environmentId);
   const openLocalPreview = useOpenLocalPreview();
@@ -3507,7 +3506,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         });
         return;
       }
-      void openPullRequest(presentation.href);
+      void tryOpenWebLink(presentation.href);
     }
   };
   const resolveImageSource = useMarkdownImageSource({

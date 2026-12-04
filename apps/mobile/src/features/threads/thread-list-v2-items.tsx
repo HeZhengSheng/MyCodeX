@@ -67,11 +67,6 @@ import {
 } from "../../state/pending-new-tasks-model";
 import { useBranches } from "../../state/queries";
 import { useNewTaskProjectDefaults } from "./use-new-task-project-defaults";
-import {
-  resolveThreadPrBadgeAction,
-  type ThreadPrPresentation,
-} from "../../state/thread-pr-presentation";
-import { useThreadPr } from "../../state/use-thread-pr";
 import { useSwipeRowDormant } from "../home/swipe-row-activation";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
@@ -101,8 +96,6 @@ import {
   useThreadHostPressureNote,
 } from "./ThreadHostPressureIcon";
 import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
-import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
-import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 import {
   resolveSidebarRowLines,
   type SidebarRowLayout,
@@ -882,10 +875,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly selected?: boolean;
   readonly fullSwipeWidth?: number;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
-  readonly onOpenThreadPullRequests: (
-    thread: EnvironmentThreadShell,
-    pr: ThreadPrPresentation,
-  ) => void;
   readonly onDeleteThread: (thread: EnvironmentThreadShell) => void;
   readonly onNewThreadOnBranch: (thread: EnvironmentThreadShell) => void;
   readonly onRenameThread: (thread: EnvironmentThreadShell) => void;
@@ -931,7 +920,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     variant,
     rowLayout,
     onSelectThread,
-    onOpenThreadPullRequests,
     onDeleteThread,
     onRenameThread,
     onRegenerateThreadTitle,
@@ -972,12 +960,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         showBadge: providerInstance.showBadge,
       })
     : null;
-  const pr = useThreadPr(thread);
-  const prBadgeLabel = pr ? resolveThreadPrBadgeAction(pr, m).accessibilityLabel : null;
-  const handleOpenPullRequests = useCallback(() => {
-    if (pr) onOpenThreadPullRequests(thread, pr);
-  }, [onOpenThreadPullRequests, pr, thread]);
-
   const theme = useUniwindTheme();
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected === true;
@@ -1043,11 +1025,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   // VoiceOver cannot focus buttons inside the accessible row.
   const rowAccessibilityActions = useMemo(
     () => [
-      ...(prBadgeLabel ? [{ name: "openPullRequests", label: prBadgeLabel }] : []),
       ...(showsWoke ? [{ name: "dismissWoke", label: gt("Dismiss Woke notification") }] : []),
       ...(hostPressure ? [{ name: "hostPressure", label: hostPressure.title }] : []),
     ],
-    [gt, hostPressure, prBadgeLabel, showsWoke],
+    [gt, hostPressure, showsWoke],
   );
 
   const handleDelete = useCallback(() => onDeleteThread(thread), [onDeleteThread, thread]);
@@ -1523,11 +1504,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     ),
     project: props.project,
     branch: thread.branch,
-    issues: thread.issues,
-    pr,
-    pullRequestAction: prBadgeLabel
-      ? { label: prBadgeLabel, onPress: handleOpenPullRequests }
-      : null,
     environmentLabel: props.environmentLabel,
     environmentMachine: props.environmentMachine,
     agents: providerInstance
@@ -1650,7 +1626,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         accessibilityState={{ selected }}
         accessibilityActions={rowAccessibilityActions}
         onAccessibilityAction={(event) => {
-          if (event.nativeEvent.actionName === "openPullRequests") handleOpenPullRequests();
           if (event.nativeEvent.actionName === "dismissWoke") handleAcknowledgeWoke();
           if (event.nativeEvent.actionName === "hostPressure" && hostPressure) {
             showThreadHostPressureNote(hostPressure);
@@ -1852,10 +1827,6 @@ export interface ThreadRowItemContent {
       })
     | null;
   readonly branch: string | null;
-  readonly issues: ReadonlyArray<{ readonly displayKey: string }> | undefined;
-  readonly pr: ThreadPrPresentation | null;
-  /** Makes the pull request badge a button; the settings preview leaves it inert. */
-  readonly pullRequestAction?: { readonly label: string; readonly onPress: () => void } | null;
   readonly environmentLabel: string | null;
   readonly environmentMachine?: EnvironmentMachineKind | undefined;
   readonly agents: {
@@ -1883,7 +1854,7 @@ export function threadRowItemNode(
   token: SidebarRowToken,
   content: ThreadRowItemContent,
 ): ReactNode {
-  const { metrics, tone, project, pr, agents } = content;
+  const { metrics, tone, project, agents } = content;
   switch (token.id) {
     case "title":
       return (
@@ -1951,66 +1922,6 @@ export function threadRowItemNode(
           )}
         </View>
       ) : null;
-    case "issues":
-      return content.issues?.[0] ? (
-        <View className="flex-row items-center gap-1">
-          <SymbolView name="git.issue" size={12} tintColorClassName={tone.icon} />
-          <Text className={cn("font-mono text-xs", tone.text)}>
-            {content.issues.length === 1
-              ? content.issues[0].displayKey.replace(/^#/, "")
-              : `+${content.issues.length}`}
-          </Text>
-        </View>
-      ) : null;
-    case "pullRequest": {
-      if (!pr) return null;
-      const badge = (
-        <>
-          <SymbolView
-            name={
-              pr.kind === "stack"
-                ? PullRequestGlyph.stack
-                : pr.state === null
-                  ? PullRequestGlyph.pullRequest
-                  : pullRequestStatus({ state: pr.state, isDraft: pr.isDraft }).icon
-            }
-            size={12}
-            tintColorClassName={
-              pr.state === null || pr.isDraft
-                ? tone.mutedIcon
-                : pr.state === "open"
-                  ? "accent-adaptive-emerald-600-400"
-                  : pr.state === "closed"
-                    ? "accent-adaptive-rose-600-400"
-                    : "accent-adaptive-violet-600-400"
-            }
-          />
-          <Text
-            accessibilityLabel={pr.accessibilityLabel}
-            className={cn("font-mono text-xs", pr.textClassName)}
-          >
-            {pr.label}
-          </Text>
-        </>
-      );
-      return content.pullRequestAction ? (
-        <Pressable
-          // Padding cancelled by negative margin grows the touch target into
-          // the row padding without moving the badge.
-          className="-m-2.5 flex-row items-center gap-1 p-2.5"
-          accessibilityRole="button"
-          accessibilityLabel={content.pullRequestAction.label}
-          onPress={content.pullRequestAction.onPress}
-          // Handle long-press so opening the iOS row menu cannot also open the PR on release.
-          onLongPress={() => undefined}
-          style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-        >
-          {badge}
-        </Pressable>
-      ) : (
-        <View className="flex-row items-center gap-1">{badge}</View>
-      );
-    }
     case "agents":
       return agents ? (
         <View className="flex-row items-center">

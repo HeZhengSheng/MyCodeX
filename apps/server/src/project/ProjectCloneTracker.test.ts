@@ -1,11 +1,10 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import {
   OrchestrationDispatchCommandError,
   ProjectId,
   projectCloneProgressSummary,
-  type SourceControlCloneProtocol,
   SourceControlRepositoryError,
+  type SourceControlCloneProtocol,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -49,7 +48,6 @@ function makeHarness(options?: {
             destinationPath: input.destinationPath,
             remoteUrl: input.remoteUrl ?? "",
             cloneUrl: input.remoteUrl ?? "",
-            repository: null,
           }),
         cloneRepository:
           options?.clone ??
@@ -57,7 +55,6 @@ function makeHarness(options?: {
             Effect.succeed({
               cwd: input.destinationPath,
               remoteUrl: input.remoteUrl ?? "",
-              repository: null,
             })),
         discardClone: (destination) => Effect.sync(() => void discarded.push(destination)),
       }),
@@ -77,7 +74,7 @@ describe("ProjectCloneTracker", () => {
             Effect.void
           );
           yield* Deferred.await(release);
-          return { cwd: input.destinationPath, remoteUrl: input.remoteUrl ?? "", repository: null };
+          return { cwd: input.destinationPath, remoteUrl: input.remoteUrl ?? "" };
         }),
     });
     return Effect.gen(function* () {
@@ -119,7 +116,7 @@ describe("ProjectCloneTracker", () => {
           yield* Deferred.await(resumed);
           yield* report({ stage: "receiving", percent: 25, detail: "170.00 MiB | 1.00 MiB/s" });
           yield* Deferred.await(release);
-          return { cwd: input.destinationPath, remoteUrl: input.remoteUrl ?? "", repository: null };
+          return { cwd: input.destinationPath, remoteUrl: input.remoteUrl ?? "" };
         }),
     });
     return Effect.gen(function* () {
@@ -157,14 +154,12 @@ describe("ProjectCloneTracker", () => {
             ? Effect.fail(
                 new SourceControlRepositoryError({
                   operation: "cloneRepository",
-                  provider: SourceControlProviderKind.make("unknown"),
                   detail: "fatal: repository not found",
                 }),
               )
             : Effect.succeed({
                 cwd: input.destinationPath,
                 remoteUrl: input.remoteUrl ?? "",
-                repository: null,
               });
         }),
     });
@@ -189,7 +184,6 @@ describe("ProjectCloneTracker", () => {
         Effect.fail(
           new SourceControlRepositoryError({
             operation: "cloneRepository",
-            provider: SourceControlProviderKind.make("unknown"),
             detail: `${"e".repeat(998)}\u{1F680}tail`,
           }),
         ),
@@ -241,7 +235,7 @@ describe("ProjectCloneTracker", () => {
       clone: (input) =>
         Effect.sync(() => {
           cloneUrls.push(input.remoteUrl ?? "");
-          return { cwd: input.destinationPath, remoteUrl: "", repository: null };
+          return { cwd: input.destinationPath, remoteUrl: "" };
         }),
     });
     const layer = ProjectCloneTracker.layer.pipe(
@@ -252,12 +246,11 @@ describe("ProjectCloneTracker", () => {
               destinationPath: input.destinationPath,
               remoteUrl: "https://github.com/octocat/mxcode.git",
               cloneUrl: "https://user:s3cret@github.com/octocat/mxcode.git",
-              repository: null,
             }),
           cloneRepository: (input) =>
             Effect.sync(() => {
               cloneUrls.push(input.remoteUrl ?? "");
-              return { cwd: input.destinationPath, remoteUrl: "", repository: null };
+              return { cwd: input.destinationPath, remoteUrl: "" };
             }),
           discardClone: () => Effect.void,
         }),
@@ -340,7 +333,6 @@ describe("ProjectCloneTracker", () => {
             ? Effect.fail(
                 new SourceControlRepositoryError({
                   operation: "cloneRepository",
-                  provider: SourceControlProviderKind.make("unknown"),
                   detail: "fatal: repository not found",
                 }),
               )
@@ -402,7 +394,6 @@ describe("ProjectCloneTracker", () => {
             Effect.fail(
               new SourceControlRepositoryError({
                 operation: "cloneRepository",
-                provider: SourceControlProviderKind.make("unknown"),
                 detail: "Destination path already exists and is not empty.",
               }),
             ),

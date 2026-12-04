@@ -17,8 +17,6 @@ import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { moveDraftToProject } from "../lib/moveDraftToProject";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { projectEnvironment } from "../state/projects";
-import { sourceControlEnvironment } from "../state/sourceControl";
-import { AsyncResult } from "effect/reactivity";
 
 const createdProject = {
   _tag: "Success",
@@ -29,7 +27,6 @@ const scopes = vi.hoisted(() => ({
   denied: undefined as string | undefined,
   sourceControl: undefined as unknown,
   isBrowsePending: false,
-  lookupRepository: vi.fn(),
   createNewProject: vi.fn<() => Promise<typeof createdProject>>(),
   openDraft: vi.fn<() => Promise<void>>(),
   addProject: vi.fn<() => Promise<{ _tag: "Success"; value: { projectId: string } }>>(),
@@ -46,25 +43,6 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
   });
   scopes.isBrowsePending = isBrowsePending;
   scopes.waitForProject.mockReset().mockResolvedValue(undefined);
-};
-const githubAvailable = {
-  versionControlSystems: [],
-  sourceControlProviders: [
-    {
-      kind: "github",
-      label: "GitHub",
-      status: "available",
-      version: { _tag: "None" },
-      installHint: "Install GitHub CLI",
-      detail: { _tag: "None" },
-      auth: {
-        status: "authenticated",
-        account: { _tag: "Some", value: "demo" },
-        host: { _tag: "None" },
-        detail: { _tag: "None" },
-      },
-    },
-  ],
 };
 
 vi.mock("@effect/atom-react", async (original) => ({
@@ -95,7 +73,6 @@ vi.mock("../hooks/useHandleNewThread", () => ({
   }),
   useNewThreadHandler: () => async () => undefined,
 }));
-vi.mock("../hooks/useOpenPanelPullRequestUrl", () => ({ useOpenPanelPullRequestUrl: () => null }));
 vi.mock("../connection/useDesktopLocalBootstraps", () => ({ useDesktopLocalBootstraps: () => [] }));
 vi.mock("../state/use-atom-command", () => ({
   // The add-project destination step starts a clone and follows its project id.
@@ -108,10 +85,7 @@ vi.mock("../state/use-atom-command", () => ({
 }));
 vi.mock("../state/use-atom-query-runner", () => ({
   // Doubles as the add-project folder scan, which finds nothing to track.
-  useAtomQueryRunner: (family: unknown) =>
-    family === sourceControlEnvironment.repository
-      ? scopes.lookupRepository
-      : async () => ({ _tag: "Success", value: { folders: [] } }),
+  useAtomQueryRunner: () => async () => ({ _tag: "Success", value: { folders: [] } }),
 }));
 vi.mock("../state/environments", async (original) => ({
   ...(await original<typeof import("../state/environments")>()),
@@ -295,18 +269,6 @@ it.each([
   await expect.element(submit).toBeEnabled();
   await userEvent.keyboard("{Tab}");
   await expect.element(submit).toHaveFocus();
-});
-
-it("tells screen readers whether a new project will be published", async () => {
-  setup(undefined, githubAvailable);
-  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-  await act(() => openCommandPalette({ open: "add-project" }));
-  await page.getByText("New project", { exact: true }).click();
-  await page.getByRole("combobox").fill("demo-project");
-  const option = page.getByRole("option", { name: /Create private repository/ });
-  await expect.element(option).toHaveAttribute("aria-checked", "false");
-  await option.click();
-  await expect.element(option).toHaveAttribute("aria-checked", "true");
 });
 
 async function submitProjectAdd(source: string, input: string, draftId?: DraftId) {
@@ -500,65 +462,4 @@ it("keeps a reopened palette open after a late folder pick", async () => {
   expect(scopes.addProject).toHaveBeenCalledOnce();
   expect(page.getByTestId("command-palette").element()).toHaveAttribute("data-open");
   expect(search.element()).toHaveValue("another search");
-});
-
-it("keeps the source list visible after a dismissed repository lookup succeeds", async () => {
-  setup(undefined, githubAvailable);
-  const repository = AsyncResult.success({
-    provider: "github",
-    nameWithOwner: "example/slow",
-    url: "https://github.com/example/slow",
-    sshUrl: "git@github.com:example/slow.git",
-  });
-  const lookup = Promise.withResolvers<typeof repository>();
-  scopes.lookupRepository.mockReset().mockReturnValue(lookup.promise);
-  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-  await act(() => openCommandPalette({ open: "add-project" }));
-  await page.getByRole("option", { name: /^GitHub repository/ }).click();
-  await page.getByRole("combobox").fill("example/slow");
-  await userEvent.keyboard("{Enter}");
-  expect(scopes.lookupRepository).toHaveBeenCalledOnce();
-  await page.getByRole("combobox").fill("");
-  await userEvent.keyboard("{Backspace}");
-  const sources = page.getByText("Git URL", { exact: true });
-  await expect.element(sources).toBeVisible();
-
-  await act(async () => {
-    lookup.resolve(repository);
-    await lookup.promise;
-  });
-  expect(sources.element()).toBeVisible();
-});
-
-it("looks up a corrected repository name after the pending reply for the old one", async () => {
-  setup(undefined, githubAvailable);
-  const repository = AsyncResult.success({
-    provider: "github",
-    nameWithOwner: "example/slow",
-    url: "https://github.com/example/slow",
-    sshUrl: "git@github.com:example/slow.git",
-  });
-  const lookup = Promise.withResolvers<typeof repository>();
-  scopes.lookupRepository
-    .mockReset()
-    .mockReturnValueOnce(lookup.promise)
-    .mockReturnValueOnce(Promise.withResolvers<typeof repository>().promise);
-  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
-  await act(() => openCommandPalette({ open: "add-project" }));
-  await page.getByRole("option", { name: /^GitHub repository/ }).click();
-  const input = page.getByRole("combobox");
-  await input.fill("example/slow");
-  await userEvent.keyboard("{Enter}");
-  expect(scopes.lookupRepository).toHaveBeenCalledOnce();
-  await input.fill("example/corrected");
-
-  await act(async () => {
-    lookup.resolve(repository);
-    await lookup.promise;
-  });
-  expect(input.element()).toHaveValue("example/corrected");
-  await userEvent.keyboard("{Enter}");
-  expect(scopes.lookupRepository).toHaveBeenLastCalledWith(
-    expect.objectContaining({ input: { provider: "github", repository: "example/corrected" } }),
-  );
 });

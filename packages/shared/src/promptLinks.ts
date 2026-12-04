@@ -8,28 +8,18 @@ export interface PromptLinkRepository {
   readonly name: string;
 }
 
-export interface PromptLinkPullRequest extends PromptLinkRepository {
-  readonly number: number;
-}
-
 export interface LinkedPrompt {
   readonly text: string;
   readonly hiddenCharacters: number;
 }
 
-export type NewThreadLink =
-  | {
-      readonly kind: "new";
-      readonly prompt: LinkedPrompt;
-      readonly repository: PromptLinkRepository | null;
-      readonly provider: string | null;
-      readonly model: string | null;
-    }
-  | {
-      readonly kind: "pull-request";
-      readonly pullRequest: PromptLinkPullRequest;
-      readonly prompt: LinkedPrompt | null;
-    };
+export type NewThreadLink = {
+  readonly kind: "new";
+  readonly prompt: LinkedPrompt;
+  readonly repository: PromptLinkRepository | null;
+  readonly provider: string | null;
+  readonly model: string | null;
+};
 
 export type PromptLinkResult<T> =
   | { readonly ok: true; readonly value: T }
@@ -86,28 +76,9 @@ export function parsePromptLinkRepository(value: string): PromptLinkRepository |
   return match?.[1] && match[2] ? repositoryOf(match[1], match[2]) : null;
 }
 
-function parsePromptLinkPullRequest(value: string): PromptLinkPullRequest | null {
-  const trimmed = value.trim();
-  const match =
-    /^https?:\/\/(?:www\.)?github\.com\/([^/?#]+)\/([^/?#]+)\/pull\/(\d+)(?:[/?#].*)?$/i.exec(
-      trimmed,
-    ) ?? /^([^/\s#]+)\/([^/\s#]+)(?:\/|#)(\d+)$/.exec(trimmed);
-  if (!match?.[1] || !match[2] || !match[3]) return null;
-  const repository = repositoryOf(match[1], match[2]);
-  const number = Number(match[3]);
-  return repository && Number.isSafeInteger(number) && number > 0
-    ? { ...repository, number }
-    : null;
-}
-
-export function promptLinkPullRequestUrl(pullRequest: PromptLinkPullRequest): string {
-  return `https://github.com/${pullRequest.owner}/${pullRequest.name}/pull/${pullRequest.number}`;
-}
-
 export type PromptLinkError =
   | "prompt-too-long"
   | "prompt-only-hidden"
-  | "unreadable-pull-request"
   | "missing-prompt"
   | "unreadable-repository";
 
@@ -117,8 +88,6 @@ function englishPromptLinkError(error: PromptLinkError): string {
       return `This prompt is longer than ${PROMPT_LINK_MAX_PROMPT_LENGTH.toLocaleString("en-US")} characters, so MX Code did not open it.`;
     case "prompt-only-hidden":
       return "This prompt had only hidden characters, so it may be malicious. MX Code did not open it.";
-    case "unreadable-pull-request":
-      return "This link names a pull request MX Code cannot read.";
     case "missing-prompt":
       return "This link has no prompt.";
     case "unreadable-repository":
@@ -151,14 +120,6 @@ export function parseNewThreadLink(
   const params = new URLSearchParams(search);
   const prompt = readPrompt(params, describe);
   if (!prompt.ok) return prompt;
-  const pr = params.get("pr");
-  if (pr !== null) {
-    const pullRequest = parsePromptLinkPullRequest(pr);
-    if (pullRequest === null) {
-      return { ok: false, error: describe("unreadable-pull-request") };
-    }
-    return { ok: true, value: { kind: "pull-request", pullRequest, prompt: prompt.value } };
-  }
   if (prompt.value === null) return { ok: false, error: describe("missing-prompt") };
   const repo = params.get("repo");
   const repository = repo === null ? null : parsePromptLinkRepository(repo);
@@ -186,7 +147,7 @@ export function parseThreadLinkPrompt(
 
 export function withoutPromptLinkParams(search: string): string {
   const params = new URLSearchParams(search);
-  for (const key of ["prompt", "repo", "pr", "provider", "model"]) params.delete(key);
+  for (const key of ["prompt", "repo", "provider", "model"]) params.delete(key);
   const rest = params.toString();
   return rest ? `?${rest}` : "";
 }

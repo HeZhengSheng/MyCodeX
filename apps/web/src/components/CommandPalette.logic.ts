@@ -14,21 +14,12 @@ import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search
 import type { CommandPaletteLinkedThreads } from "../commandPaletteBus";
 import type { DraftId } from "../composerDraftStore";
 import {
-  addProjectRemoteSourceLabel,
-  addProjectRemoteSourcePathHint,
-  buildAddProjectRemoteSourceReadiness,
-  type AddProjectRemoteSource,
-  type AddProjectRemoteSourceReadiness,
-} from "@t3tools/client-runtime/operations/projects";
-import {
   type ScopedThreadRef,
   type EnvironmentId,
   type ProjectId,
   type EnvironmentMachineKind,
   type FilesystemBrowseEntry,
   type KeybindingCommand,
-  type SourceControlDiscoveryResult,
-  type SourceControlRepositoryInfo,
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/filesystem";
@@ -441,12 +432,7 @@ export type BuildThreadActionItemsThread = Pick<
   | "title"
   | "worktreePath"
 > &
-  Partial<
-    Pick<
-      SidebarThreadSummary,
-      "pullRequests" | "linkedPullRequest" | "branchPullRequest" | "opens" | "latestUserMessageAt"
-    >
-  > & {
+  Partial<Pick<SidebarThreadSummary, "opens" | "latestUserMessageAt">> & {
     updatedAt: string;
   };
 
@@ -885,14 +871,13 @@ export type AddProjectCloneFlow =
   | {
       readonly step: "repository";
       readonly environmentId: EnvironmentId;
-      readonly source: AddProjectRemoteSource;
+      readonly source: "url";
     }
   | {
       readonly step: "confirm";
       readonly environmentId: EnvironmentId;
-      readonly source: AddProjectRemoteSource;
+      readonly source: "url";
       readonly repositoryInput: string;
-      readonly repository: SourceControlRepositoryInfo | null;
       readonly remoteUrl: string;
     };
 
@@ -900,24 +885,7 @@ export function remoteProjectInputPlaceholder(
   flow: AddProjectCloneFlow | null,
   resolve: MessageResolver = m,
 ): string | null {
-  if (!flow) return null;
-  if (flow.step === "confirm") return null;
-  if (flow.source === "url") {
-    return resolve(msg("Enter Git clone URL"));
-  }
-  return resolve(
-    msg("Enter {source} repository ({hint})", {
-      source: addProjectRemoteSourceLabel(flow.source, resolve),
-      hint: addProjectRemoteSourcePathHint(flow.source, resolve),
-    }),
-  );
-}
-
-export function buildPaletteRemoteSourceReadiness(
-  discovery: SourceControlDiscoveryResult | null,
-  resolve: MessageResolver = m,
-): AddProjectRemoteSourceReadiness {
-  return buildAddProjectRemoteSourceReadiness(discovery, resolve);
+  return flow?.step === "repository" ? resolve(msg("Enter Git clone URL")) : null;
 }
 
 export function errorMessage(error: unknown, resolve: MessageResolver = m): string {

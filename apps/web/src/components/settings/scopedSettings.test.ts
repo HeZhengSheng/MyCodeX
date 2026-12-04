@@ -328,8 +328,8 @@ describe("scoped settings writes", () => {
     it("reports a dropped toggle", async () => {
       expect(
         await outcome(
-          planScopedSettingsPatch(all, environments, { reviewGuidesEnabled: true }),
-          upgradedLaptop({ reviewGuidesEnabled: true }),
+          planScopedSettingsPatch(all, environments, { enableAgentDeviceAccess: true }),
+          upgradedLaptop({ enableAgentDeviceAccess: true }),
         ),
       ).toEqual({ saved: [laptop.label], failed: unsupported });
     });
@@ -337,8 +337,8 @@ describe("scoped settings writes", () => {
     it("reports dropped text but accepts the server trimming it", async () => {
       expect(
         await outcome(
-          planScopedSettingsPatch(all, environments, { reviewGuideInstructions: " Read tests " }),
-          upgradedLaptop({ reviewGuideInstructions: "Read tests" }),
+          planScopedSettingsPatch(all, environments, { branchNameInstructions: " Read tests " }),
+          upgradedLaptop({ branchNameInstructions: "Read tests" }),
         ),
       ).toEqual({ saved: [laptop.label], failed: unsupported });
     });
@@ -358,7 +358,7 @@ describe("scoped settings writes", () => {
     it("accepts a write that matches what the environment already had", async () => {
       expect(
         await outcome(
-          planScopedSettingsPatch(all, environments, { reviewGuidesEnabled: false }),
+          planScopedSettingsPatch(all, environments, { enableAgentDeviceAccess: false }),
           upgradedLaptop({}),
         ),
       ).toEqual({ saved: [laptop.label, server.label], failed: [] });
@@ -648,12 +648,12 @@ describe("scoped settings writes", () => {
         save((current) => planScopedSettingsPatch(checkout, current, { defaultAutoPull: true })),
         save((current) => planScopedSettingsClear(checkout, current, ["enableAgentBrowserAccess"])),
         save((current) =>
-          planScopedSettingsPatch(checkout, current, { removeAgentCreditsOnMerge: true }),
+          planScopedSettingsPatch(checkout, current, { enableAgentDeviceAccess: true }),
         ),
       ]);
       expect(host.stored().projectSettingsOverrides[projectId]).toEqual({
         defaultAutoPull: true,
-        removeAgentCreditsOnMerge: true,
+        enableAgentDeviceAccess: true,
       });
       // The first save's push arrives late, after the newer saves have finished.
       copy = (await host.persistServer.mock.results[0]!.value).value;
@@ -662,7 +662,7 @@ describe("scoped settings writes", () => {
       );
       expect(host.stored().projectSettingsOverrides[projectId]).toEqual({
         defaultAutoPull: true,
-        removeAgentCreditsOnMerge: true,
+        enableAgentDeviceAccess: true,
         defaultThreadEnvMode: "worktree",
       });
     });
@@ -701,14 +701,14 @@ describe("scoped settings writes", () => {
           }
           return response;
         });
-        await edit({ removeAgentCreditsOnMerge: true });
+        await edit({ enableAgentDeviceAccess: true });
         await edit({ defaultThreadEnvMode: "worktree" });
         expect(host.stored().projectSettingsOverrides[projectId]).toEqual(
           push === "remote"
             ? { enableAgentBrowserAccess: false, defaultThreadEnvMode: "worktree" }
             : {
                 defaultAutoPull: true,
-                removeAgentCreditsOnMerge: true,
+                enableAgentDeviceAccess: true,
                 defaultThreadEnvMode: "worktree",
               },
         );
@@ -738,10 +738,10 @@ describe("scoped settings writes", () => {
         },
       });
       copy = host.stored();
-      await edit({ removeAgentCreditsOnMerge: true });
+      await edit({ enableAgentDeviceAccess: true });
       expect(host.stored().projectSettingsOverrides[projectId]).toEqual({
         enableAgentBrowserAccess: false,
-        removeAgentCreditsOnMerge: true,
+        enableAgentDeviceAccess: true,
       });
     });
   });
@@ -914,7 +914,6 @@ describe("partial object patches at project scope", () => {
           sourceControlWritingStyle: {
             mode: "custom" as const,
             customInstructions: "Keep it short.",
-            followChangeRequestTemplates: false,
           },
         },
       },
@@ -946,7 +945,6 @@ describe("partial object patches at project scope", () => {
           sourceControlWritingStyle: {
             mode: "custom",
             customInstructions: "Be terse.",
-            followChangeRequestTemplates: false,
           },
         },
       },
@@ -986,7 +984,6 @@ describe("model selection patches at project scope", () => {
         [projectId]: {
           defaultModelSelection: saved,
           sourceControlWriterModelSelection: saved,
-          reviewGuideModelSelection: saved,
           textGenerationModelSelection: saved,
         },
       },
@@ -998,13 +995,11 @@ describe("model selection patches at project scope", () => {
     const plan = planScopedSettingsPatch(checkout, [customized], {
       defaultModelSelection: { instanceId: claude, model: "claude-opus-4-8" },
       sourceControlWriterModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
-      reviewGuideModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
       textGenerationModelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
     });
     expect(plan.serverWrites[0]?.patch.projectSettingsOverrides?.[projectId]).toEqual({
       defaultModelSelection: { instanceId: claude, model: "claude-opus-4-8" },
       sourceControlWriterModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
-      reviewGuideModelSelection: { instanceId: codex, model: "gpt-5.6-mini" },
       textGenerationModelSelection: { instanceId: claude, model: "claude-sonnet-4-6" },
     });
   });

@@ -24,7 +24,6 @@ import * as ProjectEnrichment from "../project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
-import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as WorkspaceEntries from "../workspace/WorkspaceEntries.ts";
 import * as CheckpointCapture from "./CheckpointCaptureService.ts";
@@ -32,10 +31,6 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as RunFinalization from "./RunFinalizationService.ts";
 
 // Without a project the observer never touches enrichment, so its methods stay unimplemented.
-const layerNoProject = Layer.mergeAll(
-  Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
-  Layer.mock(ProjectEnrichment.ProjectEnrichmentService)({}),
-);
 
 const finalizationLayer = (
   scopeId: CheckpointScopeId,
@@ -91,7 +86,6 @@ const finalizationLayer = (
         }),
         Layer.succeed(RunFinalization.RunFinalizationObserver, {
           refresh,
-          refreshAfterTurn: () => Effect.void,
           refreshRepositories: ({ cwds }) =>
             Effect.sync(() => {
               steps.push(`repositories:${cwds.join(",")}`);
@@ -149,189 +143,6 @@ it.effect("completes finalization without waiting for the display refresh", () =
   }).pipe(Effect.provide(layer));
 });
 
-it.effect.each(
-  (
-    [
-      {
-        label: "discovers a new PR for the completed run's branch",
-        branch: "feature",
-        checkedOut: "feature",
-        activeRun: null,
-        expected: ["/repo"],
-      },
-      {
-        label: "leaves the default branch's PR cache alone",
-        branch: "main",
-        checkedOut: "main",
-        activeRun: null,
-        expected: [],
-      },
-      {
-        label: "does not refresh another thread's checkout",
-        branch: "feature",
-        checkedOut: "other",
-        activeRun: null,
-        expected: [],
-      },
-      {
-        label: "does not refresh during a newer active run",
-        branch: "feature",
-        checkedOut: "feature",
-        activeRun: "newer-run",
-        expected: [],
-      },
-    ] as const
-  ).map((scenario) => [scenario.label, scenario] as const),
-)("%s", ([, scenario]) => {
-  const refreshed: string[] = [];
-  const lookedUp = Deferred.makeUnsafe<void>();
-  const threadId = ThreadId.make("thread-pr-refresh");
-  const runId = RunId.make("completed-run");
-  const layer = RunFinalization.layerObserver.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        layerNoProject,
-        Layer.mock(WorkspaceEntries.WorkspaceEntries)({ refresh: () => Effect.void }),
-        Layer.mock(PullRequestService.PullRequestService)({
-          refreshAfterTurn: () => Effect.void,
-        }),
-        Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
-          refreshLocalStatus: () =>
-            Effect.succeed({
-              isRepo: true,
-              hasPrimaryRemote: true,
-              isDefaultRef: scenario.checkedOut === "main",
-              refName: scenario.checkedOut,
-              hasWorkingTreeChanges: false,
-              workingTree: { files: [], insertions: 0, deletions: 0 },
-            }),
-          refreshStatus: () =>
-            Effect.die("turn completion must preserve known PRs and lookup backoff"),
-          // Requested synchronously by refresh; the lookup itself runs in the background.
-          refreshPullRequestStatus: (cwd) => {
-            refreshed.push(cwd);
-            return Deferred.succeed(lookedUp, undefined).pipe(Effect.as(null));
-          },
-        }),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getThreadShell: () =>
-            Effect.succeed({
-              id: threadId,
-              branch: scenario.branch,
-              activeRunId: scenario.activeRun === null ? null : RunId.make(scenario.activeRun),
-            } as OrchestrationV2ThreadShell),
-        }),
-      ),
-    ),
-  );
-  return Effect.gen(function* () {
-    const observer = yield* RunFinalization.RunFinalizationObserver;
-    yield* observer.refresh({ cwd: "/repo", threadId, runId });
-    if (scenario.expected.length > 0) yield* Deferred.await(lookedUp);
-    assert.deepEqual(refreshed, [...scenario.expected]);
-  }).pipe(Effect.provide(layer));
-});
-
-it.effect("returns from the post-turn refresh without waiting for the PR lookup", () => {
-  const threadId = ThreadId.make("thread-slow-forge");
-  const runId = RunId.make("completed-run");
-  const layer = RunFinalization.layerObserver.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        layerNoProject,
-        Layer.mock(WorkspaceEntries.WorkspaceEntries)({ refresh: () => Effect.void }),
-        Layer.mock(PullRequestService.PullRequestService)({
-          refreshAfterTurn: () => Effect.void,
-        }),
-        Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
-          refreshLocalStatus: () =>
-            Effect.succeed({
-              isRepo: true,
-              hasPrimaryRemote: true,
-              isDefaultRef: false,
-              refName: "feature",
-              hasWorkingTreeChanges: false,
-              workingTree: { files: [], insertions: 0, deletions: 0 },
-            }),
-          refreshPullRequestStatus: () => Effect.never,
-        }),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getThreadShell: () =>
-            Effect.succeed({
-              id: threadId,
-              branch: "feature",
-              activeRunId: null,
-            } as OrchestrationV2ThreadShell),
-        }),
-      ),
-    ),
-  );
-  return Effect.gen(function* () {
-    const observer = yield* RunFinalization.RunFinalizationObserver;
-    const refresh = yield* observer
-      .refresh({ cwd: "/repo", threadId, runId })
-      .pipe(Effect.timeoutOption("1 minute"), Effect.forkChild({ startImmediately: true }));
-    yield* TestClock.adjust("1 minute");
-    const result = yield* Fiber.join(refresh);
-    assert.isTrue(
-      Option.isSome(result),
-      "turn finalization waited on the forge PR lookup, blocking the thread's next turn",
-    );
-  }).pipe(Effect.provide(layer));
-});
-
-it.effect("replaces a still-running PR lookup when a newer turn finishes", () => {
-  const threadId = ThreadId.make("thread-back-to-back");
-  const runId = RunId.make("completed-run");
-  const firstInterrupted = Deferred.makeUnsafe<void>();
-  const secondLookedUp = Deferred.makeUnsafe<void>();
-  let lookups = 0;
-  const layer = RunFinalization.layerObserver.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        layerNoProject,
-        Layer.mock(WorkspaceEntries.WorkspaceEntries)({ refresh: () => Effect.void }),
-        Layer.mock(PullRequestService.PullRequestService)({
-          refreshAfterTurn: () => Effect.void,
-        }),
-        Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
-          refreshLocalStatus: () =>
-            Effect.succeed({
-              isRepo: true,
-              hasPrimaryRemote: true,
-              isDefaultRef: false,
-              refName: "feature",
-              hasWorkingTreeChanges: false,
-              workingTree: { files: [], insertions: 0, deletions: 0 },
-            }),
-          refreshPullRequestStatus: () =>
-            ++lookups === 1
-              ? Effect.never.pipe(
-                  Effect.onInterrupt(() => Deferred.succeed(firstInterrupted, undefined)),
-                )
-              : Deferred.succeed(secondLookedUp, undefined).pipe(Effect.as(null)),
-        }),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getThreadShell: () =>
-            Effect.succeed({
-              id: threadId,
-              branch: "feature",
-              activeRunId: null,
-            } as OrchestrationV2ThreadShell),
-        }),
-      ),
-    ),
-  );
-  return Effect.gen(function* () {
-    const observer = yield* RunFinalization.RunFinalizationObserver;
-    yield* observer.refresh({ cwd: "/repo", threadId, runId });
-    yield* observer.refresh({ cwd: "/repo", threadId, runId });
-    yield* Deferred.await(firstInterrupted);
-    yield* Deferred.await(secondLookedUp);
-    assert.strictEqual(lookups, 2);
-  }).pipe(Effect.provide(layer));
-});
-
 const identityProjectId = ProjectId.make("project-identity-refresh");
 const identityThreadId = ThreadId.make("thread-identity-refresh");
 const identityRunId = RunId.make("completed-run");
@@ -355,7 +166,6 @@ const layerIdentityRefresh = <R>(
           ),
         ),
         Layer.mock(WorkspaceEntries.WorkspaceEntries)({ refresh: () => Effect.void }),
-        Layer.mock(PullRequestService.PullRequestService)({ refreshAfterTurn: () => Effect.void }),
         Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
           refreshLocalStatus: () =>
             Effect.succeed({

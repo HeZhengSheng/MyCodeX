@@ -111,15 +111,11 @@ describe("RightPanelTabs", () => {
           onAddTerminal={noop}
           onAddDiff={noop}
           onAddFiles={noop}
-          onAddPullRequest={noop}
-          onAddPullRequests={noop}
           onAddDevice={noop}
           browserAvailable={false}
           terminalAvailable
           diffAvailable={false}
           filesAvailable={false}
-          pullRequestAvailable={false}
-          pullRequestsAvailable={false}
           deviceAvailable={false}
         >
           {null}
@@ -185,15 +181,11 @@ function panel(activeSurface: RightPanelSurface) {
     onAddTerminal: noop,
     onAddDiff: noop,
     onAddFiles: noop,
-    onAddPullRequest: noop,
-    onAddPullRequests: noop,
     onAddDevice: noop,
     browserAvailable: true,
     terminalAvailable: true,
     diffAvailable: true,
     filesAvailable: true,
-    pullRequestAvailable: true,
-    pullRequestsAvailable: true,
     deviceAvailable: true,
     children: (
       <div data-testid="surface-content">
@@ -211,13 +203,13 @@ function panel(activeSurface: RightPanelSurface) {
 
 it("drags a Shift-clicked range and closes it from a selected tab's menu", async () => {
   const files: RightPanelSurface = { id: "files", kind: "files" };
-  const linkedItems: RightPanelSurface = { id: "pull-requests", kind: "pull-requests" };
+  const device: RightPanelSurface = { id: "device", kind: "device" };
   const onMoveSurfaces = vi.fn();
   const onCloseSelectedSurfaces = vi.fn();
   await using screen = await render(
     <RightPanelTabs
       {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
-      surfaces={[DIFF_SURFACE, files, linkedItems]}
+      surfaces={[DIFF_SURFACE, files, device]}
       onMoveSurfaces={onMoveSurfaces}
       onCloseSelectedSurfaces={onCloseSelectedSurfaces}
     >
@@ -226,9 +218,9 @@ it("drags a Shift-clicked range and closes it from a selected tab's menu", async
   );
   const diffTab = screen.getByRole("button", { name: "Diff", exact: true });
   const filesTab = screen.getByRole("button", { name: "Files", exact: true });
-  const linkedItemsTab = screen.getByRole("button", { name: "Linked items", exact: true });
+  const deviceTab = screen.getByRole("button", { name: "Device", exact: true });
 
-  await userEvent.click(linkedItemsTab, { modifiers: ["Shift"] });
+  await userEvent.click(deviceTab, { modifiers: ["Shift"] });
   await expect.element(filesTab).toHaveAttribute("aria-pressed", "true");
   await userEvent.keyboard("{Escape}");
   await expect.element(filesTab).toHaveAttribute("aria-pressed", "false");
@@ -236,13 +228,13 @@ it("drags a Shift-clicked range and closes it from a selected tab's menu", async
   await userEvent.click(filesTab, { modifiers: ["Shift"] });
   await expect.element(diffTab).toHaveAttribute("aria-pressed", "true");
   await expect.element(filesTab).toHaveAttribute("aria-pressed", "true");
-  await expect.element(linkedItemsTab).toHaveAttribute("aria-pressed", "false");
+  await expect.element(deviceTab).toHaveAttribute("aria-pressed", "false");
 
   await userEvent.hover(filesTab);
   await commands.pointerDown();
   try {
     await userEvent.hover(filesTab, { position: { x: 1, y: 5 } });
-    await userEvent.hover(linkedItemsTab, { force: true });
+    await userEvent.hover(deviceTab, { force: true });
     await vi.waitFor(() => {
       const dragged = getComputedStyle(filesTab.element().closest("[data-selected-tab]")!);
       const peer = getComputedStyle(diffTab.element().closest("[data-selected-tab]")!);
@@ -252,7 +244,7 @@ it("drags a Shift-clicked range and closes it from a selected tab's menu", async
   } finally {
     await commands.pointerUp();
   }
-  expect(onMoveSurfaces).toHaveBeenCalledExactlyOnceWith(["diff", "files"], "pull-requests");
+  expect(onMoveSurfaces).toHaveBeenCalledExactlyOnceWith(["diff", "files"], "device");
 
   await userEvent.click(diffTab, { button: "right" });
   await userEvent.click(page.getByRole("menuitem", { name: "Close selected tabs" }));
@@ -379,8 +371,6 @@ describe("add surface launcher", () => {
         terminalAvailable={false}
         diffAvailable={false}
         filesAvailable={false}
-        pullRequestAvailable={false}
-        pullRequestsAvailable={false}
         deviceAvailable={false}
         onAddSideChat={() => {}}
         sideChatAvailable={sideChatAvailable}

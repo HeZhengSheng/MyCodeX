@@ -12,9 +12,13 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { checkOptions } from "./options.ts";
-import { type StepReferences, stepReferences } from "./runReferences.ts";
+import {
+  type StepReferences,
+  stepReferences,
+  type SubjectInput,
+  subjectReference,
+} from "./runReferences.ts";
 import type { WorkflowDefinition } from "./workflow.ts";
-import { type SubjectInput, subjectReference, WorkflowForge } from "./WorkflowForge.ts";
 import type { WorkflowError, WorkflowInputError } from "./Workflows.ts";
 import {
   prefixUpperBound,
@@ -124,7 +128,7 @@ export class Runs extends Context.Service<
   }
 >()("t3/workflows/stepServices/Runs") {}
 
-export type InStep = KeyValues | Signals | Runs | WorkflowForge | StepReferences;
+export type InStep = KeyValues | Signals | Runs | StepReferences;
 
 /**
  * What a step needs of the engine, which exists only once the engine does, while the workflows
@@ -214,21 +218,18 @@ const engineOf = (link: EngineLink["Service"]) =>
 
 /**
  * The services for the step `name` of `runId`. Each signal it sends is the two, where it goes,
- * and how many it sent there before, so a retry that sends the same again is not new. What it
- * touches through the forge is kept against it.
+ * and how many it sent there before, so a retry that sends the same again is not new.
  */
 export const forStep = (
   store: WorkflowStore["Service"],
   keyValues: KeyValues["Service"],
   link: EngineLink["Service"],
-  forge: WorkflowForge["Service"],
   runId: string,
   name: string,
 ): Context.Context<InStep> => {
   const owner = `${runId}/${name}`;
   const sent = new Map<string, number>();
   return Context.make(KeyValues, keyValues).pipe(
-    Context.add(WorkflowForge, forge),
     Context.merge(stepReferences(store, runId, name)),
     Context.add(
       Signals,
@@ -520,7 +521,6 @@ export const runs = (filter?: {
     const about =
       filter?.subject === undefined ? undefined : subjectReference("runs' subject", filter.subject);
     return all.list({
-      // A web address also names an issue or pull request, which are kept under their own kind.
       subject:
         about === undefined
           ? undefined

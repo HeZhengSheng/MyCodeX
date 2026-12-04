@@ -16,7 +16,7 @@ import {
   type WorkflowPaneTab,
 } from "./workflowPane.logic";
 import {
-  useOpenReferencePage,
+  createOpenReferencePage,
   WorkflowReferenceMark,
   WorkflowReferencePanel,
 } from "./WorkflowReferences";
@@ -48,7 +48,7 @@ export default function WorkflowPane({
     runId === null ? null : serverEnvironment.workflowRun({ environmentId, input: { runId } }),
   );
   const openThreadPage = useOpenThreadPage();
-  const openReferencePage = useOpenReferencePage(environmentId);
+  const openReferencePage = createOpenReferencePage(environmentId);
   const tabs = state.pane ?? [];
   const activeIndex = activeWorkflowPaneIndex(state);
   const active = tabs[activeIndex];

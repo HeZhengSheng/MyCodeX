@@ -40,7 +40,6 @@ import {
   type VcsStatusResult,
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
-import { isMissingExecutable } from "@t3tools/source-control-core/server/discovery";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import {
@@ -95,7 +94,6 @@ export class GitNothingToCommitError extends Schema.TaggedError<GitNothingToComm
 
 export interface GitStatusDetails {
   isRepo: boolean;
-  sourceControlProvider?: VcsStatusResult["sourceControlProvider"];
   hasOriginRemote: boolean;
   isDefaultBranch: boolean;
   branch: string | null;
@@ -756,7 +754,17 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       allowNonZeroExit: true,
       timeoutMs: 5_000,
       maxOutputBytes,
-    }).pipe(Effect.catchIf(isMissingExecutable, () => Effect.succeed(null)));
+    }).pipe(
+      Effect.catchIf(
+        (cause) =>
+          cause._tag === "VcsProcessSpawnError" &&
+          typeof cause.cause === "object" &&
+          cause.cause !== null &&
+          "_tag" in cause.cause &&
+          cause.cause._tag === "NotFound",
+        () => Effect.succeed(null),
+      ),
+    );
     if (result === null) return null;
     if (result.exitCode === 0) return result.stdout;
     // Git before 2.38 answers "false" for a bare repo, then fails on --show-toplevel.

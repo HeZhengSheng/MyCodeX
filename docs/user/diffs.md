@@ -28,11 +28,10 @@ Select lines in any diff or workspace file to leave a review comment. Comments a
 
 ## Diff settings
 
-Configure defaults in **Settings → Diffs & pull requests**:
+Configure defaults in **Settings → Diffs**:
 
 - **Diff layout**: Unified (stacked) or split (side-by-side).
 - **Diff colors**: Standard or colorblind-friendly palettes.
 - **Hide whitespace changes**: Ignore whitespace-only edits.
 - **Default diff file state**: Expanded or collapsed by default.
-- **Open pull requests and changes panels proactively**: Automatically open relevant panels when turns finish.
-- **Open pull requests in MX Code**: Open PR and local commit links inside MX Code instead of an external browser (`Cmd/Ctrl+Click` always opens in your external browser).
+- **Open Changes proactively**: Automatically open relevant panels when turns finish.

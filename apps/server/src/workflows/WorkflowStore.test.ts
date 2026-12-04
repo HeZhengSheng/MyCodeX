@@ -237,24 +237,24 @@ it.effect("a run's subject learns its title and address from whatever touches it
         idempotencyKey: "k",
         input: null,
       });
-      const issue = { kind: "issue", key: "i1", address: { scope: "me/app", key: "1" } };
+      const item = { kind: "url", key: "i1", address: { url: "https://x/1" } };
       const subject = Effect.map(store.run("r1"), (run) =>
         run?.subject_json == null ? null : WorkflowStore.subjectOf(run.subject_json),
       );
-      yield* store.runSubject("r1", { ...issue, title: "" });
+      yield* store.runSubject("r1", { ...item, title: "" });
       // Another thing the run touches is not its subject, and leaves it alone.
-      yield* store.referenceNoted("r1", "read", { ...issue, key: "i2", title: "Other" });
-      assert.deepStrictEqual(yield* subject, { ...issue, title: "", url: null });
-      yield* store.referenceNoted("r1", "read", { ...issue, title: "Crash", url: "https://x/1" });
-      assert.deepStrictEqual(yield* subject, { ...issue, title: "Crash", url: "https://x/1" });
+      yield* store.referenceNoted("r1", "read", { ...item, key: "i2", title: "Other" });
+      assert.deepStrictEqual(yield* subject, { ...item, title: "", url: null });
+      yield* store.referenceNoted("r1", "read", { ...item, title: "Crash", url: "https://x/1" });
+      assert.deepStrictEqual(yield* subject, { ...item, title: "Crash", url: "https://x/1" });
       assert.deepStrictEqual(
         (yield* store.runsWhere({ subject: "https://x/1" })).map((row) => row.run_id),
         ["r1"],
       );
       // A touch that knows no title keeps the one known, and so does saying the subject again.
-      yield* store.referenceNoted("r1", "look", { ...issue, title: "" });
-      yield* store.runSubject("r1", { ...issue, title: "" });
-      assert.deepStrictEqual(yield* subject, { ...issue, title: "Crash", url: "https://x/1" });
+      yield* store.referenceNoted("r1", "look", { ...item, title: "" });
+      yield* store.runSubject("r1", { ...item, title: "" });
+      assert.deepStrictEqual(yield* subject, { ...item, title: "Crash", url: "https://x/1" });
     }),
   ),
 );

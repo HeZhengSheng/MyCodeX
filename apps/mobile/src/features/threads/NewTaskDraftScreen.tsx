@@ -583,7 +583,6 @@ export function NewTaskDraftScreen(props: {
       branchName: selectedBranchName,
       startFromOrigin: flow.startFromOrigin,
       workspaceMode: flow.workspaceMode,
-      pullRequestReference: flow.pullRequestReference,
     },
     m,
   );

@@ -16,7 +16,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { MessageSquareIcon } from "lucide-react";
-import { createContext, use, useState } from "react";
+import { createContext, useState } from "react";
 import { useGT, useMessages } from "gt-react";
 
 import {
@@ -41,11 +41,7 @@ import type { SidebarThreadSummary } from "../types";
 import { buildThreadActionItems, ITEM_ICON_CLASS } from "./CommandPalette.logic";
 import { useEnvironmentLookups, useProjectLookups } from "./CommandPaletteLookups";
 import { ThreadCommandSubtitle } from "./ThreadCommandSubtitle";
-import {
-  ThreadRowLeadingStatus,
-  ThreadRowTrailingStatus,
-  ThreadSearchPullRequestNumber,
-} from "./ThreadStatusIndicators";
+import { ThreadRowLeadingStatus, ThreadRowTrailingStatus } from "./ThreadStatusIndicators";
 
 function useProviderEntryByEnvironmentAndInstanceId() {
   const { environments } = useEnvironments();
@@ -74,16 +70,6 @@ function useProviderEntryByEnvironmentAndInstanceId() {
  * only the number, not every thread row.
  */
 export const CommandPaletteThreadQueryContext = createContext("");
-
-function PaletteThreadPullRequestNumber({ thread }: { thread: SidebarThreadSummary }) {
-  return (
-    <ThreadSearchPullRequestNumber
-      thread={thread}
-      query={use(CommandPaletteThreadQueryContext)}
-      settled={thread.settledOverride === "settled"}
-    />
-  );
-}
 
 function useConnectedThreadSearch(query: string) {
   const { environments } = useEnvironments();
@@ -143,7 +129,6 @@ function useThreadActionItems(input: {
       renderLeadingContent: (thread) => <ThreadRowLeadingStatus thread={thread} />,
       renderTrailingContent: (thread) => (
         <>
-          <PaletteThreadPullRequestNumber thread={thread} />
           <ThreadRowTrailingStatus thread={thread} />
         </>
       ),

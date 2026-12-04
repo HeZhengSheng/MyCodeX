@@ -3,10 +3,6 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./pull-request-diff-fold": {
-      "types": "./src/pullRequestDiffFold.ts",
-      "default": "./src/pullRequestDiffFold.ts"
-    },
     "./assembly-highlighting": {
       "types": "./src/assemblyHighlighting.ts",
       "default": "./src/assemblyHighlighting.ts"
@@ -34,10 +30,6 @@
     "./thread-row-layout": {
       "types": "./src/threadRowLayout.ts",
       "default": "./src/threadRowLayout.ts"
-    },
-    "./saved-views": {
-      "types": "./src/savedViews.ts",
-      "default": "./src/savedViews.ts"
     },
     "./composerThreadItems": {
       "types": "./src/composerThreadItems.ts",
@@ -271,10 +263,6 @@
       "types": "./src/state/filesystem.ts",
       "default": "./src/state/filesystem.ts"
     },
-    "./state/git": {
-      "types": "./src/state/git.ts",
-      "default": "./src/state/git.ts"
-    },
     "./state/command-output": {
       "types": "./src/state/commandOutput.ts",
       "default": "./src/state/commandOutput.ts"
@@ -347,14 +335,6 @@
       "types": "./src/state/providerInstanceDisplay.ts",
       "default": "./src/state/providerInstanceDisplay.ts"
     },
-    "./state/issues": {
-      "types": "./src/state/issues.ts",
-      "default": "./src/state/issues.ts"
-    },
-    "./state/pull-requests": {
-      "types": "./src/state/pullRequests.ts",
-      "default": "./src/state/pullRequests.ts"
-    },
     "./state/project-grouping": {
       "types": "./src/state/projectGrouping.ts",
       "default": "./src/state/projectGrouping.ts"
@@ -402,10 +382,6 @@
     "./state/shell": {
       "types": "./src/state/shell.ts",
       "default": "./src/state/shell.ts"
-    },
-    "./state/issue-trackers": {
-      "types": "./src/state/issueTrackers.ts",
-      "default": "./src/state/issueTrackers.ts"
     },
     "./state/source-control": {
       "types": "./src/state/sourceControl.ts",
@@ -531,29 +507,13 @@
       "types": "./src/work-log/scrollAnchor.ts",
       "default": "./src/work-log/scrollAnchor.ts"
     },
-    "./pull-request-link-input": {
-      "types": "./src/pullRequestLinkInput.ts",
-      "default": "./src/pullRequestLinkInput.ts"
-    },
-    "./change-request-links": {
-      "types": "./src/changeRequestLinks.ts",
-      "default": "./src/changeRequestLinks.ts"
-    },
-    "./thread-pull-requests": {
-      "types": "./src/threadPullRequests.ts",
-      "default": "./src/threadPullRequests.ts"
+    "./commit-links": {
+      "types": "./src/commitLinks.ts",
+      "default": "./src/commitLinks.ts"
     },
     "./thread-reference": {
       "types": "./src/threadReference.ts",
       "default": "./src/threadReference.ts"
-    },
-    "./pull-request-project-filter": {
-      "types": "./src/pullRequestProjectFilter.ts",
-      "default": "./src/pullRequestProjectFilter.ts"
-    },
-    "./thread-pull-request-compatibility": {
-      "types": "./src/threadPullRequestCompatibility.ts",
-      "default": "./src/threadPullRequestCompatibility.ts"
     },
     "./file-preview": {
       "types": "./src/filePreview.ts",
@@ -603,69 +563,17 @@
       "types": "./src/state/mcpApps.ts",
       "default": "./src/state/mcpApps.ts"
     },
-    "./source-control-clients": {
-      "types": "./src/sourceControlClients.ts",
-      "default": "./src/sourceControlClients.ts"
-    },
-    "./review-guide-tour": {
-      "types": "./src/reviewGuideTour.ts",
-      "default": "./src/reviewGuideTour.ts"
-    },
     "./state/query-persistence": {
       "types": "./src/state/queryPersistence.ts",
       "default": "./src/state/queryPersistence.ts"
     },
-    "./pull-request-markdown": {
-      "types": "./src/pullRequestMarkdown.ts",
-      "default": "./src/pullRequestMarkdown.ts"
-    },
-    "./pull-request-checks": {
-      "types": "./src/pullRequestChecks.ts",
-      "default": "./src/pullRequestChecks.ts"
-    },
-    "./pull-request-editing": {
-      "types": "./src/pullRequestEditing.ts",
-      "default": "./src/pullRequestEditing.ts"
-    },
-    "./pull-request-reactions": {
-      "types": "./src/pullRequestReactions.ts",
-      "default": "./src/pullRequestReactions.ts"
-    },
-    "./pull-request-reply": {
-      "types": "./src/pullRequestReply.ts",
-      "default": "./src/pullRequestReply.ts"
-    },
-    "./issue-presentation": {
-      "types": "./src/issuePresentation.ts",
-      "default": "./src/issuePresentation.ts"
-    },
-    "./issue-list": {
-      "types": "./src/issueList.ts",
-      "default": "./src/issueList.ts"
-    },
-    "./pull-request-query": {
-      "types": "./src/pullRequestQuery.ts",
-      "default": "./src/pullRequestQuery.ts"
+    "./github-emoji": {
+      "types": "./src/githubEmoji.ts",
+      "default": "./src/githubEmoji.ts"
     },
     "./model-traits": {
       "types": "./src/modelTraits.ts",
       "default": "./src/modelTraits.ts"
-    },
-    "./pull-request-reviewers": {
-      "types": "./src/pullRequestReviewers.ts",
-      "default": "./src/pullRequestReviewers.ts"
-    },
-    "./issue-links": {
-      "types": "./src/issueLinks.ts",
-      "default": "./src/issueLinks.ts"
-    },
-    "./issue-selection": {
-      "types": "./src/issueSelection.ts",
-      "default": "./src/issueSelection.ts"
-    },
-    "./pull-request-selection": {
-      "types": "./src/pullRequestSelection.ts",
-      "default": "./src/pullRequestSelection.ts"
     },
     "./provider-clients": {
       "types": "./src/providerClients.ts",
@@ -674,10 +582,6 @@
     "./provider-instance-ids": {
       "types": "./src/providerInstanceIds.ts",
       "default": "./src/providerInstanceIds.ts"
-    },
-    "./pull-request-references": {
-      "types": "./src/pullRequestReferences.ts",
-      "default": "./src/pullRequestReferences.ts"
     }
   },
   "scripts": {
@@ -687,7 +591,6 @@
   "dependencies": {
     "@pierre/diffs": "catalog:",
     "@t3tools/contracts": "workspace:*",
-    "@t3tools/issue-tracker-linear": "workspace:*",
     "@t3tools/provider-acp-registry": "workspace:*",
     "@t3tools/provider-core": "workspace:*",
     "@t3tools/provider-cursor": "workspace:*",
@@ -698,8 +601,6 @@
     "@t3tools/provider-pi": "workspace:*",
     "@t3tools/secret-provider-definitions": "workspace:*",
     "@t3tools/shared": "workspace:*",
-    "@t3tools/source-control-core": "workspace:*",
-    "@t3tools/source-control-definitions": "workspace:*",
     "@zip.js/zip.js": "2.25.0",
     "effect": "catalog:",
     "gt-i18n": "1.0.40",

@@ -1,5 +1,3 @@
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { changeRequestTermKind } from "../../../lib/changeRequestTerm";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { msg } from "gt-react-native";
 import type { ComponentProps } from "react";
@@ -37,7 +35,6 @@ export function statusSummary(
     readonly aheadCount?: number;
     readonly behindCount?: number;
     readonly pr?: { readonly state?: string; readonly number?: number } | null;
-    readonly sourceControlProvider?: { readonly kind: string } | null;
   } | null,
   resolve: MessageResolver,
 ): string {
@@ -77,19 +74,6 @@ export function statusSummary(
         msg("{count, plural, one {{count} behind} other {{count} behind}}", {
           count: gitStatus.behindCount,
         }),
-      ),
-    );
-  }
-  if (gitStatus.pr?.state === "open") {
-    const term = changeRequestTermKind(
-      sourceControlClients.get(gitStatus.sourceControlProvider?.kind).changeRequest,
-    );
-    parts.push(
-      resolve(
-        msg(
-          "{term, select, mr {MR #{number} open} cr {change request #{number} open} other {PR #{number} open}}",
-          { term, number: gitStatus.pr.number },
-        ),
       ),
     );
   }

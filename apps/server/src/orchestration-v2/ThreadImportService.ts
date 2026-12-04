@@ -151,8 +151,6 @@ const make = Effect.gen(function* () {
             branch: workspace === undefined ? (input.branch ?? null) : workspace.branch,
             worktreePath:
               workspace === undefined ? (input.worktreePath ?? null) : workspace.worktreePath,
-            linkedPullRequest: null,
-            branchPullRequest: null,
             activeProviderThreadId: null,
             historyOrigin: "v1_import",
             ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),

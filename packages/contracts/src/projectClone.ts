@@ -1,11 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { IsoDateTime, NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import {
-  SourceControlCloneProtocol,
-  SourceControlProviderKind,
-  SourceControlRepositoryInfo,
-} from "./sourceControl.ts";
+import { SourceControlCloneProtocol } from "./sourceControl.ts";
 
 export const PROJECT_CLONE_DETAIL_MAX_LENGTH = 200;
 export const PROJECT_CLONE_ERROR_MAX_LENGTH = 1000;
@@ -26,7 +22,6 @@ export const ProjectCloneSnapshot = Schema.Struct({
   projectId: ProjectId,
   remoteUrl: TrimmedNonEmptyString,
   destinationPath: TrimmedNonEmptyString,
-  repository: Schema.NullOr(SourceControlRepositoryInfo),
   phase: ProjectClonePhase,
   stage: ProjectCloneStage,
   percent: Schema.NullOr(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }))),
@@ -50,9 +45,7 @@ export const ProjectCloneStartInput = Schema.Struct({
   projectId: ProjectId,
   title: TrimmedNonEmptyString,
   createdAt: IsoDateTime,
-  provider: Schema.optional(SourceControlProviderKind),
-  repository: Schema.optional(TrimmedNonEmptyString),
-  remoteUrl: Schema.optional(TrimmedNonEmptyString),
+  remoteUrl: TrimmedNonEmptyString,
   destinationPath: TrimmedNonEmptyString,
   protocol: Schema.optional(SourceControlCloneProtocol),
 });
@@ -62,7 +55,6 @@ export const ProjectCloneStartResult = Schema.Struct({
   projectId: ProjectId,
   cwd: TrimmedNonEmptyString,
   remoteUrl: TrimmedNonEmptyString,
-  repository: Schema.NullOr(SourceControlRepositoryInfo),
 });
 export type ProjectCloneStartResult = typeof ProjectCloneStartResult.Type;
 
@@ -92,9 +84,8 @@ function projectCloneStageLabel(stage: ProjectCloneStage): string {
 }
 
 export function projectCloneDisplayName(
-  snapshot: Pick<ProjectCloneSnapshot, "repository" | "destinationPath">,
+  snapshot: Pick<ProjectCloneSnapshot, "destinationPath">,
 ): string {
-  if (snapshot.repository) return snapshot.repository.nameWithOwner;
   // The server resolves this to a host path; on POSIX a backslash is a filename character.
   const separator = /^(?:[a-zA-Z]:|\\\\)/.test(snapshot.destinationPath) ? /[/\\]/ : "/";
   const segments = snapshot.destinationPath

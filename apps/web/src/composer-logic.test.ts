@@ -1,5 +1,3 @@
-import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
-import { filterComposerPullRequestMatches } from "@t3tools/shared/composerPullRequestMatches";
 import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
 import {
   collectAssistantCitations,
@@ -272,7 +270,6 @@ describe("detectComposerTrigger", () => {
   it.each(["\u3000", "\u00a0"])("detects completion after Unicode space %j", (space) => {
     for (const [token, kind, query] of [
       ["@src", "path", "src"],
-      ["#123", "pull-request", "123"],
       ["$review", "skill", "review"],
       ["/model", "slash-command", "model"],
     ]) {
@@ -330,18 +327,7 @@ describe("detectComposerTrigger", () => {
     expect(detectComposerTrigger(text, text.length)).toBeNull();
   });
 
-  it("detects a pull request number at a token boundary", () => {
-    const text = "Compare this with #8737";
-
-    expect(detectComposerTrigger(text, text.length)).toEqual({
-      kind: "pull-request",
-      query: "8737",
-      rangeStart: "Compare this with ".length,
-      rangeEnd: text.length,
-    });
-  });
-
-  it("does not keep pull request completion active for headings or embedded hashes", () => {
+  it("ignores headings and embedded hashes", () => {
     expect(detectComposerTrigger("# Heading", "# Heading".length)).toBeNull();
     expect(detectComposerTrigger("issue#123", "issue#123".length)).toBeNull();
   });
@@ -358,86 +344,6 @@ describe("detectComposerTrigger", () => {
       rangeStart: "Please inspect ".length,
       rangeEnd: cursorAfterAt,
     });
-  });
-});
-
-describe("filterComposerPullRequestMatches", () => {
-  const entries = [
-    {
-      host: "github.com",
-      number: 7,
-      projectId: "project-1",
-      repository: "t3tools/mxcode",
-      updatedAt: "2026-09-01T12:00:00.000Z",
-    },
-    {
-      host: "github.com",
-      number: 8987,
-      projectId: "project-1",
-      repository: "T3Tools/MXCode",
-      updatedAt: "2026-09-03T12:00:00.000Z",
-    },
-    {
-      host: "github.com",
-      number: 27,
-      projectId: "project-1",
-      repository: "t3tools/mxcode",
-      updatedAt: "2026-09-02T12:00:00.000Z",
-    },
-    {
-      host: "github.com",
-      number: 27,
-      projectId: "project-1",
-      repository: "t3tools/mxcode",
-      updatedAt: "2026-09-01T13:00:00.000Z",
-    },
-    {
-      host: "github.com",
-      number: 70,
-      projectId: "project-2",
-      repository: "t3tools/other",
-      updatedAt: "2026-09-04T12:00:00.000Z",
-    },
-  ];
-
-  it("matches and de-duplicates number fragments within one repository, exact match first", () => {
-    expect(
-      filterComposerPullRequestMatches({
-        keyOf: threadPullRequestKeyOf,
-        entries,
-        projectId: "project-1",
-        repository: "t3tools/mxcode",
-        query: "7",
-        limit: 10,
-      }).map((entry) => entry.number),
-    ).toEqual([7, 8987, 27]);
-  });
-
-  it("keeps an older exact match when newer substring matches would fill the limit", () => {
-    const exact = {
-      host: "github.com",
-      number: 7,
-      projectId: "project-1",
-      repository: "t3tools/mxcode",
-      updatedAt: "2020-01-01T00:00:00.000Z",
-    };
-    const newerSubstringMatches = Array.from({ length: 12 }, (_unused, index) => ({
-      host: "github.com",
-      number: 700 + index,
-      projectId: "project-1",
-      repository: "t3tools/mxcode",
-      updatedAt: `2026-09-${String(index + 1).padStart(2, "0")}T12:00:00.000Z`,
-    }));
-    const matches = filterComposerPullRequestMatches({
-      keyOf: threadPullRequestKeyOf,
-      entries: [...newerSubstringMatches, exact],
-      projectId: "project-1",
-      repository: "t3tools/mxcode",
-      query: "7",
-      limit: 10,
-    });
-    expect(matches[0]?.number).toBe(7);
-    expect(matches).toHaveLength(10);
   });
 });
 

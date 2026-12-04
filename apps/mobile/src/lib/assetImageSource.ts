@@ -1,9 +1,4 @@
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import {
-  SOURCE_CONTROL_MEDIA_ASSET,
-  type AssetResource,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { type AssetResource, type EnvironmentId } from "@t3tools/contracts";
 import type { ImageSource } from "expo-image";
 
 /**
@@ -19,12 +14,6 @@ export function assetImageCacheKey(
   switch (resource._tag) {
     case "attachment":
       return `t3-attachment:${JSON.stringify([environmentId, resource.attachmentId])}`;
-    case SOURCE_CONTROL_MEDIA_ASSET: {
-      const media = sourceControlClients.mediaUrl(resource.url);
-      return media?.immutable
-        ? `t3-media:${JSON.stringify([environmentId, media.fetchUrl])}`
-        : undefined;
-    }
     case "media-file":
     case "workspace-file":
     case "draft-workspace-file":

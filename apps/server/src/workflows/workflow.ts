@@ -25,19 +25,12 @@ import {
 } from "./stepServices.ts";
 import {
   checkTriggers,
-  type OpenedTrigger,
   type ScheduleTrigger,
   type Trigger,
   type WebhookTrigger,
 } from "./triggers.ts";
 import type { WorkflowAgents } from "./WorkflowAgents.ts";
-import {
-  type SubjectInput,
-  subjectReference,
-  unavailable,
-  WorkflowForge,
-} from "./WorkflowForge.ts";
-import { subjectSet } from "./runReferences.ts";
+import { type SubjectInput, subjectReference, subjectSet } from "./runReferences.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 import { withoutRoutineSpans } from "@t3tools/shared/observability";
 
@@ -827,9 +820,9 @@ export const tags = (
 };
 
 /**
- * Say what the run is about: an issue or pull request a trigger or listing gave, `{ threadId }`,
- * or a web address. Lists show it and link to it, and `runs({ subject })` and
- * `t3 workflow list --subject` find the run by it. Calling it again replaces the subject.
+ * Say what the run is about: `{ threadId }` or a web address. Lists show it and link to it, and
+ * `runs({ subject })` and `t3 workflow list --subject` find the run by it. Calling it again
+ * replaces the subject.
  */
 export const subject = (
   value: SubjectInput,
@@ -880,7 +873,7 @@ export interface WorkflowDefinition<P = never, A = unknown> {
   readonly returns: Schema.Codec<unknown, unknown>;
   /** How long a paused run rests before it is resumed by itself, per pause in a row. */
   readonly resumeAfter: ReadonlyArray<Duration.Input>;
-  readonly triggers: ReadonlyArray<ScheduleTrigger | WebhookTrigger | OpenedTrigger>;
+  readonly triggers: ReadonlyArray<ScheduleTrigger | WebhookTrigger>;
   /** The kinds of question it asks, each with the label a list shows, in the order to show them. */
   readonly asks: AskKinds;
   /** How many of its runs may go on at once; undefined for no limit. */
@@ -1091,7 +1084,6 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
       const store = yield* WorkflowStore.WorkflowStore;
       const keyValues = yield* KeyValues;
       const link = yield* EngineLink;
-      const forge = Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable);
       yield* Activity.make({
         name: "run/begin",
         execute: store.runStarted({
@@ -1164,7 +1156,7 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
             workflow: definition.name,
             store,
             names: new Set(),
-            forStep: (name) => forStep(store, keyValues, link, forge, runId, name),
+            forStep: (name) => forStep(store, keyValues, link, runId, name),
             inFlight: link.inFlight,
             watchTurn: Effect.fn("RunContext.watchTurn")(function* (wait: string) {
               if (link.current !== undefined) yield* link.current.watchTurn(runId, wait);

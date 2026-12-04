@@ -72,7 +72,6 @@ function shell(overrides: Partial<OrchestrationV2ThreadShell> = {}): Orchestrati
     lastVisitedAt: null,
     deletedAt: null,
     branch: null,
-    linkedPullRequest: null,
     status: "running",
     activityRunStatus: null,
     pendingRuntimeRequest: null,

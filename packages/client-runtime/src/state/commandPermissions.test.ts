@@ -206,31 +206,6 @@ describe("command permissions", () => {
     }),
   );
 
-  it.effect("requires the destination settings grant to connect or bind an issue tracker", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const registry = yield* setup;
-        const connect = createCommandPermissions(runtime, WS_METHODS.issueTrackersConnect);
-        const bind = createCommandPermissions(runtime, WS_METHODS.issueTrackersBindProject);
-        registry.set(sessions(env), AsyncResult.success(grant(true)));
-        expect(registry.get(connect.permissionAtom(env))).toBe(false);
-        expect(registry.get(bind.permissionAtom(env))).toBe(false);
-        registry.set(
-          sessions(env),
-          AsyncResult.success({
-            ...grant(false),
-            scopes: [AuthSettingsWriteScope],
-            permissions: [AuthSettingsWriteScope],
-          }),
-        );
-        expect(registry.get(connect.permissionAtom(env))).toBe(true);
-        expect(registry.get(bind.permissionAtom(env))).toBe(true);
-        yield* connect.authorize(registry, env);
-        yield* bind.authorize(registry, env);
-      }),
-    ),
-  );
-
   it.effect.each([
     WS_METHODS.scheduledTasksDelete,
     ORCHESTRATION_V2_WS_METHODS.stopWorkflow,
@@ -357,33 +332,11 @@ it.effect(
         }),
       );
       yield* git.authorize(registry, env);
-      const prepare = createCommandPermissions(runtime, WS_METHODS.gitPreparePullRequestThread);
-      const input = {
-        cwd: "/repo",
-        reference: "123",
-        mode: "worktree",
-        threadId: ThreadId.make("thread"),
-      };
-      expect(registry.get(prepare.permissionAtom(env, input))).toBe(false);
-      expect((yield* prepare.authorize(registry, env, input).pipe(Effect.flip)).requiredScope).toBe(
-        AuthOrchestrationOperateScope,
-      );
-      yield* prepare.authorize(registry, env, { ...input, threadId: undefined });
-      registry.set(
-        sessions(env),
-        AsyncResult.success({
-          ...grant(true),
-          scopes: [AuthSourceControlWriteScope, AuthOrchestrationOperateScope],
-          permissions: [AuthSourceControlWriteScope, AuthOrchestrationOperateScope],
-        }),
-      );
-      expect(registry.get(prepare.permissionAtom(env, input))).toBe(true);
-      yield* prepare.authorize(registry, env, input);
     }),
 );
 
-it.effect.each(["commit", "push", "commit_push", "create_pr", "commit_push_pr"] as const)(
-  "%s needs thread read permission only when generating a PR from a thread",
+it.effect.each(["commit", "push", "commit_push"] as const)(
+  "%s authorizes without thread read permission",
   (action) =>
     Effect.gen(function* () {
       const registry = yield* setup;
@@ -398,23 +351,6 @@ it.effect.each(["commit", "push", "commit_push", "create_pr", "commit_push_pr"] 
       registry.set(sessions(env), AsyncResult.success(session));
       expect(registry.get(command.permissionAtom(env, input))).toBe(true);
       yield* command.authorize(registry, env, input);
-      const readsThread = action === "create_pr" || action === "commit_push_pr";
-      expect(registry.get(command.permissionAtom(env, withThread))).toBe(!readsThread);
-      if (readsThread) {
-        expect(yield* command.authorize(registry, env, withThread).pipe(Effect.flip)).toMatchObject(
-          { requiredPermission: AuthOrchestrationReadScope },
-        );
-      } else {
-        yield* command.authorize(registry, env, withThread);
-      }
-      registry.set(
-        sessions(env),
-        AsyncResult.success({
-          ...session,
-          scopes: [AuthSourceControlWriteScope, AuthOrchestrationReadScope],
-          permissions: [AuthSourceControlWriteScope, AuthOrchestrationReadScope],
-        }),
-      );
       expect(registry.get(command.permissionAtom(env, withThread))).toBe(true);
       yield* command.authorize(registry, env, withThread);
     }),

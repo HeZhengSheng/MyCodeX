@@ -1,4 +1,3 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
 import type {
   ProjectCloneSnapshot,
   ProjectCloneStage,
@@ -6,7 +5,6 @@ import type {
   ProjectCloneStartResult,
   ProjectId,
   SourceControlCloneProtocol,
-  SourceControlRepositoryInfo,
 } from "@t3tools/contracts";
 import {
   OrchestrationDispatchCommandError,
@@ -90,7 +88,6 @@ interface TrackedClone {
     /** What git is given; may carry credentials and never leaves the server. */
     readonly cloneUrl: string;
     readonly destinationPath: string;
-    readonly repository: SourceControlRepositoryInfo | null;
     readonly protocol: SourceControlCloneProtocol;
   };
 }
@@ -289,7 +286,6 @@ export const make = Effect.gen(function* () {
         projectId: input.projectId,
         remoteUrl: prepared.remoteUrl,
         destinationPath: prepared.destinationPath,
-        repository: prepared.repository,
         phase: "running",
         stage: "connecting",
         percent: null,
@@ -320,7 +316,6 @@ export const make = Effect.gen(function* () {
           input: {
             cloneUrl: prepared.cloneUrl,
             destinationPath: prepared.destinationPath,
-            repository: prepared.repository,
             protocol: input.protocol ?? "auto",
           },
         });
@@ -328,7 +323,6 @@ export const make = Effect.gen(function* () {
       });
       const alreadyInProgress = new SourceControlRepositoryError({
         operation: "cloneRepository",
-        provider: input.provider ?? SourceControlProviderKind.make("unknown"),
         detail: "A clone into this destination is already in progress.",
       });
       if (claim === null) return yield* alreadyInProgress;
@@ -368,7 +362,6 @@ export const make = Effect.gen(function* () {
         projectId,
         cwd: prepared.destinationPath,
         remoteUrl: prepared.remoteUrl,
-        repository: prepared.repository,
       };
     },
   );

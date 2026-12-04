@@ -6,6 +6,7 @@ import {
   type ProviderInstanceConfig,
   type ProviderInstanceId,
   type ServerSettings,
+  type SecretReference,
   type SettingsSecretValue,
   SimlockDeviceHostConfig,
   TextGeneratorConfig,
@@ -14,6 +15,8 @@ import {
   isSecretReference,
   secretSettingsFields,
 } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import type * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Predicate from "effect/Predicate";
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
 import { cursorClient } from "@t3tools/provider-cursor/client";
@@ -21,12 +24,49 @@ import { kiroClient } from "@t3tools/provider-kiro/client";
 import { museClient } from "@t3tools/provider-muse/client";
 import { openCodeClient } from "@t3tools/provider-opencode/client";
 import { piClient } from "@t3tools/provider-pi/client";
-import {
-  readSecretFieldValues,
-  SOURCE_CONTROL_HOST_SECRET_FIELDS,
-  sourceControlHostSecretName,
-  writeSecretFieldValues,
-} from "./sourceControl/sourceControlHostSecrets.ts";
+
+function readSecretFieldValues(
+  fieldValue: unknown,
+): ReadonlyArray<readonly [serverHost: string | null, value: string]> {
+  if (typeof fieldValue === "string") {
+    return [[null, fieldValue]];
+  }
+  if (
+    fieldValue !== null &&
+    typeof fieldValue === "object" &&
+    !Array.isArray(fieldValue) &&
+    !isSecretReference(fieldValue)
+  ) {
+    return Object.entries(fieldValue).flatMap(([serverHost, value]) =>
+      typeof value === "string" ? ([[serverHost.trim().toLowerCase(), value]] as const) : [],
+    );
+  }
+  return [];
+}
+
+function writeSecretFieldValues(
+  fieldValue: unknown,
+  entries: ReadonlyArray<readonly [serverHost: string | null, value: string]>,
+): unknown {
+  if (typeof fieldValue === "string") {
+    return entries[0]?.[1] ?? fieldValue;
+  }
+  if (
+    fieldValue !== null &&
+    typeof fieldValue === "object" &&
+    !Array.isArray(fieldValue) &&
+    !isSecretReference(fieldValue)
+  ) {
+    const byHost = new Map(entries);
+    return Object.fromEntries(
+      Object.entries(fieldValue).map(([serverHost, value]) => [
+        serverHost,
+        typeof value === "string" ? (byHost.get(serverHost.trim().toLowerCase()) ?? value) : value,
+      ]),
+    );
+  }
+  return fieldValue;
+}
 
 export const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
 
@@ -179,15 +219,6 @@ function mapSecretFieldGroups(
     }),
   );
 
-  const sourceControlHosts = Object.fromEntries(
-    Object.entries(settings.sourceControlHosts).map(([kind, fields]) => [
-      kind,
-      mapFields(fields, SOURCE_CONTROL_HOST_SECRET_FIELDS.get(kind) ?? [], (field, serverHost) =>
-        sourceControlHostSecretName({ kind, field, serverHost }),
-      ),
-    ]),
-  ) as ServerSettings["sourceControlHosts"];
-
   const usageLimitSources = Object.fromEntries(
     Object.entries(settings.usageLimitSources).map(([id, source]) => [
       id,
@@ -242,7 +273,6 @@ function mapSecretFieldGroups(
   return {
     ...settings,
     providerInstances,
-    sourceControlHosts,
     usageLimitSources,
     textGenerators,
     easDeviceHosts,
@@ -361,3 +391,28 @@ export function withoutRedirectedSecrets(
     ),
   };
 }
+
+/** A failed settings read invalidates the whole cache. */
+export const invalidateSettingsSecrets = Effect.fn("SettingsSecrets.invalidate")(function* <E>(
+  resolver: SecretResolver.SecretResolver["Service"],
+  settings: Effect.Effect<
+    Pick<
+      ServerSettings,
+      "usageLimitSources" | "textGenerators" | "easDeviceHosts" | "simlockDeviceHosts"
+    >,
+    E
+  >,
+) {
+  const references = yield* settings.pipe(
+    Effect.map((current): ReadonlyArray<SecretReference> =>
+      [
+        ...Object.values(current.usageLimitSources).map(({ managementKey }) => managementKey),
+        ...Object.values(current.textGenerators).map(({ apiKey }) => apiKey),
+        ...current.easDeviceHosts.map(({ accessToken }) => accessToken),
+        ...current.simlockDeviceHosts.map(({ agentToken }) => agentToken),
+      ].filter(isSecretReference),
+    ),
+    Effect.orElseSucceed(() => undefined),
+  );
+  yield* resolver.invalidate(references);
+});

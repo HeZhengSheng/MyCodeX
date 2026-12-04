@@ -1,3 +1,12 @@
+import {
+  type SourceControlCloneRepositoryInput,
+  type SourceControlCloneRepositoryResult,
+  SourceControlRepositoryError,
+  GitCommandError,
+} from "@t3tools/contracts";
+import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import { cloneUrlForProtocol, cloneUrlProtocol } from "@t3tools/shared/cloneUrl";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -8,45 +17,19 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 
 import {
-  GitCommandError,
-  SourceControlProviderError,
-  SourceControlRepositoryError,
-  type GitCommandFailureReason,
-  type SourceControlCloneRepositoryInput,
-  type SourceControlCloneRepositoryResult,
-  type SourceControlCloneProtocol,
-  SourceControlProviderKind,
-  type SourceControlPublishRepositoryInput,
-  type SourceControlPublishRepositoryResult,
-  type SourceControlRepositoryCloneUrls,
-  type SourceControlRepositoryInfo,
-  type SourceControlRepositoryLookupInput,
-} from "@t3tools/contracts";
-
-import * as ServerConfig from "../config.ts";
-import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
-import {
   gitLfsDownloadProgressLine,
   isGitFilterProgressLine,
   parseGitCloneProgressLine,
   type GitCloneProgressLine,
 } from "../project/gitCloneProgress.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
-import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
-import { cloneUrlForProtocol, cloneUrlProtocol } from "@t3tools/shared/cloneUrl";
+
 const isSourceControlRepositoryError = Schema.is(SourceControlRepositoryError);
-const isSourceControlProviderError = Schema.is(SourceControlProviderError);
 const isGitCommandError = Schema.is(GitCommandError);
 
 export class SourceControlRepositoryService extends Context.Service<
   SourceControlRepositoryService,
   {
-    readonly lookupRepository: (
-      input: SourceControlRepositoryLookupInput,
-    ) => Effect.Effect<SourceControlRepositoryInfo, SourceControlRepositoryError>;
     readonly prepareClone: (
       input: SourceControlCloneRepositoryInput,
     ) => Effect.Effect<SourceControlPreparedClone, SourceControlRepositoryError>;
@@ -57,9 +40,6 @@ export class SourceControlRepositoryService extends Context.Service<
     readonly discardClone: (
       destinationPath: string,
     ) => Effect.Effect<void, SourceControlRepositoryError>;
-    readonly publishRepository: (
-      input: SourceControlPublishRepositoryInput,
-    ) => Effect.Effect<SourceControlPublishRepositoryResult, SourceControlRepositoryError>;
   }
 >()("t3/sourceControl/SourceControlRepositoryService") {}
 
@@ -67,7 +47,6 @@ export interface SourceControlPreparedClone {
   readonly destinationPath: string;
   readonly remoteUrl: string;
   readonly cloneUrl: string;
-  readonly repository: SourceControlRepositoryInfo | null;
 }
 
 export interface SourceControlCloneOptions {
@@ -88,32 +67,16 @@ const CLONE_ENV = {
 // Well inside the tracker's stall window, at about the pace git itself reports.
 const LFS_DOWNLOAD_POLL_INTERVAL = Duration.seconds(2);
 
-function mapRepositoryError(operation: string, provider: SourceControlProviderKind) {
+function mapRepositoryError(operation: string) {
   return Effect.mapError((cause: unknown) =>
     isSourceControlRepositoryError(cause)
       ? cause
       : new SourceControlRepositoryError({
           operation,
-          provider,
-          detail:
-            (isSourceControlProviderError(cause)
-              ? SourceControlProvider.userFacingSourceControlDetail(cause.cause)
-              : undefined) ?? "The source control operation could not be completed.",
+          detail: "The source control operation could not be completed.",
           cause,
         }),
   );
-}
-
-function toRepositoryInfo(
-  provider: SourceControlProviderKind,
-  urls: SourceControlRepositoryCloneUrls,
-): SourceControlRepositoryInfo {
-  return {
-    provider,
-    nameWithOwner: urls.nameWithOwner,
-    url: urls.url,
-    sshUrl: urls.sshUrl,
-  };
 }
 
 // Redact credentials from client clone snapshots; git still receives the credentials.
@@ -146,29 +109,6 @@ function redactUrlCredentials(text: string): string {
     .replace(URL_WITH_USERINFO, "$1");
 }
 
-// The remote already exists after push failure; advise fixing access and pushing.
-// Use fixed text and provider URLs because git stderr can expose credentials.
-function publishPushFailureDetail(input: {
-  readonly urls: SourceControlRepositoryCloneUrls;
-  readonly remoteName: string;
-  readonly remoteUrl: string;
-  readonly reason: GitCommandFailureReason | undefined;
-}): string {
-  const created = `Created ${input.urls.nameWithOwner} and added it as remote "${input.remoteName}", but the push failed`;
-  const switchToHttps = `git remote set-url ${input.remoteName} ${input.urls.url}`;
-  const usesSsh = input.remoteUrl === input.urls.sshUrl;
-  switch (input.reason) {
-    case "authentication_failed":
-      return usesSsh
-        ? `${created} because SSH authentication was rejected. Add an SSH key to your account, or switch the remote to HTTPS with "${switchToHttps}", then push again.`
-        : `${created} because Git could not authenticate. Check your Git credentials, then push again.`;
-    case "host_key_unverified":
-      return `${created} because the host's SSH key is not trusted yet. Verify it by connecting once with ssh, or switch the remote to HTTPS with "${switchToHttps}", then push again.`;
-    default:
-      return `${created}. Fix the problem, then push again.`;
-  }
-}
-
 /**
  * SSH rejection can be retried over HTTPS when the host's credential helper is available.
  * Explicit SSH requests must not fall back; unknown URL shapes must not be guessed.
@@ -178,7 +118,6 @@ function httpsFallbackUrl(
   prepared: SourceControlPreparedClone,
 ): string | null {
   if (input.protocol === "ssh" || cloneUrlProtocol(prepared.cloneUrl) !== "ssh") return null;
-  if (prepared.repository?.sshUrl === prepared.cloneUrl) return prepared.repository.url;
   return cloneUrlForProtocol(prepared.cloneUrl, "https");
 }
 
@@ -186,61 +125,11 @@ const isSshRejection = (error: SourceControlRepositoryError) =>
   isGitCommandError(error.cause) &&
   (error.cause.reason === "authentication_failed" || error.cause.reason === "host_key_unverified");
 
-function selectRemoteUrl(
-  urls: SourceControlRepositoryCloneUrls,
-  protocol: SourceControlCloneProtocol | undefined,
-): string {
-  switch (protocol ?? "auto") {
-    case "https":
-      return urls.url;
-    case "ssh":
-    case "auto":
-      return urls.sshUrl;
-  }
-}
-
 /** @public */
 export const make = Effect.gen(function* () {
-  const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const path = yield* Path.Path;
-  const providers = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
-
-  const ensureConcreteProvider = (input: {
-    readonly operation: string;
-    readonly provider: SourceControlProviderKind;
-  }) => {
-    if (input.provider !== "unknown") {
-      return Effect.succeed(input.provider);
-    }
-
-    return Effect.fail(
-      new SourceControlRepositoryError({
-        operation: input.operation,
-        provider: input.provider,
-        detail: "Choose a source control provider before continuing.",
-      }),
-    );
-  };
-
-  const lookupRepository = Effect.fn("SourceControlRepositoryService.lookupRepository")(
-    function* (input: SourceControlRepositoryLookupInput) {
-      const providerKind = yield* ensureConcreteProvider({
-        operation: "lookupRepository",
-        provider: input.provider,
-      });
-      const provider = yield* providers.get(providerKind);
-      const urls = yield* provider.getRepositoryCloneUrls({
-        cwd: input.cwd ?? config.cwd,
-        repository: input.repository.trim(),
-      });
-      return toRepositoryInfo(providerKind, urls);
-    },
-    // Someone adding or cloning a repository is waiting, so a background rate-limit pause must not
-    // refuse the lookup.
-    Effect.provideService(SourceControlRateLimit.Interactive, true),
-  );
 
   const normalizeDestinationPath = Effect.fn("SourceControlRepositoryService.normalizeDestination")(
     function* (destinationPath: string) {
@@ -248,7 +137,6 @@ export const make = Effect.gen(function* () {
       if (trimmed.length === 0) {
         return yield* new SourceControlRepositoryError({
           operation: "cloneRepository",
-          provider: SourceControlProviderKind.make("unknown"),
           detail: "Choose a destination path before cloning.",
         });
       }
@@ -268,7 +156,6 @@ export const make = Effect.gen(function* () {
               (cause) =>
                 new SourceControlRepositoryError({
                   operation: "cloneRepository",
-                  provider: SourceControlProviderKind.make("unknown"),
                   detail: "Destination path already exists and is not a directory.",
                   cause,
                 }),
@@ -277,7 +164,6 @@ export const make = Effect.gen(function* () {
         if (entries.length > 0) {
           return yield* new SourceControlRepositoryError({
             operation: "cloneRepository",
-            provider: SourceControlProviderKind.make("unknown"),
             detail: "Destination path already exists and is not empty.",
           });
         }
@@ -301,26 +187,11 @@ export const make = Effect.gen(function* () {
     input: SourceControlCloneRepositoryInput,
   ) {
     const preparedDestination = yield* prepareDestination(input.destinationPath);
-    let repository: SourceControlRepositoryInfo | null = null;
-    let remoteUrl = input.remoteUrl?.trim() ?? null;
-    let provider: SourceControlProviderKind =
-      input.provider ?? SourceControlProviderKind.make("unknown");
-
-    if (input.provider && input.repository) {
-      repository = yield* lookupRepository({
-        provider: input.provider,
-        repository: input.repository,
-        cwd: preparedDestination.parentPath,
-      });
-      remoteUrl = selectRemoteUrl(repository, input.protocol);
-      provider = input.provider;
-    }
-
+    const remoteUrl = input.remoteUrl.trim();
     if (!remoteUrl) {
       return yield* new SourceControlRepositoryError({
         operation: "cloneRepository",
-        provider,
-        detail: "Enter a repository path or clone URL before cloning.",
+        detail: "Enter a clone URL before cloning.",
       });
     }
 
@@ -328,7 +199,6 @@ export const make = Effect.gen(function* () {
       destinationPath: preparedDestination.destinationPath,
       remoteUrl: redactRemoteUrl(remoteUrl),
       cloneUrl: remoteUrl,
-      repository,
     } satisfies SourceControlPreparedClone;
   });
 
@@ -363,7 +233,6 @@ export const make = Effect.gen(function* () {
   };
 
   const runClone = Effect.fn("SourceControlRepositoryService.runClone")(function* (
-    input: SourceControlCloneRepositoryInput,
     destinationPath: string,
     cloneUrl: string,
     options?: SourceControlCloneOptions,
@@ -386,7 +255,6 @@ export const make = Effect.gen(function* () {
     };
     // Git misreads @ in a pathless URL's query as userinfo and echoes its suffix as the host.
     const normalizedCloneUrl = cloneUrl.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]+)\?/i, "$1/?");
-    const provider = input.provider ?? SourceControlProviderKind.make("unknown");
     const timeoutMs = options?.timeoutMs === undefined ? CLONE_TIMEOUT_MS : options.timeoutMs;
     const clone = git
       .execute({
@@ -407,7 +275,6 @@ export const make = Effect.gen(function* () {
           (cause) =>
             new SourceControlRepositoryError({
               operation: "cloneRepository",
-              provider,
               detail:
                 stderrTail.length > 0
                   ? stderrTail.join(" ")
@@ -434,7 +301,6 @@ export const make = Effect.gen(function* () {
           Effect.fail(
             new SourceControlRepositoryError({
               operation: "cloneRepository",
-              provider,
               detail: `The clone timed out after ${Duration.format(Duration.millis(timeoutMs))}.`,
             }),
           ),
@@ -448,24 +314,18 @@ export const make = Effect.gen(function* () {
   ) {
     const prepared = yield* prepareClone(input);
     const httpsUrl = httpsFallbackUrl(input, prepared);
-    const remoteUrl = yield* runClone(
-      input,
-      prepared.destinationPath,
-      prepared.cloneUrl,
-      options,
-    ).pipe(
+    const remoteUrl = yield* runClone(prepared.destinationPath, prepared.cloneUrl, options).pipe(
       Effect.as(prepared.remoteUrl),
       // @effect-diagnostics-next-line catchConditionalRefailToCatchIf:off - The condition also narrows httpsUrl for the fallback closure.
       Effect.catch((sshError) =>
         httpsUrl === null || !isSshRejection(sshError)
           ? Effect.fail(sshError)
-          : runClone(input, prepared.destinationPath, httpsUrl, options).pipe(
+          : runClone(prepared.destinationPath, httpsUrl, options).pipe(
               Effect.as(redactRemoteUrl(httpsUrl)),
               Effect.mapError(
                 (httpsError) =>
                   new SourceControlRepositoryError({
                     operation: "cloneRepository",
-                    provider: sshError.provider,
                     detail: `${sshError.detail} Cloning over HTTPS instead also failed: ${httpsError.detail}`,
                     cause: httpsError.cause,
                   }),
@@ -479,7 +339,6 @@ export const make = Effect.gen(function* () {
     return {
       cwd: prepared.destinationPath,
       remoteUrl,
-      repository: prepared.repository,
     };
   });
 
@@ -498,7 +357,6 @@ export const make = Effect.gen(function* () {
         (cause) =>
           new SourceControlRepositoryError({
             operation: "discardClone",
-            provider: SourceControlProviderKind.make("unknown"),
             detail: "The clone destination could not be inspected.",
             cause,
           }),
@@ -507,7 +365,6 @@ export const make = Effect.gen(function* () {
     if (entries.length > 0 && !entries.includes(".git")) {
       return yield* new SourceControlRepositoryError({
         operation: "discardClone",
-        provider: SourceControlProviderKind.make("unknown"),
         detail: "Destination path contains files that are not from the clone.",
       });
     }
@@ -519,7 +376,6 @@ export const make = Effect.gen(function* () {
         (cause) =>
           new SourceControlRepositoryError({
             operation: "discardClone",
-            provider: SourceControlProviderKind.make("unknown"),
             detail: "The partial clone could not be removed.",
             cause,
           }),
@@ -527,128 +383,16 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const publishRepository = Effect.fn("SourceControlRepositoryService.publishRepository")(
-    function* (input: SourceControlPublishRepositoryInput) {
-      const providerKind = yield* ensureConcreteProvider({
-        operation: "publishRepository",
-        provider: input.provider,
-      });
-      const provider = yield* providers.get(providerKind);
-      const urls = yield* provider.createRepository({
-        cwd: input.cwd,
-        repository: input.repository.trim(),
-        visibility: input.visibility,
-      });
-      const remoteUrl = selectRemoteUrl(urls, input.protocol);
-      const remoteName = yield* git.ensureRemote({
-        cwd: input.cwd,
-        preferredName: input.remoteName?.trim() || "origin",
-        url: remoteUrl,
-      });
-
-      // Empty repos cannot push HEAD; report partial success because the remote already exists.
-      const hasCommits = yield* git
-        .execute({
-          operation: "SourceControlRepositoryService.publishRepository.headCheck",
-          cwd: input.cwd,
-          args: ["rev-parse", "--verify", "HEAD"],
-        })
-        .pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        );
-      if (!hasCommits) {
-        const details = yield* git.statusDetails(input.cwd).pipe(Effect.orElseSucceed(() => null));
-        return {
-          repository: toRepositoryInfo(providerKind, urls),
-          remoteName,
-          remoteUrl,
-          branch: details?.branch ?? "main",
-          status: "remote_added" as const,
-        };
-      }
-
-      const push = (pushUrl: string) =>
-        git.pushCurrentBranch(input.cwd, null, { remoteName }).pipe(
-          Effect.map((result) => ({ branch: result.branch, remoteUrl: pushUrl })),
-          Effect.mapError(
-            (cause) =>
-              new SourceControlRepositoryError({
-                operation: "publishRepository",
-                provider: providerKind,
-                detail: publishPushFailureDetail({
-                  urls,
-                  remoteName,
-                  remoteUrl: pushUrl,
-                  reason: cause.reason,
-                }),
-                cause,
-              }),
-          ),
-        );
-
-      // Like clone, an auto-selected SSH remote switches to HTTPS when SSH is refused;
-      // otherwise the remote keeps failing every later fetch and push.
-      const canSwitchToHttps = input.protocol !== "ssh" && remoteUrl === urls.sshUrl;
-      const pushed = yield* push(remoteUrl).pipe(
-        Effect.catchIf(
-          (error) => canSwitchToHttps && isSshRejection(error),
-          (sshError) =>
-            git
-              .execute({
-                operation: "SourceControlRepositoryService.publishRepository.switchToHttps",
-                cwd: input.cwd,
-                args: ["remote", "set-url", remoteName, urls.url],
-              })
-              .pipe(
-                Effect.mapError(() => sshError),
-                Effect.andThen(push(urls.url)),
-              ),
-        ),
-      );
-
-      return {
-        repository: toRepositoryInfo(providerKind, urls),
-        remoteName,
-        remoteUrl: pushed.remoteUrl,
-        branch: pushed.branch,
-        status: "pushed" as const,
-      };
-    },
-  );
-
   // Forwarders retain the underlying operation spans.
   return SourceControlRepositoryService.of({
-    lookupRepository: Effect.fnUntraced(function* (input) {
-      return yield* lookupRepository(input).pipe(
-        mapRepositoryError("lookupRepository", input.provider),
-      );
-    }),
     prepareClone: Effect.fnUntraced(function* (input) {
-      return yield* prepareClone(input).pipe(
-        mapRepositoryError(
-          "cloneRepository",
-          input.provider ?? SourceControlProviderKind.make("unknown"),
-        ),
-      );
+      return yield* prepareClone(input).pipe(mapRepositoryError("cloneRepository"));
     }),
     cloneRepository: Effect.fnUntraced(function* (input, options) {
-      return yield* cloneRepository(input, options).pipe(
-        mapRepositoryError(
-          "cloneRepository",
-          input.provider ?? SourceControlProviderKind.make("unknown"),
-        ),
-      );
+      return yield* cloneRepository(input, options).pipe(mapRepositoryError("cloneRepository"));
     }),
     discardClone: Effect.fnUntraced(function* (destinationPath) {
-      return yield* discardClone(destinationPath).pipe(
-        mapRepositoryError("discardClone", SourceControlProviderKind.make("unknown")),
-      );
-    }),
-    publishRepository: Effect.fnUntraced(function* (input) {
-      return yield* publishRepository(input).pipe(
-        mapRepositoryError("publishRepository", input.provider),
-      );
+      return yield* discardClone(destinationPath).pipe(mapRepositoryError("discardClone"));
     }),
   });
 });

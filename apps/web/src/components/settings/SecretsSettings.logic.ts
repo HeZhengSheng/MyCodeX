@@ -8,7 +8,6 @@ import {
   UsageLimitSourceConfig,
 } from "@t3tools/contracts";
 import { getProviderClient } from "@t3tools/client-runtime/provider-clients";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 
@@ -17,7 +16,6 @@ import { deriveProviderSettingsFields, type SettingsFormDefinition } from "./Pro
 type SecretUseSettings = Pick<
   ServerSettings,
   | "providerInstances"
-  | "sourceControlHosts"
   | "usageLimitSources"
   | "textGenerators"
   | "easDeviceHosts"
@@ -77,16 +75,6 @@ export function secretProviderUses(
         ),
       ];
     }),
-    ...sourceControlClients.definitions.flatMap((definition) =>
-      definition.settings
-        ? uses(
-            { settingsSchema: definition.settings },
-            `source-control:${definition.kind}`,
-            definition.label,
-            settings.sourceControlHosts[definition.kind],
-          )
-        : [],
-    ),
     ...Object.entries(settings.usageLimitSources).flatMap(([id, source]) =>
       uses(
         { settingsSchema: UsageLimitSourceConfig },

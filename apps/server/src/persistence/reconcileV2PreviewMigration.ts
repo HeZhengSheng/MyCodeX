@@ -2,7 +2,6 @@ import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import PullRequestFilesViewed from "./Migrations/053_PullRequestFilesViewed.ts";
 import AutoSettleDisabledAt from "./Migrations/054_ProjectionThreadsAutoSettleDisabledAt.ts";
 
 type MigrationRow = { readonly id: number; readonly name: string };
@@ -17,9 +16,7 @@ function v2PreviewId(history: ReadonlyArray<MigrationRow>): number | "invalid" |
   const valid = later.every(
     (row) =>
       row === legacy ||
-      (legacy.id === 54 &&
-        ((row.id === 53 && row.name === "PullRequestFilesViewed") ||
-          (row.id === 55 && row.name === "RemoveRedundantProjectionIndexes"))),
+      (legacy.id === 54 && row.id === 55 && row.name === "RemoveRedundantProjectionIndexes"),
   );
   return valid ? legacy.id : "invalid";
 }
@@ -33,7 +30,6 @@ export function reconciledV2PreviewHistory(
   if (previewId === "invalid") return null;
   return [
     ...history.filter((row) => row.id < 53),
-    { id: 53, name: "PullRequestFilesViewed" },
     { id: 54, name: "ProjectionThreadsAutoSettleDisabledAt" },
     { id: 55, name: "OrchestrationV2" },
     ...(history.some((row) => row.id === 55)
@@ -64,18 +60,11 @@ export const reconcileV2PreviewMigration = Effect.fn("reconcileV2PreviewMigratio
         });
       }
       const executed: Array<readonly [number, string]> = [];
-      if (previewId === 53) {
-        yield* PullRequestFilesViewed;
-        executed.push([53, "PullRequestFilesViewed"]);
-      }
       yield* AutoSettleDisabledAt;
       executed.push([54, "ProjectionThreadsAutoSettleDisabledAt"]);
       // Move the later entry first to avoid a primary-key collision.
       yield* sql`UPDATE effect_sql_migrations SET migration_id = 56 WHERE migration_id = 55 AND name = 'RemoveRedundantProjectionIndexes'`;
       yield* sql`UPDATE effect_sql_migrations SET migration_id = 55 WHERE migration_id = ${previewId} AND name = 'OrchestrationV2'`;
-      if (previewId === 53) {
-        yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (53, 'PullRequestFilesViewed')`;
-      }
       yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (54, 'ProjectionThreadsAutoSettleDisabledAt')`;
       return executed;
     }),

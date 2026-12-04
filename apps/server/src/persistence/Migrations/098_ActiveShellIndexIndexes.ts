@@ -20,8 +20,7 @@ export default Effect.gen(function* () {
       CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.settledAt') END,
       CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.pinnedAt') END,
       CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.pinOrderKey') END,
-      CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.snoozedUntil') END,
-      CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.pullRequests[0]') END
+      CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.snoozedUntil') END
     )
     WHERE deleted_at IS NULL AND archived_at IS NULL
   `;

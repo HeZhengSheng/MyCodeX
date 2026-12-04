@@ -4,10 +4,7 @@ import { MessageCircle, Trash2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
-import {
-  PullRequestMarkdownTextarea,
-  type PullRequestCompletionScope,
-} from "~/components/pullRequest/PullRequestMarkdownTextarea";
+import { Textarea } from "~/components/ui/textarea";
 import { textDirection } from "~/textDirection";
 
 import { isCommentSubmitShortcut } from "./commentSubmitShortcut";
@@ -33,7 +30,6 @@ interface DiffCommentAnnotationProps {
   secondaryAction?: DiffCommentSecondaryAction;
   focusOnMount?: boolean;
   /** Set only for pull request comments, where `@` completes the repository's users. */
-  completionScope?: PullRequestCompletionScope | null;
 }
 
 export function DiffCommentAnnotation({
@@ -49,7 +45,6 @@ export function DiffCommentAnnotation({
   pending = false,
   secondaryAction,
   focusOnMount = true,
-  completionScope = null,
 }: DiffCommentAnnotationProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -110,18 +105,16 @@ export function DiffCommentAnnotation({
       contentEditable={false}
       onPointerDown={(event) => event.stopPropagation()}
     >
-      <PullRequestMarkdownTextarea
+      <Textarea
         ref={textareaRef}
-        completionScope={completionScope}
         autoFocus={focusOnMount}
-        size="sm"
         value={displayedText}
         dir={textDirection(displayedText)}
         placeholder={placeholder ?? gt("Add a comment…")}
         aria-label={gt("Comment on lines {rangeLabel}", {
           rangeLabel: reviewCommentRangeText(rangeLabel, messages),
         })}
-        onValueChange={onTextChange ?? setLocalDraftText}
+        onChange={(event) => (onTextChange ?? setLocalDraftText)(event.target.value)}
         onFocus={(event) => {
           const end = event.currentTarget.value.length;
           event.currentTarget.setSelectionRange(end, end);

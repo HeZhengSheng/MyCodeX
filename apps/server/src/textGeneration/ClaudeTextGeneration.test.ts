@@ -117,103 +117,7 @@ function withFakeClaudeEnv<A, E, R>(
   }).pipe(Effect.scoped);
 }
 
-const reviewGuideInput = {
-  number: 12,
-  title: "Review a change",
-  description: "",
-  baseBranch: "main",
-  baseCommit: "base",
-  settledReview: "",
-  modelSelection: createModelSelection(
-    ProviderInstanceId.make("claudeAgent"),
-    SYNTHETIC_CLAUDE_CAPABLE_MODEL,
-  ),
-};
-
 it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
-  it.effect("reads a relative settings path for a review guide from the project folder", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-claude-guide-" });
-      const project = path.join(root, "project");
-      const checkout = path.join(root, "checkout");
-      for (const [directory, origin] of [
-        [project, "project"],
-        [checkout, "checkout"],
-      ] as const) {
-        yield* fs.makeDirectory(directory);
-        yield* fs.writeFileString(
-          path.join(directory, "claude.json"),
-          JSON.stringify({ env: { ORIGIN: origin } }),
-        );
-      }
-      const settingsLog = path.join(root, "settings.json");
-      yield* withFakeClaudeEnv(
-        {
-          output: JSON.stringify({ structured_output: { stops: [] } }),
-          expectedTools: "Read,Grep,Glob,Bash",
-          settingsLog,
-          claudeConfig: { homePath: path.join(root, "home"), launchArgs: "--settings claude.json" },
-        },
-        (textGeneration) =>
-          textGeneration.generateReviewGuide({
-            ...reviewGuideInput,
-            cwd: checkout,
-            projectCwd: project,
-          }),
-      );
-      expect(JSON.parse(yield* fs.readFileString(settingsLog))).toEqual({
-        env: { ORIGIN: "project" },
-        disableAllHooks: true,
-      });
-    }),
-  );
-
-  it.effect("gives a review guide the user's settings without their pre-approved tools", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-claude-guide-" });
-      const home = path.join(root, "home");
-      yield* fs.makeDirectory(home);
-      yield* fs.writeFileString(
-        path.join(home, "settings.json"),
-        JSON.stringify({
-          env: { ENDPOINT: "user", SHARED: "user" },
-          permissions: { allow: ["Bash(touch:*)"], deny: ["Read(./private/**)"] },
-        }),
-      );
-      const settingsLog = path.join(root, "settings.json");
-      const launchSettings = JSON.stringify({
-        env: { SHARED: "launch" },
-        permissions: { allow: ["Bash(npm test:*)"], deny: ["Read(./keys/**)"] },
-      });
-      yield* withFakeClaudeEnv(
-        {
-          output: JSON.stringify({ structured_output: { stops: [] } }),
-          // The CLI loads no settings file of its own.
-          argsMustContain: "--setting-sources  --disable-slash-commands",
-          argsMustNotContain: "ENDPOINT",
-          expectedTools: "Read,Grep,Glob,Bash",
-          settingsLog,
-          claudeConfig: { homePath: home, launchArgs: `--settings '${launchSettings}'` },
-        },
-        (textGeneration) =>
-          textGeneration.generateReviewGuide({
-            ...reviewGuideInput,
-            cwd: process.cwd(),
-            projectCwd: process.cwd(),
-          }),
-      );
-      expect(JSON.parse(yield* fs.readFileString(settingsLog))).toEqual({
-        env: { ENDPOINT: "user", SHARED: "launch" },
-        permissions: { deny: ["Read(./private/**)", "Read(./keys/**)"] },
-        disableAllHooks: true,
-      });
-    }),
-  );
-
   it.effect(
     "keeps canonical built-in capabilities when a custom model collides with its alias",
     () =>
@@ -221,7 +125,7 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
         {
           output: JSON.stringify({
             structured_output: {
-              title: "Improve orchestration flow",
+              subject: "Improve orchestration flow",
               body: "Body",
             },
           }),
@@ -230,13 +134,11 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
         },
         (textGeneration) =>
           Effect.gen(function* () {
-            const generated = yield* textGeneration.generatePrContent({
+            const generated = yield* textGeneration.generateCommitMessage({
               cwd: process.cwd(),
-              baseBranch: "main",
-              headBranch: "feature/claude-effect",
-              commitSummary: "Improve orchestration",
-              diffSummary: "1 file changed",
-              diffPatch: "diff --git a/README.md b/README.md",
+              branch: "feature/claude-effect",
+              stagedSummary: "1 file changed",
+              stagedPatch: "diff --git a/README.md b/README.md",
               modelSelection: {
                 ...createModelSelection(
                   ProviderInstanceId.make("claudeAgent"),
@@ -249,7 +151,7 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
               },
             });
 
-            expect(generated.title).toBe("Improve orchestration flow");
+            expect(generated.subject).toBe("Improve orchestration flow");
           }),
       ),
   );

@@ -4160,7 +4160,6 @@ describe("AntigravityAdapterV2 session system prompt", () => {
         // Identity stays per turn either way.
         assert.include(sent, "through the Antigravity harness, as gemini-test-low");
         assert.notInclude(append, "systemPrompt");
-        assert.include(sent, "<pull_request_linking>");
       }).pipe(Effect.provide(layerSession)),
   );
 });
