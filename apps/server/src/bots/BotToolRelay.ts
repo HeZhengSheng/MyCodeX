@@ -1,0 +1,218 @@
+// @effect-diagnostics nodeBuiltinImport:off - uses Node crypto createHash/timingSafeEqual for bearer token verification.
+import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as NodeCrypto from "node:crypto";
+
+import type { BotApprovalId, BotId, BotMcpToolPolicy } from "@t3tools/contracts";
+
+import { BotService } from "./BotService.ts";
+
+const DEFAULT_WRITE_TOOL_PATTERNS = [
+  /_update$/i,
+  /_create$/i,
+  /_delete$/i,
+  /_remove$/i,
+  /_add_users$/i,
+  /_rename$/i,
+  /^write_/i,
+  /^send_/i,
+];
+
+export interface BotRelayGrant {
+  readonly grantId: string;
+  readonly botId: BotId;
+  readonly serverName: string;
+  readonly tokenHash: Buffer;
+  readonly upstreamHeaders: Readonly<Record<string, string>>;
+}
+
+export interface BotToolCallContext {
+  readonly token: string;
+  readonly originHeader?: string;
+  readonly toolName: string;
+  readonly argumentsPreview: string;
+  readonly actorRole: "owner" | "member";
+  readonly actorName: string;
+  readonly approvalId?: BotApprovalId;
+}
+
+export type BotToolCallDecision =
+  | { readonly allowed: true; readonly injectedHeaders: Readonly<Record<string, string>> }
+  | {
+      readonly allowed: false;
+      readonly status: 403 | 409;
+      readonly reason: string;
+      readonly approvalId?: BotApprovalId;
+    };
+
+function sha256(value: string): Buffer {
+  return NodeCrypto.createHash("sha256").update(value, "utf8").digest();
+}
+
+function isWriteToolName(toolName: string): boolean {
+  return DEFAULT_WRITE_TOOL_PATTERNS.some((pattern) => pattern.test(toolName));
+}
+
+export interface BotToolRelayShape {
+  readonly issueGrant: (input: {
+    readonly botId: BotId;
+    readonly serverName: string;
+    readonly upstreamHeaders: Readonly<Record<string, string>>;
+  }) => Effect.Effect<{ readonly grantId: string; readonly bearerToken: string }>;
+  readonly revokeBotGrants: (botId: BotId) => Effect.Effect<void>;
+  readonly authorizeToolCall: (input: BotToolCallContext) => Effect.Effect<BotToolCallDecision>;
+}
+
+/**
+ * Local zero-token-exposure proxy & write-approval gate for Bot MCP/HTTP tools.
+ * Agents receive only opaque loopback bearer tokens; upstream secrets stay in-process.
+ */
+export class BotToolRelay extends Context.Service<BotToolRelay, BotToolRelayShape>()(
+  "t3/bots/BotToolRelay",
+) {
+  static readonly layer = Layer.effect(
+    BotToolRelay,
+    Effect.gen(function* () {
+      const botService = yield* BotService;
+      const random = yield* SecureRandom.SecureRandom;
+      const grants = new Map<string, BotRelayGrant>();
+
+      const issueGrant: BotToolRelayShape["issueGrant"] = Effect.fn("BotToolRelay.issueGrant")(
+        function* (input) {
+          const grantId = `grant_${yield* random.uuidV4()}`;
+          const bearerToken = `mxb_${yield* random.uuidV4()}`;
+          grants.set(grantId, {
+            grantId,
+            botId: input.botId,
+            serverName: input.serverName,
+            tokenHash: sha256(bearerToken),
+            upstreamHeaders: { ...input.upstreamHeaders },
+          });
+          return { grantId, bearerToken };
+        },
+      );
+
+      const revokeBotGrants: BotToolRelayShape["revokeBotGrants"] = (botId) =>
+        Effect.sync(() => {
+          for (const [key, grant] of grants.entries()) {
+            if (grant.botId === botId) {
+              grants.delete(key);
+            }
+          }
+        });
+
+      const findGrantByToken = (token: string): BotRelayGrant | null => {
+        const candidateHash = sha256(token);
+        for (const grant of grants.values()) {
+          if (
+            grant.tokenHash.length === candidateHash.length &&
+            NodeCrypto.timingSafeEqual(grant.tokenHash, candidateHash)
+          ) {
+            return grant;
+          }
+        }
+        return null;
+      };
+
+      const authorizeToolCall: BotToolRelayShape["authorizeToolCall"] = Effect.fn(
+        "BotToolRelay.authorizeToolCall",
+      )(function* (input) {
+        if (input.originHeader !== undefined && input.originHeader.length > 0) {
+          return {
+            allowed: false,
+            status: 403,
+            reason: "Origin header forbidden on loopback BotToolRelay.",
+          };
+        }
+
+        const grant = findGrantByToken(input.token);
+        if (!grant) {
+          return { allowed: false, status: 403, reason: "Invalid or revoked BotToolRelay token." };
+        }
+
+        const { bots } = yield* botService.list.pipe(Effect.orElseSucceed(() => ({ bots: [] })));
+        const bot = bots.find((b) => b.id === grant.botId);
+        if (!bot) {
+          return { allowed: false, status: 403, reason: "Owning bot no longer exists." };
+        }
+        if (bot.paused) {
+          return { allowed: false, status: 403, reason: "Bot is paused." };
+        }
+
+        const policy: BotMcpToolPolicy | undefined = bot.mcpPolicies.find(
+          (p) => p.serverName === grant.serverName,
+        );
+        if (!policy) {
+          return {
+            allowed: false,
+            status: 403,
+            reason: `MCP server "${grant.serverName}" is not permitted for this bot.`,
+          };
+        }
+
+        const writeTool = isWriteToolName(input.toolName);
+        if (policy.readOnlyOnly && writeTool) {
+          return {
+            allowed: false,
+            status: 403,
+            reason: `Tool "${input.toolName}" blocked: server is configured read-only.`,
+          };
+        }
+
+        // Non-owner triggers on read_only bots cannot execute write tools directly.
+        const needsApproval =
+          policy.requireApprovalTools.includes(input.toolName) ||
+          (writeTool &&
+            (bot.permissionMode === "owner_only" ||
+              (bot.permissionMode === "read_only" && input.actorRole !== "owner")));
+
+        if (needsApproval) {
+          if (input.approvalId) {
+            const approved = bot.approvals.find(
+              (a) =>
+                a.id === input.approvalId &&
+                a.toolName === input.toolName &&
+                a.status === "approved",
+            );
+            if (approved) {
+              return { allowed: true, injectedHeaders: grant.upstreamHeaders };
+            }
+            return {
+              allowed: false,
+              status: 403,
+              reason: "Approval ID is missing, mismatched, or not approved.",
+            };
+          }
+
+          const created = yield* botService
+            .requestApproval({
+              botId: bot.id,
+              title: `高危写操作审批：${input.toolName}`,
+              summary: `发起人 ${input.actorName} 请求调用 ${grant.serverName}.${input.toolName}`,
+              toolName: input.toolName,
+              argumentsPreview: input.argumentsPreview,
+              requestedBy: input.actorName,
+            })
+            .pipe(Effect.option);
+
+          return {
+            allowed: false,
+            status: 409,
+            reason: `Tool "${input.toolName}" requires owner approval in Needs You.`,
+            ...(created._tag === "Some" ? { approvalId: created.value.id } : {}),
+          };
+        }
+
+        return { allowed: true, injectedHeaders: grant.upstreamHeaders };
+      });
+
+      return {
+        issueGrant,
+        revokeBotGrants,
+        authorizeToolCall,
+      } satisfies BotToolRelayShape;
+    }),
+  );
+}

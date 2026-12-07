@@ -144,6 +144,29 @@ import {
   AttachmentUploadSigningKeyError,
 } from "./assets.ts";
 import {
+  BotDecideApprovalInput,
+  BotDeleteInput,
+  BotDeleteResult,
+  BotError,
+  BotListInput,
+  BotListResult,
+  BotMutationResult,
+  BotAddKnowledgeInput,
+  BotSendMessageInput,
+  BotSetPausedInput,
+  BotUndoMemoryInput,
+  BotUpsertInput,
+} from "./bot.ts";
+import {
+  FeishuConfigUpsertInput,
+  ImChannelsGetInput,
+  ImChannelsState,
+  ImConnectorError,
+  ImTestConnectionInput,
+  ImTestConnectionResult,
+  WeComConfigUpsertInput,
+} from "./imConnector.ts";
+import {
   PersistChatAttachmentsError,
   PersistChatAttachmentsInput,
   PersistChatAttachmentsResult,
@@ -683,6 +706,20 @@ export const WS_METHODS = {
   guestShareCreate: "guestShare.create",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
+
+  botsSubscribe: "bots.subscribe",
+  botsUpsert: "bots.upsert",
+  botsSetPaused: "bots.setPaused",
+  botsDelete: "bots.delete",
+  botsDecideApproval: "bots.decideApproval",
+  botsUndoMemory: "bots.undoMemory",
+  botsSendMessage: "bots.sendMessage",
+  botsAddKnowledge: "bots.addKnowledge",
+
+  imGetChannels: "im.getChannels",
+  imUpsertFeishu: "im.upsertFeishu",
+  imUpsertWecom: "im.upsertWecom",
+  imTestConnection: "im.testConnection",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2539,6 +2576,79 @@ const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   error: Schema.Union([GuestShareCreateError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsSubscribeRpc = Rpc.make(WS_METHODS.botsSubscribe, {
+  payload: BotListInput,
+  success: BotListResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsBotsUpsertRpc = Rpc.make(WS_METHODS.botsUpsert, {
+  payload: BotUpsertInput,
+  success: BotMutationResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsSetPausedRpc = Rpc.make(WS_METHODS.botsSetPaused, {
+  payload: BotSetPausedInput,
+  success: BotMutationResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsDeleteRpc = Rpc.make(WS_METHODS.botsDelete, {
+  payload: BotDeleteInput,
+  success: BotDeleteResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsDecideApprovalRpc = Rpc.make(WS_METHODS.botsDecideApproval, {
+  payload: BotDecideApprovalInput,
+  success: BotMutationResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsUndoMemoryRpc = Rpc.make(WS_METHODS.botsUndoMemory, {
+  payload: BotUndoMemoryInput,
+  success: BotMutationResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsSendMessageRpc = Rpc.make(WS_METHODS.botsSendMessage, {
+  payload: BotSendMessageInput,
+  success: BotMutationResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsAddKnowledgeRpc = Rpc.make(WS_METHODS.botsAddKnowledge, {
+  payload: BotAddKnowledgeInput,
+  success: BotMutationResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsImGetChannelsRpc = Rpc.make(WS_METHODS.imGetChannels, {
+  payload: ImChannelsGetInput,
+  success: ImChannelsState,
+  error: Schema.Union([ImConnectorError, EnvironmentAuthorizationError]),
+});
+
+const WsImUpsertFeishuRpc = Rpc.make(WS_METHODS.imUpsertFeishu, {
+  payload: FeishuConfigUpsertInput,
+  success: ImChannelsState,
+  error: Schema.Union([ImConnectorError, EnvironmentAuthorizationError]),
+});
+
+const WsImUpsertWecomRpc = Rpc.make(WS_METHODS.imUpsertWecom, {
+  payload: WeComConfigUpsertInput,
+  success: ImChannelsState,
+  error: Schema.Union([ImConnectorError, EnvironmentAuthorizationError]),
+});
+
+const WsImTestConnectionRpc = Rpc.make(WS_METHODS.imTestConnection, {
+  payload: ImTestConnectionInput,
+  success: ImTestConnectionResult,
+  error: Schema.Union([ImConnectorError, EnvironmentAuthorizationError]),
+});
+
 const WsSecretsAnswerRequestRpc = Rpc.make(WS_METHODS.secretsAnswerRequest, {
   payload: SecretRequestAnswerInput,
   error: Schema.Union([SecretRequestError, EnvironmentAuthorizationError]),
@@ -2854,4 +2964,16 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+  WsBotsSubscribeRpc,
+  WsBotsUpsertRpc,
+  WsBotsSetPausedRpc,
+  WsBotsDeleteRpc,
+  WsBotsDecideApprovalRpc,
+  WsBotsUndoMemoryRpc,
+  WsBotsSendMessageRpc,
+  WsBotsAddKnowledgeRpc,
+  WsImGetChannelsRpc,
+  WsImUpsertFeishuRpc,
+  WsImUpsertWecomRpc,
+  WsImTestConnectionRpc,
 ).middleware(RpcScopeAuthorization);

@@ -77,4 +77,6 @@ export * from "./secretRequest.ts";
 export * from "./agentFeedback.ts";
 export * from "./secretReference.ts";
 export * from "./settingsSecretValue.ts";
+export * from "./bot.ts";
+export * from "./imConnector.ts";
 export * from "./clientRpcPermissions.ts";
