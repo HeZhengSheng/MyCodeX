@@ -1,5 +1,8 @@
 import type { RelayManagedEndpoint } from "@t3tools/contracts/relay";
+import * as Config from "effect/Config";
 import * as Schema from "effect/Schema";
+
+export const selfHostedRelay = Config.Boolean("RELAY_SELF_HOSTED").pipe(Config.withDefault(false));
 
 const DNS_LABEL_MAX_LENGTH = 63;
 const MANAGED_ENDPOINT_HASH_LENGTH = 16;

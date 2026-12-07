@@ -337,3 +337,7 @@ export const layerApi = HttpApiBuilder.group(
     return handlers.handleRaw("ingest", ({ request, params }) => telemetry.handle(request, params));
   }),
 );
+
+export const layerDisabledApi = HttpApiBuilder.group(RelayApi, "mobileTelemetry", (handlers) =>
+  handlers.handleRaw("ingest", () => Effect.succeed(errorResponse(404, "telemetry_disabled"))),
+);

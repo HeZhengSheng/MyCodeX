@@ -85,6 +85,11 @@ jobs:
       - name: Build Windows x64 NSIS installer
         shell: pwsh
         env:
+          MXCODE_RELAY_URL: ${{ vars.MXCODE_RELAY_URL }}
+          MXCODE_HOSTED_APP_URL: ${{ vars.MXCODE_HOSTED_APP_URL }}
+          MXCODE_CLERK_PUBLISHABLE_KEY: ${{ vars.MXCODE_CLERK_PUBLISHABLE_KEY }}
+          MXCODE_CLERK_JWT_TEMPLATE: ${{ vars.MXCODE_CLERK_JWT_TEMPLATE }}
+          MXCODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ vars.MXCODE_CLERK_CLI_OAUTH_CLIENT_ID }}
           MXCODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
         run: |
           $ver = "${{ steps.meta.outputs.version }}"

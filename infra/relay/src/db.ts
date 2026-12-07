@@ -1,3 +1,6 @@
+import * as Config from "effect/Config";
+import * as Redacted from "effect/Redacted";
+import { selfHostedRelay } from "./deploymentConfig.ts";
 import type { PgClient } from "@effect/sql-pg/PgClient";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle";
@@ -74,12 +77,41 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
 });
 
 export const RelayHyperdrive = Effect.gen(function* () {
-  const { runtimeRole } = yield* PlanetscaleDatabase;
+  const selfHosted = yield* selfHostedRelay;
+  const origin = selfHosted
+    ? yield* Config.Redacted("DATABASE_URL").pipe(
+        Config.map((connectionString) => {
+          try {
+            const url = new URL(Redacted.value(connectionString));
+            if (
+              !["postgres:", "postgresql:"].includes(url.protocol) ||
+              !url.hostname ||
+              !url.username ||
+              !url.password ||
+              url.pathname.length < 2
+            )
+              throw new Error();
+            return {
+              scheme: "postgresql" as const,
+              host: url.hostname,
+              port: url.port ? Number(url.port) : 5432,
+              database: decodeURIComponent(url.pathname.slice(1)),
+              user: decodeURIComponent(url.username),
+              password: Redacted.make(decodeURIComponent(url.password)),
+            };
+          } catch {
+            throw new Error(
+              "DATABASE_URL must be a direct PostgreSQL connection URL with credentials.",
+            );
+          }
+        }),
+      )
+    : (yield* PlanetscaleDatabase).runtimeRole.origin;
   return yield* Cloudflare.Hyperdrive.Connection("RelayHyperdrive", {
-    origin: runtimeRole.origin,
+    origin,
     caching: {
       disabled: true,
     },
-    originConnectionLimit: 40,
+    originConnectionLimit: selfHosted ? 10 : 40,
   });
 });
