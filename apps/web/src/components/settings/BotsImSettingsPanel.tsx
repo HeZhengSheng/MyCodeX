@@ -1,16 +1,53 @@
 import { useAtomValue } from "@effect/atom-react";
+import type {
+  BotRecord,
+  EnvironmentId,
+  FeishuChannelView,
+  WeComChannelView,
+  WeComMode,
+} from "@t3tools/contracts";
+import { Link } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
-import type { BotPermissionMode, BotRecord, EnvironmentId, WeComMode } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, Var } from "gt-react";
+import {
+  BotIcon,
+  ExternalLinkIcon,
+  MessageSquareIcon,
+  PencilIcon,
+  PlusIcon,
+  Settings2Icon,
+  Trash2Icon,
+  WifiIcon,
+} from "lucide-react";
 import { useState } from "react";
+
+import { requestConfirmDialog } from "../../confirmDialog";
+import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
+import { useEnvironmentProviders } from "../../state/environments";
+import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
+import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../ui/dialog";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Input } from "../ui/input";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
-import { useAtomCommand } from "../../state/use-atom-command";
-import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
+import { Label } from "../ui/label";
+import { Switch } from "../ui/switch";
+import {
+  BotEditorDialog,
+  formatBotModelDisplay,
+  type BotEditorSubmitValue,
+} from "./BotEditorDialog";
+import { SecretInput } from "./SecretInput";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useSearchableSetting } from "./settingsSearch";
@@ -19,375 +56,667 @@ const botsListAtom = environmentAtomList("web-bots-list", (environmentId) =>
   serverEnvironment.botsLive({ environmentId, input: {} }),
 );
 
-function ImChannelsSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function statusBadgeVariant(status: string | undefined) {
+  if (status === "connected") return "success" as const;
+  if (status === "error") return "error" as const;
+  if (status === "connecting") return "warning" as const;
+  return "secondary" as const;
+}
+
+function FeishuConfigDialog({
+  environmentId,
+  initial,
+  onClose,
+  onSaved,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly initial: FeishuChannelView | undefined;
+  readonly onClose: () => void;
+  readonly onSaved: () => void;
+}) {
   const gt = useGT();
-  const searchableSetting = useSearchableSetting();
-  const query = useEnvironmentQuery(serverEnvironment.imChannels({ environmentId, input: {} }));
   const upsertFeishu = useAtomCommand(serverEnvironment.upsertFeishuChannel);
+  const testConnection = useAtomCommand(serverEnvironment.testImChannel);
+
+  const [enabled, setEnabled] = useState(initial?.enabled ?? true);
+  const [appId, setAppId] = useState(initial?.appId ?? "");
+  const [appSecret, setAppSecret] = useState("");
+  const [baseUrl, setBaseUrl] = useState(initial?.openApiBaseUrl ?? "");
+  const [busy, setBusy] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(initial?.lastError ?? null);
+  const [isError, setIsError] = useState(initial?.status === "error");
+
+  const handleSaveAndTest = async () => {
+    setBusy(true);
+    setIsError(false);
+    setStatusMsg(gt("正在保存并校验飞书凭证..."));
+    const saveRes = await upsertFeishu({
+      environmentId,
+      input: {
+        enabled,
+        appId: appId.trim(),
+        ...(appSecret ? { appSecret } : {}),
+        ...(baseUrl.trim() ? { openApiBaseUrl: baseUrl.trim() } : {}),
+      },
+    });
+    if (saveRes._tag !== "Success") {
+      setBusy(false);
+      setIsError(true);
+      setStatusMsg(formatEnvironmentQueryError(saveRes.cause));
+      return;
+    }
+    const testRes = await testConnection({ environmentId, input: { channel: "feishu" } });
+    setBusy(false);
+    if (testRes._tag === "Success") {
+      setIsError(!testRes.value.ok);
+      setStatusMsg(testRes.value.message);
+      onSaved();
+    } else {
+      setIsError(true);
+      setStatusMsg(formatEnvironmentQueryError(testRes.cause));
+    }
+  };
+
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) onClose();
+      }}
+    >
+      <DialogPopup className="max-h-[calc(100dvh-4rem)] max-w-xl overflow-hidden">
+        <DialogHeader>
+          <DialogTitle>
+            <T>配置飞书（Feishu）长连接通道</T>
+          </DialogTitle>
+          <DialogDescription>
+            <T>
+              基于官方 WebSocket 长连接收发群消息与交互审批卡片，企业内网无需配置公网域名或 IP。
+            </T>
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="space-y-4">
+            <div className="rounded-lg border border-border/70 bg-muted/30 p-3 text-xs text-muted-foreground space-y-1">
+              <div className="font-medium text-foreground">
+                <T>3 步接入指引：</T>
+              </div>
+              <div>
+                <T>1. 登录飞书开放平台 → 创建“企业自建应用” → 在应用能力中启用“机器人”。</T>
+              </div>
+              <div>
+                <T>2. 在“凭证与基础信息”复制 App ID 与 App Secret 填入下方。</T>
+              </div>
+              <div>
+                <T>
+                  3. 在“事件与回调”选择 <strong>使用长连接接收事件</strong>，添加{" "}
+                  <Var>im.message.receive_v1</Var> 权限及卡片回调后发布版本。
+                </T>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between rounded-lg border border-border/70 px-3 py-2">
+              <span className="text-sm font-medium">
+                <T>启用飞书后台长连接</T>
+              </span>
+              <Switch
+                checked={enabled}
+                onCheckedChange={setEnabled}
+                aria-label={gt("启用飞书后台长连接")}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="feishu-app-id">
+                <T>App ID</T>
+              </Label>
+              <Input
+                id="feishu-app-id"
+                placeholder={gt("例如：cli_a7xxxxxxxxxx")}
+                value={appId}
+                onChange={(e) => setAppId(e.target.value)}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="feishu-app-secret">
+                <T>App Secret</T>
+              </Label>
+              <SecretInput
+                id="feishu-app-secret"
+                configured={Boolean(initial?.hasAppSecret)}
+                placeholder={gt("填入飞书 App Secret")}
+                value={appSecret}
+                onChange={(e) => setAppSecret(e.target.value)}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="feishu-openapi-base">
+                <T>私有化 OpenAPI 地址（可选）</T>
+              </Label>
+              <Input
+                id="feishu-openapi-base"
+                placeholder={gt("公网飞书留空即可，默认 https://open.feishu.cn")}
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+              />
+            </div>
+
+            {statusMsg ? (
+              <div
+                role="status"
+                className={`rounded-md border px-3 py-2 text-xs ${
+                  isError
+                    ? "border-destructive/40 bg-destructive/10 text-destructive"
+                    : "border-border bg-muted/40 text-foreground"
+                }`}
+              >
+                {statusMsg}
+              </div>
+            ) : null}
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={onClose}>
+            <T>关闭</T>
+          </Button>
+          <Button disabled={busy} onClick={() => void handleSaveAndTest()}>
+            <WifiIcon className="size-3.5" />
+            {busy ? <T>正在校验并连接…</T> : <T>保存并测试长连接</T>}
+          </Button>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+function WeComConfigDialog({
+  environmentId,
+  initial,
+  onClose,
+  onSaved,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly initial: WeComChannelView | undefined;
+  readonly onClose: () => void;
+  readonly onSaved: () => void;
+}) {
+  const gt = useGT();
   const upsertWecom = useAtomCommand(serverEnvironment.upsertWecomChannel);
   const testConnection = useAtomCommand(serverEnvironment.testImChannel);
 
-  const [fsAppId, setFsAppId] = useState("");
-  const [fsAppSecret, setFsAppSecret] = useState("");
-  const [fsBaseUrl, setFsBaseUrl] = useState("");
-  const [fsTestMsg, setFsTestMsg] = useState<string | null>(null);
+  const [enabled, setEnabled] = useState(initial?.enabled ?? true);
+  const [mode, setMode] = useState<WeComMode>(initial?.mode ?? "webhook");
+  const [webhookUrl, setWebhookUrl] = useState(initial?.webhookUrl ?? "");
+  const [corpId, setCorpId] = useState(initial?.corpId ?? "");
+  const [agentId, setAgentId] = useState(initial?.agentId ?? "");
+  const [secret, setSecret] = useState("");
+  const [gatewayUrl, setGatewayUrl] = useState(initial?.gatewayUrl ?? "");
+  const [busy, setBusy] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(initial?.lastError ?? null);
+  const [isError, setIsError] = useState(initial?.status === "error");
 
-  const [wcMode, setWcMode] = useState<WeComMode>("webhook");
-  const [wcWebhookUrl, setWcWebhookUrl] = useState("");
-  const [wcCorpId, setWcCorpId] = useState("");
-  const [wcAgentId, setWcAgentId] = useState("");
-  const [wcSecret, setWcSecret] = useState("");
-  const [wcGatewayUrl, setWcGatewayUrl] = useState("");
-  const [wcTestMsg, setWcTestMsg] = useState<string | null>(null);
-
-  const feishu = query.data?.feishu;
-  const wecom = query.data?.wecom;
-
-  const handleSaveAndTestFeishu = async () => {
-    setFsTestMsg(gt("正在保存并校验飞书凭证..."));
-    await upsertFeishu({
+  const handleSaveAndTest = async () => {
+    setBusy(true);
+    setIsError(false);
+    setStatusMsg(gt("正在保存并验证企业微信配置..."));
+    const saveRes = await upsertWecom({
       environmentId,
       input: {
-        enabled: true,
-        appId: fsAppId || feishu?.appId || "",
-        ...(fsAppSecret ? { appSecret: fsAppSecret } : {}),
-        ...(fsBaseUrl ? { openApiBaseUrl: fsBaseUrl } : {}),
+        enabled,
+        mode,
+        ...(webhookUrl.trim() ? { webhookUrl: webhookUrl.trim() } : {}),
+        ...(corpId.trim() ? { corpId: corpId.trim() } : {}),
+        ...(agentId.trim() ? { agentId: agentId.trim() } : {}),
+        ...(secret ? { secret } : {}),
+        ...(gatewayUrl.trim() ? { gatewayUrl: gatewayUrl.trim() } : {}),
       },
     });
-    const res = await testConnection({ environmentId, input: { channel: "feishu" } });
-    if (res && "message" in res) {
-      setFsTestMsg(String(res.message));
+    if (saveRes._tag !== "Success") {
+      setBusy(false);
+      setIsError(true);
+      setStatusMsg(formatEnvironmentQueryError(saveRes.cause));
+      return;
     }
-    query.refresh();
+    const testRes = await testConnection({ environmentId, input: { channel: "wecom" } });
+    setBusy(false);
+    if (testRes._tag === "Success") {
+      setIsError(!testRes.value.ok);
+      setStatusMsg(testRes.value.message);
+      onSaved();
+    } else {
+      setIsError(true);
+      setStatusMsg(formatEnvironmentQueryError(testRes.cause));
+    }
   };
 
-  const handleSaveAndTestWecom = async () => {
-    setWcTestMsg(gt("正在校验企业微信配置..."));
-    await upsertWecom({
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) onClose();
+      }}
+    >
+      <DialogPopup className="max-h-[calc(100dvh-4rem)] max-w-xl overflow-hidden">
+        <DialogHeader>
+          <DialogTitle>
+            <T>配置企业微信（WeCom）接入通道</T>
+          </DialogTitle>
+          <DialogDescription>
+            <T>根据内网环境选择群机器人单向推送、MX Connect 中继或自托管内网网关。</T>
+          </DialogDescription>
+        </DialogHeader>
+        <DialogPanel>
+          <div className="space-y-4">
+            <div className="flex items-center justify-between rounded-lg border border-border/70 px-3 py-2">
+              <span className="text-sm font-medium">
+                <T>启用企业微信通道</T>
+              </span>
+              <Switch
+                checked={enabled}
+                onCheckedChange={setEnabled}
+                aria-label={gt("启用企业微信通道")}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label>
+                <T>接入模式</T>
+              </Label>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {(
+                  [
+                    ["webhook", gt("模式 A：群 Webhook"), gt("单向日报与巡检通知")],
+                    ["mx_connect", gt("模式 B：MX Connect"), gt("公网中继双向对话")],
+                    ["intranet_gateway", gt("模式 C：内网网关"), gt("纯内网 WebSocket")],
+                  ] as const
+                ).map(([itemMode, title, hint]) => (
+                  <button
+                    key={itemMode}
+                    type="button"
+                    onClick={() => setMode(itemMode)}
+                    className={`rounded-lg border p-2.5 text-left transition-colors ${
+                      mode === itemMode
+                        ? "border-primary bg-primary/8 text-foreground"
+                        : "border-border/70 bg-card/40 text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <div className="text-xs font-semibold text-foreground">{title}</div>
+                    <div className="mt-0.5 text-2xs text-muted-foreground">{hint}</div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {mode === "webhook" ? (
+              <div className="space-y-2">
+                <Label htmlFor="wecom-webhook-url">
+                  <T>群机器人 Webhook URL</T>
+                </Label>
+                <Input
+                  id="wecom-webhook-url"
+                  placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."
+                  value={webhookUrl}
+                  onChange={(e) => setWebhookUrl(e.target.value)}
+                />
+                <p className="text-2xs text-muted-foreground">
+                  <T>点击下方校验时，将向该群发送一条实时测试消息以验证通道可用。</T>
+                </p>
+              </div>
+            ) : mode === "mx_connect" ? (
+              <div className="space-y-3">
+                <div className="rounded-md border border-border/70 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                  <T>
+                    企微后台回调地址：
+                    <Var>
+                      {initial?.mxConnectCallbackUrl ?? "https://relay.mxcode.dev/im/wecom/default"}
+                    </Var>
+                  </T>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="wecom-corp-id">CorpID</Label>
+                    <Input
+                      id="wecom-corp-id"
+                      placeholder="ww..."
+                      value={corpId}
+                      onChange={(e) => setCorpId(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="wecom-agent-id">AgentID</Label>
+                    <Input
+                      id="wecom-agent-id"
+                      placeholder="1000002"
+                      value={agentId}
+                      onChange={(e) => setAgentId(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="wecom-secret">
+                    <T>应用 Secret</T>
+                  </Label>
+                  <SecretInput
+                    id="wecom-secret"
+                    configured={Boolean(initial?.hasSecret)}
+                    placeholder={gt("填入企微自建应用 Secret")}
+                    value={secret}
+                    onChange={(e) => setSecret(e.target.value)}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <Label htmlFor="wecom-gateway-url">
+                  <T>内网自托管网关地址</T>
+                </Label>
+                <Input
+                  id="wecom-gateway-url"
+                  placeholder="wss://im-gw.internal.corp/ws"
+                  value={gatewayUrl}
+                  onChange={(e) => setGatewayUrl(e.target.value)}
+                />
+              </div>
+            )}
+
+            {statusMsg ? (
+              <div
+                role="status"
+                className={`rounded-md border px-3 py-2 text-xs ${
+                  isError
+                    ? "border-destructive/40 bg-destructive/10 text-destructive"
+                    : "border-border bg-muted/40 text-foreground"
+                }`}
+              >
+                {statusMsg}
+              </div>
+            ) : null}
+          </div>
+        </DialogPanel>
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={onClose}>
+            <T>关闭</T>
+          </Button>
+          <Button disabled={busy} onClick={() => void handleSaveAndTest()}>
+            <WifiIcon className="size-3.5" />
+            {busy ? <T>正在校验…</T> : <T>保存并发送测试</T>}
+          </Button>
+        </DialogFooter>
+      </DialogPopup>
+    </Dialog>
+  );
+}
+
+function BotsAndImSettingsContent({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
+  const channelsQuery = useEnvironmentQuery(
+    serverEnvironment.imChannels({ environmentId, input: {} }),
+  );
+  const queries = useAtomValue(botsListAtom(environmentIdsKey([environmentId])));
+  const providersByEnvironment = useEnvironmentProviders();
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+
+  const upsertBot = useAtomCommand(serverEnvironment.upsertBot);
+  const setPaused = useAtomCommand(serverEnvironment.setBotPaused);
+  const deleteBot = useAtomCommand(serverEnvironment.deleteBot);
+
+  const [feishuDialogOpen, setFeishuDialogOpen] = useState(false);
+  const [wecomDialogOpen, setWecomDialogOpen] = useState(false);
+  const [botDialog, setBotDialog] = useState<{ editing?: BotRecord } | null>(null);
+
+  const feishu = channelsQuery.data?.feishu;
+  const wecom = channelsQuery.data?.wecom;
+  const providers = providersByEnvironment.get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
+  const firstQuery = queries[0];
+  const bots: ReadonlyArray<BotRecord> = firstQuery
+    ? AsyncResult.getOrElse(firstQuery, () => ({ bots: [] as ReadonlyArray<BotRecord> })).bots
+    : [];
+
+  const handleSaveBot = async (value: BotEditorSubmitValue): Promise<boolean> => {
+    const res = await upsertBot({
       environmentId,
-      input: {
-        enabled: true,
-        mode: wcMode,
-        ...(wcWebhookUrl ? { webhookUrl: wcWebhookUrl } : {}),
-        ...(wcCorpId ? { corpId: wcCorpId } : {}),
-        ...(wcAgentId ? { agentId: wcAgentId } : {}),
-        ...(wcSecret ? { secret: wcSecret } : {}),
-        ...(wcGatewayUrl ? { gatewayUrl: wcGatewayUrl } : {}),
-      },
+      input: value,
     });
-    const res = await testConnection({ environmentId, input: { channel: "wecom" } });
-    if (res && "message" in res) {
-      setWcTestMsg(String(res.message));
-    }
-    query.refresh();
+    return res._tag === "Success";
+  };
+
+  const handleDeleteBot = async (bot: BotRecord) => {
+    const confirmed = await requestConfirmDialog(
+      gt("确定要删除 Bot「{name}」吗？其独立工作区与记忆文件也将一并移除。", {
+        name: bot.name,
+      }),
+      { variant: "destructive" },
+    );
+    if (confirmed === false) return;
+    await deleteBot({
+      environmentId,
+      input: { id: bot.id },
+    });
   };
 
   return (
     <>
       <SettingsSection
         id={searchableSetting("bots-feishu").id}
-        title={gt("飞书（Feishu）接入配置 · 内网免公网长连接")}
+        title={gt("IM 通道接入（飞书 / 企业微信）")}
+        icon={<MessageSquareIcon className="size-4 text-muted-foreground" />}
       >
-        <div className="px-4 py-3 text-xs text-muted-foreground space-y-1 border-b border-border/60 bg-muted/30">
-          <div className="font-medium text-foreground">
-            <T>3 步快速配置指引：</T>
-          </div>
-          <div>
-            <T>1. 登录飞书开放平台 → 创建“企业自建应用” → 在应用能力中开启“机器人”。</T>
-          </div>
-          <div>
-            <T>2. 复制 App ID 与 App Secret 填入下方（私有化飞书可填内网 OpenAPI 地址）。</T>
-          </div>
-          <div>
-            <T>
-              3. 在飞书后台“事件与回调”选择 <strong>使用长连接接收事件</strong>（无需公网
-              IP/域名），勾选接收消息与卡片回调权限并发布。
-            </T>
-          </div>
-        </div>
-        <div className="p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-muted-foreground">
-              <T>当前状态：{feishu?.status ?? "disconnected"}</T>
-              {feishu?.hasAppSecret ? <T>（密钥已保存在本地）</T> : null}
+        <SettingsRow
+          title={
+            <span className="flex flex-wrap items-center gap-2">
+              <span>
+                <T>飞书（Feishu）长连接</T>
+              </span>
+              <Badge variant={statusBadgeVariant(feishu?.status)} size="sm">
+                {feishu?.status === "connected" ? (
+                  <T>已连接</T>
+                ) : feishu?.status === "error" ? (
+                  <T>校验失败</T>
+                ) : feishu?.status === "connecting" ? (
+                  <T>连接中</T>
+                ) : (
+                  <T>未配置</T>
+                )}
+              </Badge>
             </span>
-            <Badge variant={feishu?.status === "connected" ? "default" : "secondary"}>
-              {feishu?.status === "connected" ? <T>已就绪</T> : <T>待配置</T>}
-            </Badge>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input
-              placeholder={feishu?.appId || gt("飞书 App ID (cli_xxx)")}
-              value={fsAppId}
-              onChange={(e) => setFsAppId(e.target.value)}
-            />
-            <Input
-              type="password"
-              placeholder={
-                feishu?.hasAppSecret ? gt("已保存（如需更换请重新输入）") : gt("飞书 App Secret")
-              }
-              value={fsAppSecret}
-              onChange={(e) => setFsAppSecret(e.target.value)}
-            />
-          </div>
-          <Input
-            placeholder={feishu?.openApiBaseUrl || gt("私有化飞书 OpenAPI 地址（公网飞书留空）")}
-            value={fsBaseUrl}
-            onChange={(e) => setFsBaseUrl(e.target.value)}
-          />
-          <div className="flex items-center gap-3">
-            <Button size="sm" onClick={() => void handleSaveAndTestFeishu()}>
-              <T>保存并测试飞书长连接</T>
+          }
+          description={
+            feishu?.appId
+              ? gt("App ID：{appId} · 内网免公网 WebSocket 双向收发", { appId: feishu.appId })
+              : gt("免公网 IP/域名直连飞书群，支持 @Bot 问答与 Needs You 审批卡片。")
+          }
+          status={feishu?.lastError}
+          control={
+            <Button size="sm" variant="outline" onClick={() => setFeishuDialogOpen(true)}>
+              <Settings2Icon className="size-3.5" />
+              <T>配置飞书</T>
             </Button>
-            {fsTestMsg ? <span className="text-xs text-muted-foreground">{fsTestMsg}</span> : null}
-          </div>
-        </div>
+          }
+        />
+
+        <SettingsRow
+          id={searchableSetting("bots-wecom").id}
+          title={
+            <span className="flex flex-wrap items-center gap-2">
+              <span>
+                <T>企业微信（WeCom）</T>
+              </span>
+              <Badge variant={statusBadgeVariant(wecom?.status)} size="sm">
+                {wecom?.status === "connected" ? (
+                  <T>已就绪</T>
+                ) : wecom?.status === "error" ? (
+                  <T>校验失败</T>
+                ) : (
+                  <T>未配置</T>
+                )}
+              </Badge>
+              {wecom ? (
+                <Badge variant="outline" size="sm">
+                  {wecom.mode === "webhook"
+                    ? gt("Webhook")
+                    : wecom.mode === "mx_connect"
+                      ? gt("MX Connect")
+                      : gt("内网网关")}
+                </Badge>
+              ) : null}
+            </span>
+          }
+          description={gt("支持群机器人单向推送、公网 MX Connect 中继与纯内网网关 3 种选路模式。")}
+          status={wecom?.lastError}
+          control={
+            <Button size="sm" variant="outline" onClick={() => setWecomDialogOpen(true)}>
+              <Settings2Icon className="size-3.5" />
+              <T>配置企微</T>
+            </Button>
+          }
+        />
       </SettingsSection>
 
       <SettingsSection
-        id={searchableSetting("bots-wecom").id}
-        title={gt("企业微信（WeCom）接入配置 · 网络选路引导")}
+        id={searchableSetting("bots-list").id}
+        title={gt("数字员工 Bot 管理（纯本地工作区）")}
+        icon={<BotIcon className="size-4 text-muted-foreground" />}
+        headerAction={
+          <Button size="xs" onClick={() => setBotDialog({})}>
+            <PlusIcon className="size-3.5" />
+            <T>新建 Bot</T>
+          </Button>
+        }
       >
-        <div className="p-4 space-y-3">
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="xs"
-              variant={wcMode === "webhook" ? "default" : "outline"}
-              onClick={() => setWcMode("webhook")}
-            >
-              <T>模式 A：仅群通知 Webhook</T>
-            </Button>
-            <Button
-              size="xs"
-              variant={wcMode === "mx_connect" ? "default" : "outline"}
-              onClick={() => setWcMode("mx_connect")}
-            >
-              <T>模式 B：公网 MX Connect 双向</T>
-            </Button>
-            <Button
-              size="xs"
-              variant={wcMode === "intranet_gateway" ? "default" : "outline"}
-              onClick={() => setWcMode("intranet_gateway")}
-            >
-              <T>模式 C：纯内网自托管网关</T>
-            </Button>
+        {bots.length === 0 ? (
+          <div className="p-6">
+            <Empty size="compact">
+              <EmptyMedia variant="icon">
+                <BotIcon />
+              </EmptyMedia>
+              <EmptyHeader>
+                <EmptyTitle>
+                  <T>还没有数字员工 Bot</T>
+                </EmptyTitle>
+                <EmptyDescription>
+                  <T>
+                    为数据开发、BI 运维或 AI 培训老师创建独立工作区，默认开启只读护栏，不绑定 Git。
+                  </T>
+                </EmptyDescription>
+              </EmptyHeader>
+              <Button size="sm" onClick={() => setBotDialog({})}>
+                <PlusIcon className="size-3.5" />
+                <T>新建第一个 Bot</T>
+              </Button>
+            </Empty>
           </div>
-
-          {wcMode === "webhook" ? (
-            <Input
-              placeholder={
-                wecom?.webhookUrl || "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."
-              }
-              value={wcWebhookUrl}
-              onChange={(e) => setWcWebhookUrl(e.target.value)}
-            />
-          ) : wcMode === "mx_connect" ? (
-            <div className="space-y-2">
-              <div className="text-xs text-muted-foreground">
-                <T>
-                  回调地址：
-                  {wecom?.mxConnectCallbackUrl ?? "https://relay.mxcode.dev/im/wecom/default"}
-                </T>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <Input
-                  placeholder={wecom?.corpId || "CorpID"}
-                  value={wcCorpId}
-                  onChange={(e) => setWcCorpId(e.target.value)}
-                />
-                <Input
-                  placeholder={wecom?.agentId || "AgentID"}
-                  value={wcAgentId}
-                  onChange={(e) => setWcAgentId(e.target.value)}
-                />
-                <Input
-                  type="password"
-                  placeholder={wecom?.hasSecret ? gt("Secret 已保存") : gt("应用 Secret")}
-                  value={wcSecret}
-                  onChange={(e) => setWcSecret(e.target.value)}
-                />
-              </div>
-            </div>
-          ) : (
-            <Input
-              placeholder={
-                wecom?.gatewayUrl || gt("内网网关 WebSocket 地址 (wss://im-gw.internal/ws)")
-              }
-              value={wcGatewayUrl}
-              onChange={(e) => setWcGatewayUrl(e.target.value)}
-            />
-          )}
-
-          <div className="flex items-center gap-3">
-            <Button size="sm" onClick={() => void handleSaveAndTestWecom()}>
-              <T>保存并校验企业微信配置</T>
-            </Button>
-            {wcTestMsg ? <span className="text-xs text-muted-foreground">{wcTestMsg}</span> : null}
-          </div>
-        </div>
+        ) : (
+          bots.map((bot) => {
+            const pendingCount = bot.approvals.filter((a) => a.status === "pending").length;
+            const modelText = bot.fallbackModel
+              ? `${formatBotModelDisplay(bot.primaryModel)} → ${formatBotModelDisplay(bot.fallbackModel)}`
+              : formatBotModelDisplay(bot.primaryModel);
+            return (
+              <SettingsRow
+                key={bot.id}
+                title={
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span>{bot.name}</span>
+                    <Badge variant={bot.paused ? "secondary" : "success"} size="sm">
+                      {bot.paused ? <T>已暂停</T> : <T>运行中</T>}
+                    </Badge>
+                    <Badge variant="outline" size="sm">
+                      {bot.permissionMode === "open" ? (
+                        <T>开放协作</T>
+                      ) : bot.permissionMode === "owner_only" ? (
+                        <T>仅主人可用</T>
+                      ) : (
+                        <T>同事只读 + 写必审批</T>
+                      )}
+                    </Badge>
+                    {pendingCount > 0 ? (
+                      <Badge variant="warning" size="sm">
+                        <T>
+                          <Var>{pendingCount}</Var> 待审批
+                        </T>
+                      </Badge>
+                    ) : null}
+                  </span>
+                }
+                description={gt("模型：{model} · 已挂载 {mcpCount} 个 MCP 工具 · 工作区：{dir}", {
+                  model: modelText,
+                  mcpCount: bot.mcpPolicies.length,
+                  dir: bot.workspaceDir,
+                })}
+                control={
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Switch
+                      checked={!bot.paused}
+                      onCheckedChange={(checked) =>
+                        void setPaused({
+                          environmentId,
+                          input: { id: bot.id, paused: !checked },
+                        })
+                      }
+                      aria-label={gt("切换 {name} 运行状态", { name: bot.name })}
+                    />
+                    <Link to="/bots/$botId" params={{ botId: bot.id }}>
+                      <Button size="xs" variant="secondary">
+                        <ExternalLinkIcon className="size-3" />
+                        <T>工作台</T>
+                      </Button>
+                    </Link>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => setBotDialog({ editing: bot })}
+                    >
+                      <PencilIcon className="size-3" />
+                      <T>编辑</T>
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      aria-label={gt("删除 {name}", { name: bot.name })}
+                      onClick={() => void handleDeleteBot(bot)}
+                    >
+                      <Trash2Icon className="size-3.5 text-muted-foreground" />
+                    </Button>
+                  </div>
+                }
+              />
+            );
+          })
+        )}
       </SettingsSection>
+
+      {feishuDialogOpen ? (
+        <FeishuConfigDialog
+          environmentId={environmentId}
+          initial={feishu}
+          onClose={() => setFeishuDialogOpen(false)}
+          onSaved={() => channelsQuery.refresh()}
+        />
+      ) : null}
+
+      {wecomDialogOpen ? (
+        <WeComConfigDialog
+          environmentId={environmentId}
+          initial={wecom}
+          onClose={() => setWecomDialogOpen(false)}
+          onSaved={() => channelsQuery.refresh()}
+        />
+      ) : null}
+
+      {botDialog ? (
+        <BotEditorDialog
+          environmentId={environmentId}
+          {...(botDialog.editing ? { initial: botDialog.editing } : {})}
+          providers={providers}
+          settings={settings}
+          onClose={() => setBotDialog(null)}
+          onSave={handleSaveBot}
+        />
+      ) : null}
     </>
-  );
-}
-
-function BotManagementSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const gt = useGT();
-  const searchableSetting = useSearchableSetting();
-  const queries = useAtomValue(botsListAtom(environmentIdsKey([environmentId])));
-  const upsertBot = useAtomCommand(serverEnvironment.upsertBot);
-  const setPaused = useAtomCommand(serverEnvironment.setBotPaused);
-  const deleteBot = useAtomCommand(serverEnvironment.deleteBot);
-
-  const [name, setName] = useState("");
-  const [soul, setSoul] = useState("");
-  const [primaryModel, setPrimaryModel] = useState("claude-sonnet");
-  const [fallbackModel, setFallbackModel] = useState("deepseek-chat");
-  const [permissionMode, setPermissionMode] = useState<BotPermissionMode>("read_only");
-  const [mcpList, setMcpList] = useState("fdl_query, fdl_task, finebi-roles");
-
-  const firstQuery = queries[0];
-  const bots: ReadonlyArray<BotRecord> = firstQuery
-    ? AsyncResult.getOrElse(firstQuery, () => ({ bots: [] as ReadonlyArray<BotRecord> })).bots
-    : [];
-
-  const handleCreate = async () => {
-    if (!name.trim()) return;
-    const mcps = mcpList
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .map((serverName) => ({
-        serverName,
-        readOnlyOnly: permissionMode === "read_only",
-        requireApprovalTools: [] as string[],
-      }));
-    await upsertBot({
-      environmentId,
-      input: {
-        name: name.trim(),
-        soul: soul.trim() || gt("协助团队处理数据研发与知识答疑任务。"),
-        primaryModel: primaryModel.trim() || "claude-sonnet",
-        ...(fallbackModel.trim() ? { fallbackModel: fallbackModel.trim() } : {}),
-        permissionMode,
-        mcpPolicies: mcps,
-        imChannels: ["feishu"],
-      },
-    });
-    setName("");
-    setSoul("");
-  };
-
-  return (
-    <SettingsSection
-      id={searchableSetting("bots-list").id}
-      title={gt("数字员工 Bot 管理（纯本地工作区 · 无需 Git）")}
-    >
-      <div className="p-4 space-y-3 border-b border-border/60">
-        <div className="text-xs font-medium text-foreground">
-          <T>快速新建 Bot（表单直建，默认冷启动只读护栏）</T>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <Input
-            placeholder={gt("Bot 名称（如：数据平台运维 Bot / AI 培训老师）")}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-          <Select
-            value={permissionMode}
-            onValueChange={(v) => {
-              if (v === "owner_only" || v === "read_only" || v === "open") {
-                setPermissionMode(v);
-              }
-            }}
-          >
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectPopup>
-              <SelectItem value="read_only">
-                <T>同事只读 + 写必审批（数据岗推荐）</T>
-              </SelectItem>
-              <SelectItem value="open">
-                <T>开放协作（培训/答疑岗推荐）</T>
-              </SelectItem>
-              <SelectItem value="owner_only">
-                <T>仅主人可用</T>
-              </SelectItem>
-            </SelectPopup>
-          </Select>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <Input
-            placeholder={gt("主模型（如 claude-sonnet）")}
-            value={primaryModel}
-            onChange={(e) => setPrimaryModel(e.target.value)}
-          />
-          <Input
-            placeholder={gt("撞限额备用模型（如 deepseek-chat）")}
-            value={fallbackModel}
-            onChange={(e) => setFallbackModel(e.target.value)}
-          />
-        </div>
-        <Input
-          placeholder={gt("挂载 MCP 工具（逗号分隔，纯知识库岗可留空）")}
-          value={mcpList}
-          onChange={(e) => setMcpList(e.target.value)}
-        />
-        <Input
-          placeholder={gt("岗位职责描述（SOUL.md，自动附带 ## Never 只读护栏）")}
-          value={soul}
-          onChange={(e) => setSoul(e.target.value)}
-        />
-        <Button size="sm" onClick={() => void handleCreate()} disabled={!name.trim()}>
-          <T>创建 Bot</T>
-        </Button>
-      </div>
-
-      {bots.length === 0 ? (
-        <SettingsRow
-          title={gt("尚未创建 Bot")}
-          description={gt("创建后将在本地生成独立工作目录与 knowledge/ 资料区，不绑定 Git 仓库。")}
-        />
-      ) : (
-        bots.map((bot) => (
-          <SettingsRow
-            key={bot.id}
-            title={bot.name}
-            description={gt(
-              `策略：${bot.permissionMode} · 主模型：${bot.primaryModel} · 工作区：${bot.workspaceDir}`,
-            )}
-            control={
-              <div className="flex items-center gap-2">
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() =>
-                    void setPaused({
-                      environmentId,
-                      input: { id: bot.id, paused: !bot.paused },
-                    })
-                  }
-                >
-                  {bot.paused ? <T>恢复</T> : <T>暂停</T>}
-                </Button>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() =>
-                    void deleteBot({
-                      environmentId,
-                      input: { id: bot.id },
-                    })
-                  }
-                >
-                  <T>删除</T>
-                </Button>
-              </div>
-            }
-          />
-        ))
-      )}
-    </SettingsSection>
   );
 }
 
@@ -409,8 +738,7 @@ export function BotsImSettingsPanel() {
 
   return (
     <SettingsPageContainer>
-      <ImChannelsSection environmentId={connected.environmentId} />
-      <BotManagementSection environmentId={connected.environmentId} />
+      <BotsAndImSettingsContent environmentId={connected.environmentId} />
     </SettingsPageContainer>
   );
 }

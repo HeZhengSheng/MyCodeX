@@ -1,16 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { BotRecord, EnvironmentId } from "@t3tools/contracts";
-import { Link } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
-import { T, useGT } from "gt-react";
-import { BotIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import { T, useGT, Var } from "gt-react";
+import { BotIcon, ChevronDownIcon, ChevronRightIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { Badge } from "../ui/badge";
-import { SidebarGroup } from "../ui/sidebar";
+import { SidebarGroup, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 
 const sidebarBotsAtom = environmentAtomList("web-sidebar-bots", (environmentId) =>
   serverEnvironment.botsLive({ environmentId, input: {} }),
@@ -18,6 +18,8 @@ const sidebarBotsAtom = environmentAtomList("web-sidebar-bots", (environmentId) 
 
 export function SidebarBotsSection() {
   const gt = useGT();
+  const navigate = useNavigate();
+  const pathname = useLocation({ select: (location) => location.pathname });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const [expanded, setExpanded] = useState(true);
   const connectedIds: EnvironmentId[] = primaryEnvironmentId ? [primaryEnvironmentId] : [];
@@ -34,10 +36,10 @@ export function SidebarBotsSection() {
   return (
     <SidebarGroup>
       <div className="px-2 py-1">
-        <div className="flex items-center justify-between px-1.5 py-1 text-2xs font-semibold uppercase tracking-wide text-muted-foreground">
+        <div className="flex items-center justify-between px-1.5 py-1 text-2xs font-semibold text-sidebar-muted-foreground">
           <button
             type="button"
-            className="flex items-center gap-1 hover:text-foreground"
+            className="flex items-center gap-1 hover:text-sidebar-foreground"
             onClick={() => setExpanded((prev) => !prev)}
           >
             {expanded ? (
@@ -46,60 +48,80 @@ export function SidebarBotsSection() {
               <ChevronRightIcon className="size-3.5" />
             )}
             <span>
-              <T>Bots</T>
+              <T>数字员工 Bot</T>
             </span>
             {bots.length > 0 ? <span className="text-3xs">({bots.length})</span> : null}
           </button>
           <div className="flex items-center gap-1.5">
             {pendingApprovals > 0 ? (
-              <Badge variant="secondary">
-                {gt("{count} pending", { count: pendingApprovals })}
+              <Badge variant="warning" size="sm">
+                <T>
+                  <Var>{pendingApprovals}</Var> 待审
+                </T>
               </Badge>
             ) : null}
-            <Link
-              to="/settings/bots"
-              className="rounded px-1 py-0.5 text-2xs font-medium hover:bg-accent hover:text-foreground"
+            <button
+              type="button"
+              onClick={() => void navigate({ to: "/settings/bots" })}
+              className="rounded px-1.5 py-0.5 text-2xs font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
             >
-              <T>Manage</T>
-            </Link>
+              <T>管理</T>
+            </button>
           </div>
         </div>
 
         {expanded ? (
-          <div className="mt-0.5 space-y-0.5">
+          <SidebarMenu>
             {bots.length === 0 ? (
-              <Link
-                to="/settings/bots"
-                className="flex items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-              >
-                <BotIcon className="size-3.5 shrink-0" />
-                <span>
-                  <T>Configure Feishu / WeCom &amp; New Bot</T>
-                </span>
-              </Link>
-            ) : (
-              bots.map((bot) => (
-                <Link
-                  key={bot.id}
-                  to="/bots/$botId"
-                  params={{ botId: bot.id }}
-                  className="flex items-center justify-between rounded-md px-2 py-1.5 text-xs hover:bg-accent"
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  size="sm"
+                  onClick={() => void navigate({ to: "/settings/bots" })}
                 >
-                  <span className="flex items-center gap-2 truncate">
-                    <BotIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="truncate font-medium">{bot.name}</span>
+                  <PlusIcon className="size-3.5 shrink-0 text-sidebar-muted-foreground" />
+                  <span className="truncate text-xs text-sidebar-muted-foreground">
+                    <T>配置飞书/企微与新建 Bot</T>
                   </span>
-                  <span className="text-3xs text-muted-foreground">
-                    {bot.paused
-                      ? gt("Paused")
-                      : bot.permissionMode === "open"
-                        ? gt("Open")
-                        : gt("Controlled")}
-                  </span>
-                </Link>
-              ))
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            ) : (
+              bots.map((bot) => {
+                const botPath = `/bots/${bot.id}`;
+                const isActive = pathname === botPath;
+                const botPending = bot.approvals.filter((a) => a.status === "pending").length;
+                return (
+                  <SidebarMenuItem key={bot.id}>
+                    <SidebarMenuButton
+                      size="sm"
+                      isActive={isActive}
+                      onClick={() =>
+                        void navigate({
+                          to: "/bots/$botId",
+                          params: { botId: bot.id },
+                        })
+                      }
+                    >
+                      <BotIcon className="size-3.5 shrink-0 text-sidebar-muted-foreground" />
+                      <span className="min-w-0 flex-1 truncate">{bot.name}</span>
+                      {botPending > 0 ? (
+                        <Badge variant="warning" size="sm">
+                          {botPending}
+                        </Badge>
+                      ) : (
+                        <span className="text-3xs text-sidebar-muted-foreground">
+                          {bot.paused
+                            ? gt("已暂停")
+                            : bot.permissionMode === "open"
+                              ? gt("开放")
+                              : gt("受控")}
+                        </span>
+                      )}
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })
             )}
-          </div>
+          </SidebarMenu>
         ) : null}
       </div>
     </SidebarGroup>

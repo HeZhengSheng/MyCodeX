@@ -6,6 +6,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import {
@@ -50,6 +51,11 @@ type StoredImChannels = typeof StoredImChannels.Type;
 const FeishuTokenResponse = Schema.Struct({
   code: Schema.optional(Schema.Number),
   msg: Schema.optional(Schema.String),
+});
+
+const WeComApiResponse = Schema.Struct({
+  errcode: Schema.optional(Schema.Number),
+  errmsg: Schema.optional(Schema.String),
 });
 
 const DEFAULT_STORED_CHANNELS: StoredImChannels = {
@@ -101,8 +107,22 @@ function toPublicView(stored: StoredImChannels): ImChannelsState {
   };
 }
 
+export interface ImFeishuRuntimeConfig {
+  readonly enabled: boolean;
+  readonly appId: string;
+  readonly appSecret?: string | undefined;
+  readonly openApiBaseUrl?: string | undefined;
+}
+
 export interface ImChannelServiceShape {
   readonly getChannels: Effect.Effect<ImChannelsState, ImConnectorError>;
+  readonly getFeishuRuntimeConfig: Effect.Effect<ImFeishuRuntimeConfig>;
+  readonly subscribeFeishuRuntimeConfig: Stream.Stream<ImFeishuRuntimeConfig>;
+  readonly updateFeishuStatus: (input: {
+    readonly status: ImConnectionStatus;
+    readonly lastError?: string;
+  }) => Effect.Effect<void>;
+  readonly sendWecomMarkdown: (content: string) => Effect.Effect<boolean>;
   readonly upsertFeishu: (
     input: FeishuConfigUpsertInput,
   ) => Effect.Effect<ImChannelsState, ImConnectorError>;
@@ -129,6 +149,7 @@ export class ImChannelService extends Context.Service<ImChannelService, ImChanne
       const decodeStored = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredImChannels));
       const encodeStored = Schema.encodeEffect(Schema.fromJsonString(StoredImChannels));
       const decodeFeishuToken = Schema.decodeUnknownEffect(FeishuTokenResponse);
+      const decodeWeComApi = Schema.decodeUnknownEffect(WeComApiResponse);
 
       const loadStored = Effect.gen(function* () {
         const exists = yield* fs.exists(channelsPath).pipe(Effect.orElseSucceed(() => false));
@@ -159,6 +180,62 @@ export class ImChannelService extends Context.Service<ImChannelService, ImChanne
       const getChannels: ImChannelServiceShape["getChannels"] = SubscriptionRef.get(storedRef).pipe(
         Effect.map(toPublicView),
       );
+
+      const toFeishuRuntime = (stored: StoredImChannels): ImFeishuRuntimeConfig => ({
+        enabled: stored.feishu.enabled,
+        appId: stored.feishu.appId,
+        ...(stored.feishu.appSecret !== undefined ? { appSecret: stored.feishu.appSecret } : {}),
+        ...(stored.feishu.openApiBaseUrl !== undefined
+          ? { openApiBaseUrl: stored.feishu.openApiBaseUrl }
+          : {}),
+      });
+
+      const getFeishuRuntimeConfig: ImChannelServiceShape["getFeishuRuntimeConfig"] =
+        SubscriptionRef.get(storedRef).pipe(Effect.map(toFeishuRuntime));
+
+      const subscribeFeishuRuntimeConfig: ImChannelServiceShape["subscribeFeishuRuntimeConfig"] =
+        Stream.concat(
+          Stream.fromEffect(getFeishuRuntimeConfig),
+          SubscriptionRef.changes(storedRef).pipe(Stream.map(toFeishuRuntime)),
+        );
+
+      const updateFeishuStatus: ImChannelServiceShape["updateFeishuStatus"] = Effect.fn(
+        "ImChannelService.updateFeishuStatus",
+      )(function* (input) {
+        const current = yield* SubscriptionRef.get(storedRef);
+        const now = yield* nowIso();
+        const { lastError: _prevErr, ...restFeishu } = current.feishu;
+        yield* saveStored({
+          ...current,
+          feishu: {
+            ...restFeishu,
+            status: input.status,
+            ...(input.lastError !== undefined ? { lastError: input.lastError } : {}),
+            updatedAt: now,
+          },
+        }).pipe(Effect.ignore);
+      });
+
+      const sendWecomMarkdown: ImChannelServiceShape["sendWecomMarkdown"] = Effect.fn(
+        "ImChannelService.sendWecomMarkdown",
+      )(function* (content) {
+        const current = yield* SubscriptionRef.get(storedRef);
+        if (!current.wecom.enabled || current.wecom.mode !== "webhook") return false;
+        const url = current.wecom.webhookUrl?.trim();
+        if (!url || !/^https?:\/\//i.test(url)) return false;
+        const outcome = yield* HttpClientRequest.post(url).pipe(
+          HttpClientRequest.bodyJsonUnsafe({
+            msgtype: "markdown",
+            markdown: { content },
+          }),
+          httpClient.execute,
+          Effect.flatMap((res) => res.json),
+          Effect.flatMap((json) => decodeWeComApi(json)),
+          Effect.timeout("8 seconds"),
+          Effect.result,
+        );
+        return outcome._tag === "Success" && outcome.success.errcode === 0;
+      });
 
       const upsertFeishu: ImChannelServiceShape["upsertFeishu"] = Effect.fn(
         "ImChannelService.upsertFeishu",
@@ -281,22 +358,45 @@ export class ImChannelService extends Context.Service<ImChannelService, ImChanne
 
         const wc = current.wecom;
         if (wc.mode === "webhook") {
-          const valid = Boolean(wc.webhookUrl && /^https?:\/\//i.test(wc.webhookUrl));
-          const status: ImConnectionStatus = valid ? "connected" : "error";
-          const msg = valid
-            ? "企微群机器人 Webhook 格式校验通过，可用于单向巡检与日报推送。"
-            : "请填入合法的企微群机器人 Webhook URL（https://...）。";
+          const webhookUrl = wc.webhookUrl?.trim() ?? "";
+          if (!/^https?:\/\//i.test(webhookUrl)) {
+            const msg = "请填入合法的企微群机器人 Webhook URL（https://...）。";
+            yield* saveStored({
+              ...current,
+              wecom: { ...wc, enabled: false, status: "error", lastError: msg, updatedAt: now },
+            }).pipe(Effect.ignore);
+            return { ok: false, status: "error" as ImConnectionStatus, message: msg };
+          }
+          const verifyOutcome = yield* HttpClientRequest.post(webhookUrl).pipe(
+            HttpClientRequest.bodyJsonUnsafe({
+              msgtype: "text",
+              text: { content: "[MX Code] 企业微信群机器人连接测试成功。" },
+            }),
+            httpClient.execute,
+            Effect.flatMap((res) => res.json),
+            Effect.flatMap((json) => decodeWeComApi(json)),
+            Effect.timeout("8 seconds"),
+            Effect.result,
+          );
+          if (verifyOutcome._tag === "Success" && verifyOutcome.success.errcode === 0) {
+            const okMsg = "企微群机器人测试消息发送成功，Webhook 已就绪。";
+            yield* saveStored({
+              ...current,
+              wecom: { ...wc, enabled: true, status: "connected", updatedAt: now },
+            }).pipe(Effect.ignore);
+            return { ok: true, status: "connected" as ImConnectionStatus, message: okMsg };
+          }
+          const failReason =
+            verifyOutcome._tag === "Failure"
+              ? String(verifyOutcome.failure)
+              : (verifyOutcome.success.errmsg ??
+                `errcode=${verifyOutcome.success.errcode ?? "unknown"}`);
+          const errMsg = `企微 Webhook 校验未通过：${failReason}`;
           yield* saveStored({
             ...current,
-            wecom: {
-              ...wc,
-              enabled: valid,
-              status,
-              ...(valid ? {} : { lastError: msg }),
-              updatedAt: now,
-            },
+            wecom: { ...wc, enabled: false, status: "error", lastError: errMsg, updatedAt: now },
           }).pipe(Effect.ignore);
-          return { ok: valid, status, message: msg };
+          return { ok: false, status: "error" as ImConnectionStatus, message: errMsg };
         }
 
         if (wc.mode === "intranet_gateway") {
@@ -318,26 +418,48 @@ export class ImChannelService extends Context.Service<ImChannelService, ImChanne
           return { ok: valid, status, message: msg };
         }
 
-        const hasCorp = Boolean(wc.corpId && wc.agentId && wc.secret);
-        const status: ImConnectionStatus = hasCorp ? "connected" : "error";
-        const msg = hasCorp
-          ? "企微 MX Connect 双向参数已就绪，请将回调 URL 复制至企微后台完成绑定。"
-          : "请先填写企业微信 CorpID、AgentID 与 Secret。";
+        if (!wc.corpId || !wc.agentId || !wc.secret) {
+          const errMsg = "请先填写企业微信 CorpID、AgentID 与 Secret。";
+          yield* saveStored({
+            ...current,
+            wecom: { ...wc, enabled: false, status: "error", lastError: errMsg, updatedAt: now },
+          }).pipe(Effect.ignore);
+          return { ok: false, status: "error" as ImConnectionStatus, message: errMsg };
+        }
+        const tokenUrl = `https://qyapi.weixin.qq.com/cgi-bin/gettoken?corpid=${encodeURIComponent(wc.corpId)}&corpsecret=${encodeURIComponent(wc.secret)}`;
+        const corpOutcome = yield* HttpClientRequest.get(tokenUrl).pipe(
+          httpClient.execute,
+          Effect.flatMap((res) => res.json),
+          Effect.flatMap((json) => decodeWeComApi(json)),
+          Effect.timeout("8 seconds"),
+          Effect.result,
+        );
+        if (corpOutcome._tag === "Success" && corpOutcome.success.errcode === 0) {
+          const okMsg = "企微 CorpID/Secret 鉴权通过，请将回调 URL 复制至企微后台完成绑定。";
+          yield* saveStored({
+            ...current,
+            wecom: { ...wc, enabled: true, status: "connected", updatedAt: now },
+          }).pipe(Effect.ignore);
+          return { ok: true, status: "connected" as ImConnectionStatus, message: okMsg };
+        }
+        const corpFail =
+          corpOutcome._tag === "Failure"
+            ? String(corpOutcome.failure)
+            : (corpOutcome.success.errmsg ?? `errcode=${corpOutcome.success.errcode ?? "unknown"}`);
+        const corpErr = `企微应用凭证校验未通过：${corpFail}`;
         yield* saveStored({
           ...current,
-          wecom: {
-            ...wc,
-            enabled: hasCorp,
-            status,
-            ...(hasCorp ? {} : { lastError: msg }),
-            updatedAt: now,
-          },
+          wecom: { ...wc, enabled: false, status: "error", lastError: corpErr, updatedAt: now },
         }).pipe(Effect.ignore);
-        return { ok: hasCorp, status, message: msg };
+        return { ok: false, status: "error" as ImConnectionStatus, message: corpErr };
       });
 
       return {
         getChannels,
+        getFeishuRuntimeConfig,
+        subscribeFeishuRuntimeConfig,
+        updateFeishuStatus,
+        sendWecomMarkdown,
         upsertFeishu,
         upsertWecom,
         testConnection,

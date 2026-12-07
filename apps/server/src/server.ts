@@ -64,6 +64,9 @@ import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts
 import * as PullRequestReviewGuides from "./persistence/PullRequestReviewGuides.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
+import * as BotRunner from "./bots/BotRunner.ts";
+import * as BotToolRelayHttp from "./bots/BotToolRelayHttp.ts";
+import * as FeishuWsConnector from "./im/FeishuWsConnector.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as ResetCreditCoordinator from "./provider/resetCreditCoordinator.ts";
 import * as EventNdjsonLogger from "./provider/EventNdjsonLogger.ts";
@@ -916,6 +919,7 @@ const layerMakeRoutes = Layer.mergeAll(
     GuestHttp.layer,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
+    BotToolRelayHttp.layer.pipe(Layer.provide(FetchHttpClient.layer)),
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,
     ServerHttp.layerStaticAndDevRoute,
@@ -933,6 +937,11 @@ const layerMakeRoutes = Layer.mergeAll(
   // Runs moves that waited for a turn to end, and settles any a restart cut short.
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
+  ),
+  BotRunner.BotRunner.layer,
+  FeishuWsConnector.FeishuWsConnector.layer.pipe(
+    Layer.provide(FeishuWsConnector.FeishuSocketFactoryService.layerDefault),
+    Layer.provide(FetchHttpClient.layer),
   ),
 ).pipe(
   Layer.provide(

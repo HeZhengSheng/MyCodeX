@@ -25,6 +25,7 @@ export interface BotRelayGrant {
   readonly botId: BotId;
   readonly serverName: string;
   readonly tokenHash: Buffer;
+  readonly upstreamUrl?: string | undefined;
   readonly upstreamHeaders: Readonly<Record<string, string>>;
 }
 
@@ -51,17 +52,24 @@ function sha256(value: string): Buffer {
   return NodeCrypto.createHash("sha256").update(value, "utf8").digest();
 }
 
-function isWriteToolName(toolName: string): boolean {
+export function isWriteToolName(toolName: string): boolean {
   return DEFAULT_WRITE_TOOL_PATTERNS.some((pattern) => pattern.test(toolName));
+}
+
+export interface BotRelayHttpTarget {
+  readonly grant: BotRelayGrant;
+  readonly policy: BotMcpToolPolicy;
 }
 
 export interface BotToolRelayShape {
   readonly issueGrant: (input: {
     readonly botId: BotId;
     readonly serverName: string;
+    readonly upstreamUrl?: string;
     readonly upstreamHeaders: Readonly<Record<string, string>>;
   }) => Effect.Effect<{ readonly grantId: string; readonly bearerToken: string }>;
   readonly revokeBotGrants: (botId: BotId) => Effect.Effect<void>;
+  readonly resolveHttpTarget: (token: string) => Effect.Effect<BotRelayHttpTarget | null>;
   readonly authorizeToolCall: (input: BotToolCallContext) => Effect.Effect<BotToolCallDecision>;
 }
 
@@ -88,6 +96,7 @@ export class BotToolRelay extends Context.Service<BotToolRelay, BotToolRelayShap
             botId: input.botId,
             serverName: input.serverName,
             tokenHash: sha256(bearerToken),
+            ...(input.upstreamUrl !== undefined ? { upstreamUrl: input.upstreamUrl } : {}),
             upstreamHeaders: { ...input.upstreamHeaders },
           });
           return { grantId, bearerToken };
@@ -115,6 +124,19 @@ export class BotToolRelay extends Context.Service<BotToolRelay, BotToolRelayShap
         }
         return null;
       };
+
+      const resolveHttpTarget: BotToolRelayShape["resolveHttpTarget"] = Effect.fn(
+        "BotToolRelay.resolveHttpTarget",
+      )(function* (token) {
+        const grant = findGrantByToken(token);
+        if (!grant) return null;
+        const { bots } = yield* botService.list.pipe(Effect.orElseSucceed(() => ({ bots: [] })));
+        const bot = bots.find((b) => b.id === grant.botId);
+        if (!bot || bot.paused) return null;
+        const policy = bot.mcpPolicies.find((p) => p.serverName === grant.serverName);
+        if (!policy) return null;
+        return { grant, policy };
+      });
 
       const authorizeToolCall: BotToolRelayShape["authorizeToolCall"] = Effect.fn(
         "BotToolRelay.authorizeToolCall",
@@ -211,6 +233,7 @@ export class BotToolRelay extends Context.Service<BotToolRelay, BotToolRelayShap
       return {
         issueGrant,
         revokeBotGrants,
+        resolveHttpTarget,
         authorizeToolCall,
       } satisfies BotToolRelayShape;
     }),

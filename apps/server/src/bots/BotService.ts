@@ -5,7 +5,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
@@ -46,6 +48,17 @@ export interface BotRequestApprovalInput {
   readonly requestedBy: string;
 }
 
+export interface BotTurnExecutionInput {
+  readonly bot: BotRecord;
+  readonly userText: string;
+  readonly sender: string;
+  readonly replyMessageId: string;
+}
+
+export type BotTurnExecutor = (input: BotTurnExecutionInput) => Effect.Effect<void, BotError>;
+
+export type BotApprovalWaiter = (decision: "approved" | "rejected") => Effect.Effect<void>;
+
 export interface BotServiceShape {
   readonly list: Effect.Effect<BotListResult, BotError>;
   readonly subscribeList: () => Stream.Stream<BotListResult, BotError>;
@@ -63,6 +76,18 @@ export interface BotServiceShape {
   readonly addKnowledge: (
     input: BotAddKnowledgeInput,
   ) => Effect.Effect<BotMutationResult, BotError>;
+  readonly recordMessage: (input: {
+    readonly botId: BotId;
+    readonly messageId?: string;
+    readonly role: "user" | "bot";
+    readonly sender: string;
+    readonly text: string;
+  }) => Effect.Effect<BotRecord, BotError>;
+  readonly registerTurnExecutor: (executor: BotTurnExecutor) => Effect.Effect<void>;
+  readonly registerApprovalWaiter: (
+    approvalId: BotApprovalId,
+    handler: BotApprovalWaiter,
+  ) => Effect.Effect<void>;
 }
 
 export class BotService extends Context.Service<BotService, BotServiceShape>()(
@@ -106,6 +131,10 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
 
       const initialBots = yield* loadAllFromDisk();
       const stateRef = yield* SubscriptionRef.make<ReadonlyArray<BotRecord>>(initialBots);
+      const changesPubSub = yield* PubSub.sliding<void>(1);
+      const stateLock = Semaphore.makeUnsafe(1);
+      let registeredExecutor: BotTurnExecutor | null = null;
+      const approvalWaiters = new Map<BotApprovalId, BotApprovalWaiter>();
 
       const persistBot = Effect.fn("BotService.persistBot")(function* (bot: BotRecord) {
         const dir = bot.workspaceDir;
@@ -136,6 +165,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         const current = yield* SubscriptionRef.get(stateRef);
         const next = updater(current);
         yield* SubscriptionRef.set(stateRef, next);
+        yield* PubSub.publish(changesPubSub, undefined);
         return next;
       });
 
@@ -149,7 +179,15 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
       );
 
       const subscribeList: BotServiceShape["subscribeList"] = () =>
-        SubscriptionRef.changes(stateRef).pipe(Stream.map((bots) => ({ bots })));
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const subscription = yield* PubSub.subscribe(changesPubSub);
+            return Stream.concat(
+              Stream.fromEffect(list),
+              Stream.fromSubscription(subscription).pipe(Stream.mapEffect(() => list)),
+            );
+          }),
+        );
 
       const upsert: BotServiceShape["upsert"] = Effect.fn("BotService.upsert")(function* (input) {
         const now = yield* nowIso();
@@ -238,16 +276,20 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
       );
 
       const remove: BotServiceShape["remove"] = Effect.fn("BotService.remove")(function* (input) {
-        const current = yield* SubscriptionRef.get(stateRef);
-        const target = current.find((b) => b.id === input.id);
-        if (!target) {
-          return { deleted: false };
-        }
-        yield* fs
-          .remove(target.workspaceDir, { recursive: true })
-          .pipe(Effect.mapError((cause) => new BotError({ message: String(cause) })));
-        yield* updateAndBroadcast((prev) => prev.filter((item) => item.id !== input.id));
-        return { deleted: true };
+        return yield* stateLock.withPermit(
+          Effect.gen(function* () {
+            const current = yield* SubscriptionRef.get(stateRef);
+            const target = current.find((b) => b.id === input.id);
+            if (!target) {
+              return { deleted: false };
+            }
+            yield* fs
+              .remove(target.workspaceDir, { recursive: true })
+              .pipe(Effect.mapError((cause) => new BotError({ message: String(cause) })));
+            yield* updateAndBroadcast((prev) => prev.filter((item) => item.id !== input.id));
+            return { deleted: true };
+          }),
+        );
       });
 
       const decideApproval: BotServiceShape["decideApproval"] = Effect.fn(
@@ -284,6 +326,11 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         yield* updateAndBroadcast((prev) =>
           prev.map((item) => (item.id === updated.id ? updated : item)),
         );
+        const waiter = approvalWaiters.get(input.approvalId);
+        if (waiter) {
+          approvalWaiters.delete(input.approvalId);
+          yield* waiter(input.decision).pipe(Effect.ignore);
+        }
         return { bot: updated };
       });
 
@@ -354,6 +401,59 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         return approval;
       });
 
+      const recordMessage: BotServiceShape["recordMessage"] = Effect.fn("BotService.recordMessage")(
+        function* (input) {
+          return yield* stateLock.withPermit(
+            Effect.gen(function* () {
+              const current = yield* SubscriptionRef.get(stateRef);
+              const target = current.find((b) => b.id === input.botId);
+              if (!target) {
+                return yield* new BotError({ message: `Bot not found: ${input.botId}` });
+              }
+              const now = yield* nowIso();
+              const messageId = input.messageId ?? `msg_${yield* random.uuidV4()}`;
+              const existingIdx = target.messages.findIndex((m) => m.id === messageId);
+              const entry: BotChatMessage = {
+                id: messageId,
+                role: input.role,
+                sender: input.sender,
+                text: input.text,
+                createdAt: existingIdx >= 0 ? target.messages[existingIdx]!.createdAt : now,
+              };
+              const nextMessages =
+                existingIdx >= 0
+                  ? target.messages.map((m, idx) => (idx === existingIdx ? entry : m))
+                  : [...target.messages, entry];
+              const updated: BotRecord = {
+                ...target,
+                messages: nextMessages,
+                updatedAt: now,
+              };
+              yield* persistBot(updated).pipe(
+                Effect.mapError((cause) => new BotError({ message: String(cause) })),
+              );
+              yield* updateAndBroadcast((prev) =>
+                prev.map((item) => (item.id === updated.id ? updated : item)),
+              );
+              return updated;
+            }),
+          );
+        },
+      );
+
+      const registerTurnExecutor: BotServiceShape["registerTurnExecutor"] = (executor) =>
+        Effect.sync(() => {
+          registeredExecutor = executor;
+        });
+
+      const registerApprovalWaiter: BotServiceShape["registerApprovalWaiter"] = (
+        approvalId,
+        handler,
+      ) =>
+        Effect.sync(() => {
+          approvalWaiters.set(approvalId, handler);
+        });
+
       const sendMessage: BotServiceShape["sendMessage"] = Effect.fn("BotService.sendMessage")(
         function* (input) {
           const current = yield* SubscriptionRef.get(stateRef);
@@ -361,46 +461,77 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           if (!target) {
             return yield* new BotError({ message: `Bot not found: ${input.botId}` });
           }
-          const now = yield* nowIso();
-          const userMsg: BotChatMessage = {
-            id: `msg_${yield* random.uuidV4()}`,
+          const sender = input.sender ?? "我 (主人)";
+          const userMsgId = `msg_${yield* random.uuidV4()}`;
+          yield* recordMessage({
+            botId: target.id,
+            messageId: userMsgId,
             role: "user",
-            sender: input.sender ?? "我 (主人)",
+            sender,
             text: input.text,
-            createdAt: now,
-          };
+          });
 
-          const knowledgeHint =
-            target.knowledgeFiles.length > 0
-              ? `已关联知识文档（${target.knowledgeFiles.join("、")}）`
-              : "当前未上传知识文档";
-          const mcpHint =
-            target.mcpPolicies.length > 0
-              ? `已挂载工具：${target.mcpPolicies.map((m) => m.serverName).join("、")}`
-              : "纯知识库模式（无外部数据库 MCP）";
+          const isOwner = sender === "我 (主人)";
+          if (target.paused) {
+            const updated = yield* recordMessage({
+              botId: target.id,
+              role: "bot",
+              sender: target.name,
+              text: "当前 Bot 处于暂停状态，请先恢复后再执行任务。",
+            });
+            return { bot: updated };
+          }
 
-          const botReply: BotChatMessage = {
-            id: `msg_${yield* random.uuidV4()}`,
+          if (target.permissionMode === "owner_only" && !isOwner) {
+            const updated = yield* recordMessage({
+              botId: target.id,
+              role: "bot",
+              sender: target.name,
+              text: `当前 Bot 权限为「仅主人可用」，暂不响应 ${sender} 的指令。`,
+            });
+            return { bot: updated };
+          }
+
+          const replyMessageId = `msg_${yield* random.uuidV4()}`;
+          if (!registeredExecutor) {
+            const knowledgeHint =
+              target.knowledgeFiles.length > 0
+                ? `已关联知识文档（${target.knowledgeFiles.join("、")}）`
+                : "当前未上传知识文档";
+            const mcpHint =
+              target.mcpPolicies.length > 0
+                ? `已挂载工具：${target.mcpPolicies.map((m) => m.serverName).join("、")}`
+                : "纯知识库模式（无外部数据库 MCP）";
+            const updated = yield* recordMessage({
+              botId: target.id,
+              messageId: replyMessageId,
+              role: "bot",
+              sender: target.name,
+              text: `已收到指令：「${input.text}」。\n• 权限档位：${target.permissionMode}\n• ${mcpHint}\n• ${knowledgeHint}`,
+            });
+            return { bot: updated };
+          }
+
+          yield* recordMessage({
+            botId: target.id,
+            messageId: replyMessageId,
             role: "bot",
             sender: target.name,
-            text: target.paused
-              ? "当前 Bot 处于暂停状态，请先恢复后再执行任务。"
-              : `已收到指令：「${input.text}」。\n• 权限档位：${target.permissionMode}\n• ${mcpHint}\n• ${knowledgeHint}`,
-            createdAt: now,
-          };
+            text: "⏳ 正在结合知识库与模型进行推理...",
+          });
 
-          const updated: BotRecord = {
-            ...target,
-            messages: [...target.messages, userMsg, botReply],
-            updatedAt: now,
-          };
-          yield* persistBot(updated).pipe(
-            Effect.mapError((cause) => new BotError({ message: String(cause) })),
-          );
-          yield* updateAndBroadcast((prev) =>
-            prev.map((item) => (item.id === updated.id ? updated : item)),
-          );
-          return { bot: updated };
+          const refreshedList = yield* SubscriptionRef.get(stateRef);
+          const refreshedTarget = refreshedList.find((b) => b.id === target.id) ?? target;
+          yield* registeredExecutor({
+            bot: refreshedTarget,
+            userText: input.text,
+            sender,
+            replyMessageId,
+          });
+
+          const finalList = yield* SubscriptionRef.get(stateRef);
+          const finalBot = finalList.find((b) => b.id === target.id) ?? refreshedTarget;
+          return { bot: finalBot };
         },
       );
 
@@ -452,6 +583,9 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         undoMemory,
         sendMessage,
         addKnowledge,
+        recordMessage,
+        registerTurnExecutor,
+        registerApprovalWaiter,
       } satisfies BotServiceShape;
     }),
   );

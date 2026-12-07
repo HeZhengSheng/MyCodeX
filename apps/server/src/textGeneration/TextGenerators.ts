@@ -38,6 +38,11 @@ export class TextGenerators extends Context.Service<
     readonly listModels: (
       input: ListTextGeneratorModelsInput,
     ) => Effect.Effect<ListTextGeneratorModelsResult, TextGeneratorError>;
+    readonly generatePrompt: (input: {
+      readonly id: ProviderInstanceId;
+      readonly model: string;
+      readonly prompt: string;
+    }) => Effect.Effect<string, TextGenerationError>;
   }
 >()("t3/textGeneration/TextGenerators") {}
 
@@ -186,7 +191,50 @@ export const make = Effect.gen(function* () {
     Effect.mapError((error) => new TextGeneratorError({ detail: error.detail })),
   );
 
-  return TextGenerators.of({ runner, listModels });
+  const generatePrompt = Effect.fn("TextGenerators.generatePrompt")(function* (input: {
+    readonly id: ProviderInstanceId;
+    readonly model: string;
+    readonly prompt: string;
+  }) {
+    const config = yield* readConfig(input.id).pipe(
+      Effect.mapError(
+        (cause) =>
+          new TextGenerationError({
+            operation: "botTurn",
+            detail: cause.detail,
+            cause,
+          }),
+      ),
+    );
+    if (config === undefined) {
+      return yield* new TextGenerationError({
+        operation: "botTurn",
+        detail: `Text generator '${input.id}' is not configured.`,
+      });
+    }
+    const label = generatorLabel(config);
+    if (!config.enabled) {
+      return yield* new TextGenerationError({
+        operation: "botTurn",
+        detail: `${label} is off. Turn it on in Settings -> Providers.`,
+      });
+    }
+    const driver = TEXT_GENERATOR_DRIVERS[config.kind];
+    return yield* connect(config).pipe(
+      Effect.flatMap((connection) => driver.generate(connection, input.model, input.prompt)),
+      Effect.provideService(HttpClient.HttpClient, http),
+      Effect.mapError(
+        (error) =>
+          new TextGenerationError({
+            operation: "botTurn",
+            detail: error.detail,
+            cause: error,
+          }),
+      ),
+    );
+  });
+
+  return TextGenerators.of({ runner, listModels, generatePrompt });
 });
 
 export const layer = Layer.effect(TextGenerators, make).pipe(

@@ -2,7 +2,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { BotApprovalId, BotId, type BotRecord } from "@t3tools/contracts";
+import { type BotApprovalRequest, BotApprovalId, BotId, type BotRecord } from "@t3tools/contracts";
 
 import { BotService } from "../bots/BotService.ts";
 
@@ -26,6 +26,7 @@ export interface ImRouteOutcome {
   readonly handled: boolean;
   readonly botId?: BotId;
   readonly replyText?: string;
+  readonly pendingApproval?: BotApprovalRequest;
 }
 
 function stripFeishuMentions(text: string): string {
@@ -99,6 +100,9 @@ export class ImMessageRouter extends Context.Service<ImMessageRouter, ImMessageR
           };
         }
 
+        const prevPendingIds = new Set(
+          target.approvals.filter((a) => a.status === "pending").map((a) => a.id),
+        );
         const updated = yield* botService
           .sendMessage({
             botId: target.id,
@@ -111,10 +115,14 @@ export class ImMessageRouter extends Context.Service<ImMessageRouter, ImMessageR
           return { handled: false };
         }
         const lastBotMsg = [...updated.value.bot.messages].reverse().find((m) => m.role === "bot");
+        const newPending = updated.value.bot.approvals.find(
+          (a) => a.status === "pending" && !prevPendingIds.has(a.id),
+        );
         return {
           handled: true,
           botId: target.id,
           replyText: lastBotMsg?.text ?? "已收到指令。",
+          ...(newPending ? { pendingApproval: newPending } : {}),
         };
       });
 
