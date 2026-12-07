@@ -58,7 +58,7 @@ export function t3ConnectMcpUrl(input: {
     : null;
 }
 
-/** Where T3 Connect can be turned on for an environment: from here, only by policy, or on its host. */
+/** Where MX Connect can be turned on for an environment: from here, only by policy, or on its host. */
 export type T3ConnectTurnOn =
   | { readonly kind: "here" }
   | { readonly kind: "policy"; readonly reason: string }
