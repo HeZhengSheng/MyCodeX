@@ -52,7 +52,7 @@ export interface FleetEnvironmentInput {
   readonly hasLinkAddress: boolean;
 }
 
-/** A machine on the user's T3 Connect account that this client has not saved. */
+/** A machine on the user's MX Connect account that this client has not saved. */
 export interface FleetConnectMachineInput {
   readonly environmentId: EnvironmentId;
   readonly label: string;
@@ -73,7 +73,7 @@ export type FleetRouteState =
   /** Not dialled: the environment is switched off, or needs an update first. */
   | "idle"
   | "refused"
-  /** A T3 Connect machine this client could add; no route is saved yet. */
+  /** A MX Connect machine this client could add; no route is saved yet. */
   | "offered";
 
 /** Why an environment can or cannot be the source of a new link. */

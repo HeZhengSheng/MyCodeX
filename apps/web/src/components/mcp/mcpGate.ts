@@ -33,7 +33,7 @@ export type McpGate =
 
 export function resolveMcpGate(
   input: {
-    /** Undefined until T3 Connect sign-in has loaded. */
+    /** Undefined until MX Connect sign-in has loaded. */
     readonly signedIn: boolean | undefined;
     readonly connected: boolean;
     /** The environment's `mcpApprovalCodes` capability; undefined until its config loads. */
@@ -43,7 +43,7 @@ export function resolveMcpGate(
     readonly linkStateError: string | null;
     /** A backend this device runs; its link state names its own tunnel. */
     readonly thisMachine: boolean;
-    /** The account's machines on T3 Connect, where a saved machine's address and health come from. */
+    /** The account's machines on MX Connect, where a saved machine's address and health come from. */
     readonly relay:
       | { readonly status: "loading" | "failed" }
       | {
@@ -85,7 +85,7 @@ export function resolveMcpGate(
   if (!input.thisMachine) {
     if (relay.status === "loading") return { kind: "checking" };
     if (relay.status === "failed")
-      return { kind: "error", message: resolve(msg("Could not reach T3 Connect.")) };
+      return { kind: "error", message: resolve(msg("Could not reach MX Connect.")) };
     if (endpoint === undefined) return { kind: "turn-on" };
   }
   const { reachability } = input;

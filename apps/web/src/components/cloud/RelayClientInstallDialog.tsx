@@ -73,9 +73,9 @@ export function RelayClientInstallDialog() {
           </DialogTitle>
           <DialogDescription>
             {isInstalling
-              ? gt("MX Code is preparing this environment for secure access through T3 Connect.")
+              ? gt("MX Code is preparing this environment for secure access through MX Connect.")
               : gt(
-                  "MX Code needs the relay client to make this environment available through T3 Connect.",
+                  "MX Code needs the relay client to make this environment available through MX Connect.",
                 )}
           </DialogDescription>
         </DialogHeader>
