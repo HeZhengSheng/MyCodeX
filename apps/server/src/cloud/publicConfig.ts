@@ -13,7 +13,7 @@ import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 
 declare const __MXCODE_BUILD_RELAY_URL__: string | undefined;
-declare const __MXCODE_BUILD_CHANNEL__: "nightly" | "latest" | undefined;
+declare const __MXCODE_BUILD_HOSTED_APP_URL__: string | undefined;
 declare const __MXCODE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
 declare const __MXCODE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__: string | undefined;
 declare const __MXCODE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__: string | undefined;
@@ -112,20 +112,9 @@ export const relayUrlConfig = makeRelayUrlConfig();
 
 export const hostedAppUrlConfig = makePublicValueConfig(
   "MXCODE_HOSTED_APP_URL",
-  DEFAULT_HOSTED_APP_URL,
-).pipe(Config.mapEffect(validateHostedAppUrl));
-
-const NIGHTLY_HOSTED_APP_URL = "https://nightly.app.t3.codes";
-
-/**
- * Where agent sign-ins on the T3 Connect address are approved. A nightly build defaults to the
- * nightly hosted app, which ships the same approval page; app.t3.codes serves stable.
- */
-export const agentApprovalAppUrlConfig = makePublicValueConfig(
-  "MXCODE_HOSTED_APP_URL",
-  typeof __MXCODE_BUILD_CHANNEL__ !== "undefined" && __MXCODE_BUILD_CHANNEL__ === "nightly"
-    ? NIGHTLY_HOSTED_APP_URL
-    : DEFAULT_HOSTED_APP_URL,
+  (typeof __MXCODE_BUILD_HOSTED_APP_URL__ === "undefined"
+    ? undefined
+    : __MXCODE_BUILD_HOSTED_APP_URL__) || DEFAULT_HOSTED_APP_URL,
 ).pipe(Config.mapEffect(validateHostedAppUrl));
 
 function validateHostedAppUrl(value: string) {

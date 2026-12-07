@@ -152,6 +152,9 @@ export default mergeConfig(
       define: {
         __MXCODE_BUILD_CHANNEL__: JSON.stringify(cliBuildChannel),
         __MXCODE_TELEMETRY_CHANNEL__: JSON.stringify(telemetryChannel),
+        __MXCODE_BUILD_HOSTED_APP_URL__: JSON.stringify(
+          repoEnv.MXCODE_HOSTED_APP_URL?.trim() ?? "",
+        ),
         __MXCODE_BUILD_RELAY_URL__: JSON.stringify(repoEnv.MXCODE_RELAY_URL?.trim() ?? ""),
         __MXCODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(
           repoEnv.MXCODE_CLERK_PUBLISHABLE_KEY?.trim() ?? "",
