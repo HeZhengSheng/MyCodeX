@@ -11434,7 +11434,6 @@
   "300a948f90c4d75c": "Wstecz",
   "2a50e229df85d553": "Do przodu",
   "0cfda3419fe4b5e8": "Strona główna MX Code",
-  "8e9626aa27cb188a": "Zgłoszenia",
   "9d2fc1003e82feb1": "Użycie",
   "20283eb1dd6119f9": "{count, plural, one {{count} załącznik} few {{count} załączniki} many {{count} załączników} other {{count} załączników}}",
   "ffedb03b620f97a9": "Niewysłany szkic",
@@ -12927,5 +12926,8 @@
   "99e8a988a093f3e0": "公网中继双向对话",
   "bf98f32083a333b3": "模式 B：MX Connect",
   "20810ecf5eafa867": "模式 A：群 Webhook",
-  "c67d736b0eb8be95": "启用撞限额备用模型"
+  "c67d736b0eb8be95": "启用撞限额备用模型",
+  "812610b1be0699aa": "{provider} · Brak użycia 5h",
+  "4b7ea2023f983258": "{provider} {scope} 5h {remaining}%",
+  "39c83146663ba371": "{provider} 5h {remaining}%"
 }
