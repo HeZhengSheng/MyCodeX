@@ -99,12 +99,19 @@ export const BotMentionReference = Schema.Struct({
 });
 export type BotMentionReference = typeof BotMentionReference.Type;
 
+export const MAX_BOT_AVATAR_LENGTH = 300_000;
+
+export const BotAvatarValue = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(MAX_BOT_AVATAR_LENGTH),
+);
+export type BotAvatarValue = typeof BotAvatarValue.Type;
+
 export const BotRecord = Schema.Struct({
   id: BotId,
   mentionToken: Schema.optional(BotMentionReference.fields.token),
   name: TrimmedNonEmptyString,
   avatarColor: TrimmedNonEmptyString,
-  avatar: Schema.optional(TrimmedNonEmptyString),
+  avatar: Schema.optional(BotAvatarValue),
   soul: Schema.String,
   primaryModel: TrimmedNonEmptyString,
   fallbackModel: Schema.optional(TrimmedNonEmptyString),
@@ -133,7 +140,7 @@ export const BotUpsertInput = Schema.Struct({
   id: Schema.optional(BotId),
   name: TrimmedNonEmptyString,
   avatarColor: Schema.optional(TrimmedNonEmptyString),
-  avatar: Schema.optional(TrimmedNonEmptyString),
+  avatar: Schema.optional(BotAvatarValue),
   soul: Schema.String,
   primaryModel: TrimmedNonEmptyString,
   fallbackModel: Schema.optional(TrimmedNonEmptyString),

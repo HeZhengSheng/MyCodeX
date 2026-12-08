@@ -6,16 +6,18 @@ import {
   type ProviderInstanceId,
 } from "@t3tools/contracts";
 import { useGT, T, Var } from "gt-react";
-import { useState } from "react";
+import { CheckIcon, PlusIcon, UploadIcon, XIcon } from "lucide-react";
+import { type ChangeEvent, useEffect, useRef, useState } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 
+import { cn } from "~/lib/utils";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { NO_PROVIDER_MODEL_SELECTION, providerInstanceEntriesFor } from "../../providerInstances";
 import { useEnvironmentProviders } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { BotAvatar, BOT_MASCOT_IDS } from "../bots/BotAvatar";
+import { BotAvatar, BOT_MASCOT_IDS, isCustomBotAvatar } from "../bots/BotAvatar";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { Button } from "../ui/button";
 import {
@@ -31,6 +33,12 @@ import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import {
+  BOT_AVATAR_ACCEPT,
+  BotAvatarCropDialog,
+  validateBotAvatarFile,
+} from "./BotAvatarCropDialog";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME } from "./settingsLayout";
 
 function encodeModelRef(instanceId: ProviderInstanceId, model: string): string {
@@ -81,6 +89,47 @@ export function formatBotModelDisplay(raw: string): string {
   return raw;
 }
 
+function AvatarChoiceButton({
+  name,
+  choice,
+  avatarColor,
+  label,
+  selected,
+  onSelect,
+}: {
+  readonly name: string;
+  readonly choice: string;
+  readonly avatarColor?: string | undefined;
+  readonly label: string;
+  readonly selected: boolean;
+  readonly onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-pressed={selected}
+      onClick={onSelect}
+      className={cn(
+        "relative size-8 shrink-0 cursor-pointer rounded-lg transition-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        selected
+          ? "ring-2 ring-primary ring-offset-2 ring-offset-background"
+          : "hover:ring-2 hover:ring-primary/40 hover:ring-offset-2 hover:ring-offset-background",
+      )}
+    >
+      <BotAvatar name={name} avatar={choice} avatarColor={avatarColor} />
+      {selected ? (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute -right-1 -bottom-1 grid size-4 place-items-center rounded-full bg-primary text-primary-foreground ring-2 ring-background"
+        >
+          <CheckIcon strokeWidth={3} className="size-2.5" />
+        </span>
+      ) : null}
+    </button>
+  );
+}
+
 export function BotEditorDialog({
   environmentId,
   initial,
@@ -101,8 +150,14 @@ export function BotEditorDialog({
   const initialPrimary = decodeModelRef(initial?.primaryModel, entries);
   const initialFallback = decodeModelRef(initial?.fallbackModel, entries);
 
+  const initialCustomAvatar = isCustomBotAvatar(initial?.avatar) ? initial.avatar : null;
+
   const [name, setName] = useState(initial?.name ?? "");
   const [avatar, setAvatar] = useState(initial?.avatar ?? "initials");
+  const [customAvatar, setCustomAvatar] = useState<string | null>(initialCustomAvatar);
+  const [pendingCropSrc, setPendingCropSrc] = useState<string | null>(null);
+  const [avatarError, setAvatarError] = useState("");
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [soul, setSoul] = useState(initial?.soul ?? "");
   const [primaryInstanceId, setPrimaryInstanceId] = useState<ProviderInstanceId>(
     initialPrimary.instanceId,
@@ -120,6 +175,44 @@ export function BotEditorDialog({
   const [useWecom, setUseWecom] = useState(initial ? initial.imChannels.includes("wecom") : false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- revokes browser object URL held until dialog closes or unmounts
+  useEffect(() => {
+    if (!pendingCropSrc) return;
+    return () => {
+      URL.revokeObjectURL(pendingCropSrc);
+    };
+  }, [pendingCropSrc]);
+
+  const openAvatarPicker = () => {
+    setAvatarError("");
+    fileInputRef.current?.click();
+  };
+
+  const handleAvatarFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    const validationError = validateBotAvatarFile(file);
+    if (validationError === "invalid-type") {
+      setAvatarError(gt("仅支持 PNG、JPG、WebP 或 GIF 格式的图片。"));
+      return;
+    }
+    if (validationError === "file-too-large") {
+      setAvatarError(gt("图片大小不能超过 5 MB。"));
+      return;
+    }
+    setAvatarError("");
+    setPendingCropSrc(URL.createObjectURL(file));
+  };
+
+  const handleRemoveCustomAvatar = () => {
+    if (customAvatar && avatar === customAvatar) {
+      setAvatar("initials");
+    }
+    setCustomAvatar(null);
+    setAvatarError("");
+  };
 
   const primaryModelOptions = getCustomModelOptionsByInstance(
     unifiedSettings,
@@ -177,7 +270,7 @@ export function BotEditorDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !saving) onClose();
+        if (!open && !saving && pendingCropSrc === null) onClose();
       }}
     >
       <DialogPopup className="max-h-[calc(100dvh-4rem)] max-w-2xl overflow-hidden">
@@ -206,25 +299,108 @@ export function BotEditorDialog({
               <legend className="text-sm font-medium">
                 <T>Bot avatar</T>
               </legend>
-              <div className="flex flex-wrap gap-1">
-                {["initials", ...BOT_MASCOT_IDS.map((id) => `mascot:${id}`)].map((choice) => (
-                  <Button
-                    key={choice}
-                    type="button"
-                    variant={choice === avatar ? "outline" : "ghost"}
-                    size="icon"
-                    aria-label={
-                      choice === "initials"
-                        ? gt("Name initial")
-                        : gt("Mascot {id}", { id: choice.slice(7) })
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept={BOT_AVATAR_ACCEPT}
+                aria-label={gt("选择头像图片")}
+                className="hidden"
+                onChange={handleAvatarFileChange}
+              />
+              <div className="flex flex-wrap gap-2 py-1">
+                <AvatarChoiceButton
+                  name={name}
+                  choice="initials"
+                  avatarColor={initial?.avatarColor}
+                  label={gt("Name initial")}
+                  selected={avatar === "initials"}
+                  onSelect={() => setAvatar("initials")}
+                />
+                {customAvatar ? (
+                  <div className="group/custom relative size-8 shrink-0">
+                    <AvatarChoiceButton
+                      name={name}
+                      choice={customAvatar}
+                      avatarColor={initial?.avatarColor}
+                      label={gt("自定义头像")}
+                      selected={avatar === customAvatar}
+                      onSelect={() => setAvatar(customAvatar)}
+                    />
+                    <div className="pointer-events-none absolute -top-1.5 -right-1.5 z-10 flex items-center gap-0.5 opacity-0 transition-opacity group-hover/custom:pointer-events-auto group-hover/custom:opacity-100 group-focus-within/custom:pointer-events-auto group-focus-within/custom:opacity-100">
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <button
+                              type="button"
+                              aria-label={gt("重新上传头像")}
+                              onClick={openAvatarPicker}
+                              className="grid size-4 cursor-pointer place-items-center rounded-full border border-border bg-popover text-foreground shadow-xs transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                            />
+                          }
+                        >
+                          <UploadIcon className="size-2.5" />
+                        </TooltipTrigger>
+                        <TooltipPopup>
+                          <T>重新上传</T>
+                        </TooltipPopup>
+                      </Tooltip>
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <button
+                              type="button"
+                              aria-label={gt("删除自定义头像")}
+                              onClick={handleRemoveCustomAvatar}
+                              className="grid size-4 cursor-pointer place-items-center rounded-full border border-border bg-popover text-muted-foreground shadow-xs transition-colors hover:border-destructive hover:bg-destructive hover:text-destructive-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                            />
+                          }
+                        >
+                          <XIcon className="size-2.5" />
+                        </TooltipTrigger>
+                        <TooltipPopup>
+                          <T>删除</T>
+                        </TooltipPopup>
+                      </Tooltip>
+                    </div>
+                  </div>
+                ) : null}
+                {BOT_MASCOT_IDS.map((id) => {
+                  const choice = `mascot:${id}`;
+                  return (
+                    <AvatarChoiceButton
+                      key={choice}
+                      name={name}
+                      choice={choice}
+                      avatarColor={initial?.avatarColor}
+                      label={gt("Mascot {id}", { id })}
+                      selected={choice === avatar}
+                      onSelect={() => setAvatar(choice)}
+                    />
+                  );
+                })}
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-label={gt("上传自定义头像")}
+                        onClick={openAvatarPicker}
+                        className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-lg border border-dashed border-border text-muted-foreground transition-colors hover:border-primary/60 hover:bg-accent/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      />
                     }
-                    aria-pressed={choice === avatar}
-                    onClick={() => setAvatar(choice)}
                   >
-                    <BotAvatar name={name} avatar={choice} avatarColor={initial?.avatarColor} />
-                  </Button>
-                ))}
+                    <PlusIcon className="size-4" />
+                  </TooltipTrigger>
+                  <TooltipPopup>
+                    <T>上传自定义头像</T>
+                  </TooltipPopup>
+                </Tooltip>
               </div>
+              {avatarError ? (
+                <p role="alert" className="text-xs text-destructive">
+                  {avatarError}
+                </p>
+              ) : null}
             </fieldset>
 
             <div className="space-y-2">
@@ -363,6 +539,16 @@ export function BotEditorDialog({
           </Button>
         </DialogFooter>
       </DialogPopup>
+
+      <BotAvatarCropDialog
+        imageSrc={pendingCropSrc}
+        onCancel={() => setPendingCropSrc(null)}
+        onConfirm={(croppedDataUrl) => {
+          setCustomAvatar(croppedDataUrl);
+          setAvatar(croppedDataUrl);
+          setPendingCropSrc(null);
+        }}
+      />
     </Dialog>
   );
 }

@@ -12921,5 +12921,20 @@
   "c67d736b0eb8be95": "启用撞限额备用模型",
   "812610b1be0699aa": "{provider} · Aucune utilisation sur 5 h",
   "4b7ea2023f983258": "{provider} {scope} 5 h {remaining}%",
-  "39c83146663ba371": "{provider} 5 h {remaining}%"
+  "39c83146663ba371": "{provider} 5 h {remaining}%",
+  "c2fb4c3c9f3e9924": "Échec du recadrage de l’avatar. Veuillez réessayer avec une autre image.",
+  "180283060f823ae5": "Zoom",
+  "92ee1bbe389f2566": "Recadrer l’avatar",
+  "a57b2893e99fe2a3": "Faites glisser pour ajuster la position et utilisez le curseur pour zoomer.",
+  "2427fdb2d430640b": "Traitement…",
+  "a769720829a57089": "Confirmer",
+  "60afc25e29520002": "Seules les images PNG, JPG, WebP ou GIF sont prises en charge.",
+  "cac9dac206b18927": "La taille de l’image ne doit pas dépasser 5 Mo.",
+  "3e6afbea96eef412": "Sélectionner une image d’avatar",
+  "b9fb00e3f8fd289a": "Avatar personnalisé",
+  "e0165b1617945a72": "Importer à nouveau",
+  "fa855b11793d8a93": "Importer un nouvel avatar",
+  "1b5aa2a79e1e30ce": "Supprimer",
+  "0415d07595828522": "Supprimer l’avatar personnalisé",
+  "b506b3f8a50d7648": "Importer un avatar personnalisé"
 }

@@ -12916,5 +12916,20 @@
   "c67d736b0eb8be95": "启用撞限额备用模型",
   "812610b1be0699aa": "{provider} · Sin uso de 5 h",
   "4b7ea2023f983258": "{provider} {scope} 5 h {remaining}%",
-  "39c83146663ba371": "{provider} 5 h {remaining}%"
+  "39c83146663ba371": "{provider} 5 h {remaining}%",
+  "c2fb4c3c9f3e9924": "No se pudo recortar el avatar. Inténtalo con otra imagen.",
+  "180283060f823ae5": "Zoom",
+  "92ee1bbe389f2566": "Recortar avatar",
+  "a57b2893e99fe2a3": "Arrastra para ajustar la posición y usa el control deslizante para hacer zoom.",
+  "2427fdb2d430640b": "Procesando…",
+  "a769720829a57089": "Confirmar",
+  "60afc25e29520002": "Solo se admiten imágenes en formato PNG, JPG, WebP o GIF.",
+  "cac9dac206b18927": "El tamaño de la imagen no puede superar los 5 MB.",
+  "3e6afbea96eef412": "Seleccionar imagen de avatar",
+  "b9fb00e3f8fd289a": "Avatar personalizado",
+  "e0165b1617945a72": "Volver a subir",
+  "fa855b11793d8a93": "Volver a subir avatar",
+  "1b5aa2a79e1e30ce": "Eliminar",
+  "0415d07595828522": "Eliminar avatar personalizado",
+  "b506b3f8a50d7648": "Subir avatar personalizado"
 }
