@@ -191,6 +191,52 @@ it.effect("filters write tools in tools/list and blocks write calls until Needs 
       const callRes = yield* Fiber.join(pendingFiber);
       assert.strictEqual(callRes.status, 200);
       assert.strictEqual(capturedUpstreamHeaders[1]?.["x-internal-secret"], "real-token-2");
+
+      // 4. Dispatched readOnlyOnly grant keeps unannotated read tools visible & callable, while blocking write-named tools
+      const dispatchReadGrant = yield* relay.issueGrant({
+        botId: created.bot.id,
+        serverName: "fdl_query",
+        upstreamUrl: "https://mcp.internal/fdl_query",
+        upstreamHeaders: { "x-internal-secret": "real-token-3" },
+        dispatchId: "dispatch-1",
+      });
+      const dispatchListRes = yield* handleBotMcpRelayPost().pipe(
+        Effect.provide(
+          makeRequestLayer({
+            headers: { authorization: `Bearer ${dispatchReadGrant.bearerToken}` },
+            body: { jsonrpc: "2.0", id: 4, method: "tools/list" },
+          }),
+        ),
+      );
+      assert.strictEqual(dispatchListRes.status, 200);
+      const dispatchCallRes = yield* handleBotMcpRelayPost().pipe(
+        Effect.provide(
+          makeRequestLayer({
+            headers: { authorization: `Bearer ${dispatchReadGrant.bearerToken}` },
+            body: {
+              jsonrpc: "2.0",
+              id: 5,
+              method: "tools/call",
+              params: { name: "fdl_query", arguments: { sql: "SELECT 1" } },
+            },
+          }),
+        ),
+      );
+      assert.strictEqual(dispatchCallRes.status, 200);
+      const blockedWriteRes = yield* handleBotMcpRelayPost().pipe(
+        Effect.provide(
+          makeRequestLayer({
+            headers: { authorization: `Bearer ${dispatchReadGrant.bearerToken}` },
+            body: {
+              jsonrpc: "2.0",
+              id: 6,
+              method: "tools/call",
+              params: { name: "fdl_task_update", arguments: { task_id: "t-1" } },
+            },
+          }),
+        ),
+      );
+      assert.strictEqual(blockedWriteRes.status, 403);
     }).pipe(Effect.provide(relayLayer));
   }).pipe(Effect.provide(NodeServices.layer)),
 );

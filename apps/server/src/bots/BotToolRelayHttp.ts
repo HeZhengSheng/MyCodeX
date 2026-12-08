@@ -30,8 +30,8 @@ const readUnknownJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.
 
 function filterToolsListResult(
   body: unknown,
-  annotatedOnly: boolean,
   readOnlyTools: Set<string>,
+  annotatedWriteTools: Set<string>,
 ): unknown {
   if (!body || typeof body !== "object") return body;
   const record = body as Record<string, unknown>;
@@ -41,21 +41,24 @@ function filterToolsListResult(
   const tools = resRecord["tools"];
   if (!Array.isArray(tools)) return body;
   const filtered = tools.filter((tool) => {
-    if (!tool || typeof tool !== "object") return !annotatedOnly;
-    const record = tool as Record<string, unknown>;
-    const name = record["name"];
-    const annotations = record["annotations"];
-    if (typeof name !== "string") return !annotatedOnly;
-    if (isWriteToolName(name)) return false;
-    if (
-      typeof annotations === "object" &&
-      annotations !== null &&
-      (annotations as Record<string, unknown>)["readOnlyHint"] === true
-    ) {
+    if (!tool || typeof tool !== "object") return true;
+    const toolRecord = tool as Record<string, unknown>;
+    const name = toolRecord["name"];
+    const annotations = toolRecord["annotations"];
+    if (typeof name !== "string") return true;
+    const annotationRecord =
+      typeof annotations === "object" && annotations !== null
+        ? (annotations as Record<string, unknown>)
+        : null;
+    const explicitWrite =
+      annotationRecord?.["readOnlyHint"] === false ||
+      annotationRecord?.["destructiveHint"] === true;
+    if (explicitWrite) {
+      annotatedWriteTools.add(name);
+    } else if (annotationRecord?.["readOnlyHint"] === true) {
       readOnlyTools.add(name);
-      return true;
     }
-    return !annotatedOnly;
+    return !isWriteToolName(name) && !explicitWrite;
   });
   return {
     ...record,
@@ -292,11 +295,10 @@ export const handleBotMcpRelayPost = Effect.fn("BotToolRelayHttp.handlePost")(fu
   }
   const finalBody = (() => {
     if (rpc.method !== "tools/list") return upstream.success;
-    const properties = target.grant.readOnlyTools;
     const filtered = filterToolsListResult(
       upstream.success,
-      target.grant.dispatchId !== undefined,
-      properties,
+      target.grant.readOnlyTools,
+      target.grant.annotatedWriteTools,
     );
     return target.policy.readOnlyOnly ? filtered : upstream.success;
   })();

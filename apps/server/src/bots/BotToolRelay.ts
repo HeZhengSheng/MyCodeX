@@ -32,6 +32,7 @@ export interface BotRelayGrant {
   readonly localTools?: BotLocalTools;
   readonly forward?: ForwardBotMcpRequest;
   readonly readOnlyTools: Set<string>;
+  readonly annotatedWriteTools: Set<string>;
   readonly upstreamSession: { id?: string; protocol?: string };
   readonly dispatchId?: string;
   readonly actor?: { readonly role: "owner" | "member"; readonly name: string };
@@ -113,6 +114,7 @@ export class BotToolRelay extends Context.Service<BotToolRelay, BotToolRelayShap
             ...(input.upstreamUrl !== undefined ? { upstreamUrl: input.upstreamUrl } : {}),
             upstreamHeaders: { ...input.upstreamHeaders },
             readOnlyTools: new Set(),
+            annotatedWriteTools: new Set(),
             upstreamSession: {},
             ...(input.forward === undefined ? {} : { forward: input.forward }),
             ...(input.localTools === undefined ? {} : { localTools: input.localTools }),
@@ -195,8 +197,7 @@ export class BotToolRelay extends Context.Service<BotToolRelay, BotToolRelayShap
         }
 
         const writeTool =
-          isWriteToolName(input.toolName) ||
-          (grant.dispatchId !== undefined && !grant.readOnlyTools.has(input.toolName));
+          isWriteToolName(input.toolName) || grant.annotatedWriteTools.has(input.toolName);
         const actorRole = grant.actor?.role ?? input.actorRole;
         const actorName = grant.actor?.name ?? input.actorName;
         if (policy.readOnlyOnly && writeTool) {

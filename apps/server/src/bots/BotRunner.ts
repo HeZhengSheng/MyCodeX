@@ -6,6 +6,7 @@ import {
   MessageId,
   type ModelSelection,
   NodeId,
+  type OrchestrationV2TurnItem,
   ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
@@ -59,6 +60,50 @@ interface ResolvedModelCandidate {
 
 export interface BotRunnerShape {
   readonly executeTurn: (input: BotTurnExecutionInput) => Effect.Effect<void, BotError>;
+}
+
+function sanitizeMcpServerSegment(serverName: string): string {
+  return serverName.replace(/[^a-zA-Z0-9_]/g, "_");
+}
+
+function isRelayedBotMcpToolName(toolName: string, relayedServers: ReadonlySet<string>): boolean {
+  const normalized = toolName
+    .trim()
+    .replace(/^Run(?:ning)?\s+/u, "")
+    .replace(/\?$/u, "");
+  for (const server of relayedServers) {
+    const sanitized = sanitizeMcpServerSegment(server);
+    if (
+      normalized.startsWith(`mcp_${server}_`) ||
+      normalized.startsWith(`mcp__${server}__`) ||
+      normalized.startsWith(`mcp_${sanitized}_`) ||
+      normalized.startsWith(`mcp__${sanitized}__`)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isRelayedBotMcpTurnItem(
+  item: OrchestrationV2TurnItem | undefined,
+  relayedServers: ReadonlySet<string>,
+): boolean {
+  if (!item || relayedServers.size === 0 || item.type !== "dynamic_tool") return false;
+  const inputRecord =
+    typeof item.input === "object" && item.input !== null
+      ? (item.input as Record<string, unknown>)
+      : null;
+  if (typeof inputRecord?.["CommandLine"] === "string") return false;
+  if (
+    typeof inputRecord?.["ServerName"] === "string" &&
+    relayedServers.has(inputRecord["ServerName"])
+  ) {
+    return true;
+  }
+  return (
+    typeof item.toolName === "string" && isRelayedBotMcpToolName(item.toolName, relayedServers)
+  );
 }
 
 function parseExplicitModelRef(raw: string): {
@@ -326,6 +371,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
         const approvalIds = new Set<BotApprovalId>();
         const dispatchId = input.dispatch?.card.id;
         const filteredServers: ResolvedMcpServer[] = [];
+        const relayedServerNames = new Set<string>();
         const sessionScope = yield* Scope.make();
         const addRelay = Effect.fn("BotRunner.addRelay")(function* (
           options: Omit<
@@ -340,6 +386,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             ...(dispatchId === undefined ? {} : { dispatchId }),
           });
           yield* Scope.addFinalizer(sessionScope, botToolRelay.revokeGrant(grant.grantId));
+          relayedServerNames.add(options.serverName);
           filteredServers.push({
             name: options.serverName,
             transport: {
@@ -515,7 +562,9 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
         const completion = yield* Deferred.make<string, string>();
         let latestAssistantText = "";
         let settledCaller = false;
+        let declinedNativeRequests = 0;
         const runtimeRequests = new Set<string>();
+        const toolItemsByNativeId = new Map<string, OrchestrationV2TurnItem>();
 
         const sub = session.subscribeEvents ? yield* session.subscribeEvents : undefined;
         const eventStream = sub ? sub.events : session.events;
@@ -524,7 +573,14 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
         const eventFiber = yield* eventStream.pipe(
           Stream.runForEach((event) =>
             Effect.gen(function* () {
-              if (event.type === "message.updated" && event.message.role === "assistant") {
+              if (event.type === "turn_item.updated") {
+                if (
+                  event.turnItem.type !== "approval_request" &&
+                  event.turnItem.nativeItemRef?.nativeId
+                ) {
+                  toolItemsByNativeId.set(event.turnItem.nativeItemRef.nativeId, event.turnItem);
+                }
+              } else if (event.type === "message.updated" && event.message.role === "assistant") {
                 if (event.message.text.trim()) {
                   latestAssistantText = event.message.text;
                   yield* botService
@@ -544,6 +600,18 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
                 const reqId = event.runtimeRequest.id;
                 if (runtimeRequests.has(reqId)) return;
                 runtimeRequests.add(reqId);
+                const matchedToolItem = event.runtimeRequest.nativeRequestRef?.nativeId
+                  ? toolItemsByNativeId.get(event.runtimeRequest.nativeRequestRef.nativeId)
+                  : undefined;
+                if (
+                  !(input.bot.permissionMode === "owner_only" && !isOwner) &&
+                  isRelayedBotMcpTurnItem(matchedToolItem, relayedServerNames)
+                ) {
+                  yield* session
+                    .respondToRuntimeRequest({ requestId: reqId, decision: "accept" })
+                    .pipe(Effect.ignore);
+                  return;
+                }
                 const nativeWriteInProject =
                   input.dispatch?.context.source.kind === "project" &&
                   (event.runtimeRequest.kind === "command" ||
@@ -553,6 +621,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
                   nativeWriteInProject ||
                   (input.bot.permissionMode === "owner_only" && !isOwner)
                 ) {
+                  declinedNativeRequests += 1;
                   yield* session
                     .respondToRuntimeRequest({ requestId: reqId, decision: "decline" })
                     .pipe(Effect.ignore);
@@ -618,17 +687,35 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
                       .pipe(Effect.ignore);
                   }
                 } else {
-                  const finalReply = latestAssistantText || "✅ 任务已执行完成。";
-                  if (!settledCaller) {
+                  const trimmedReply = latestAssistantText.trim();
+                  if (!trimmedReply) {
+                    const emptyDetail =
+                      declinedNativeRequests > 0
+                        ? "Bot 尝试执行未授权的本地命令或写操作已被安全护栏拦截，且未返回文本结果。"
+                        : "模型未返回有效回复内容（可能因工具调用受限或内部中断而提前结束）。";
+                    if (!settledCaller) {
+                      settledCaller = true;
+                      yield* Deferred.fail(completion, emptyDetail).pipe(Effect.ignore);
+                    } else {
+                      yield* botService
+                        .recordMessage({
+                          botId: input.bot.id,
+                          role: "bot",
+                          sender: input.bot.name,
+                          text: `⚠️ ${emptyDetail}`,
+                        })
+                        .pipe(Effect.ignore);
+                    }
+                  } else if (!settledCaller) {
                     settledCaller = true;
-                    yield* Deferred.succeed(completion, finalReply).pipe(Effect.ignore);
+                    yield* Deferred.succeed(completion, latestAssistantText).pipe(Effect.ignore);
                   } else {
                     yield* botService
                       .recordMessage({
                         botId: input.bot.id,
                         role: "bot",
                         sender: input.bot.name,
-                        text: finalReply,
+                        text: latestAssistantText,
                       })
                       .pipe(Effect.ignore);
                   }
