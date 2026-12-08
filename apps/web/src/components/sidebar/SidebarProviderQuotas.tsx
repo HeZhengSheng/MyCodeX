@@ -107,19 +107,42 @@ export const SidebarProviderQuotas = memo(function SidebarProviderQuotas() {
   };
 
   const formatTooltip = (item: SidebarProviderQuotaItem): string => {
-    const summary =
-      item.remainingPercent === null
-        ? gt("{provider} · No 5h usage", { provider: item.displayName })
-        : item.scopeLabel !== null
-          ? gt("{provider} {scope} 5h {remaining}%", {
-              provider: item.displayName,
-              scope: item.scopeLabel,
-              remaining: item.remainingPercent,
+    const sharedScope =
+      item.fiveHourRemainingPercent !== null && item.weeklyRemainingPercent !== null
+        ? item.fiveHourScopeLabel !== null && item.fiveHourScopeLabel === item.weeklyScopeLabel
+          ? item.fiveHourScopeLabel
+          : null
+        : (item.fiveHourScopeLabel ?? item.weeklyScopeLabel);
+    const providerLabel = sharedScope ? `${item.displayName} ${sharedScope}` : item.displayName;
+    const includeScope = sharedScope === null;
+
+    const parts: string[] = [];
+    if (item.fiveHourRemainingPercent !== null) {
+      parts.push(
+        includeScope && item.fiveHourScopeLabel !== null
+          ? gt("{scope} 5h {remaining}%", {
+              scope: item.fiveHourScopeLabel,
+              remaining: item.fiveHourRemainingPercent,
             })
-          : gt("{provider} 5h {remaining}%", {
-              provider: item.displayName,
-              remaining: item.remainingPercent,
-            });
+          : gt("5h {remaining}%", { remaining: item.fiveHourRemainingPercent }),
+      );
+    }
+    if (item.weeklyRemainingPercent !== null) {
+      parts.push(
+        includeScope && item.weeklyScopeLabel !== null
+          ? gt("{scope} Weekly {remaining}%", {
+              scope: item.weeklyScopeLabel,
+              remaining: item.weeklyRemainingPercent,
+            })
+          : gt("Weekly {remaining}%", { remaining: item.weeklyRemainingPercent }),
+      );
+    }
+
+    const summary =
+      parts.length > 0
+        ? `${providerLabel} · ${parts.join(" · ")}`
+        : gt("{provider} · No 5h or weekly usage", { provider: item.displayName });
+
     return item.environmentLabel !== null ? `${summary} · ${item.environmentLabel}` : summary;
   };
 
@@ -153,17 +176,18 @@ export const SidebarProviderQuotas = memo(function SidebarProviderQuotas() {
                     showBadge={item.showBadge}
                     size="compact"
                     indicatorBackground="var(--sidebar)"
-                    className="size-4 text-sidebar-foreground"
-                    iconClassName="size-4"
+                    className="size-3 text-sidebar-foreground"
+                    iconClassName="size-3"
+                    badgeClassName="right-[-0.25rem] bottom-[-0.25rem] h-2.5 min-w-2.5 px-0.5 text-5xs"
                   />
-                  {item.remainingPercent !== null ? (
+                  {item.displayRemainingPercent !== null ? (
                     <span
                       className={cn(
                         "font-mono text-xs leading-none font-medium tabular-nums",
                         quotaToneClassName(item.tone),
                       )}
                     >
-                      {item.remainingPercent}
+                      {item.displayRemainingPercent}
                       <span className="text-2xs opacity-65">%</span>
                     </span>
                   ) : (
@@ -190,7 +214,7 @@ export const SidebarProviderQuotas = memo(function SidebarProviderQuotas() {
             className="ml-0.5 inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-(--sidebar-icon-color) outline-hidden ring-ring transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-row-active disabled:pointer-events-none disabled:opacity-60"
             onClick={handleManualRefresh}
           >
-            <RefreshIcon size="sm" refreshing={isRefreshing} />
+            <RefreshIcon size="xs" refreshing={isRefreshing} />
           </button>
         }
       />

@@ -12914,9 +12914,6 @@
   "bf98f32083a333b3": "模式 B：MX Connect",
   "20810ecf5eafa867": "模式 A：群 Webhook",
   "c67d736b0eb8be95": "启用撞限额备用模型",
-  "812610b1be0699aa": "{provider} · Sin uso de 5 h",
-  "4b7ea2023f983258": "{provider} {scope} 5 h {remaining}%",
-  "39c83146663ba371": "{provider} 5 h {remaining}%",
   "c2fb4c3c9f3e9924": "No se pudo recortar el avatar. Inténtalo con otra imagen.",
   "180283060f823ae5": "Zoom",
   "92ee1bbe389f2566": "Recortar avatar",
@@ -12931,5 +12928,10 @@
   "fa855b11793d8a93": "Volver a subir avatar",
   "1b5aa2a79e1e30ce": "Eliminar",
   "0415d07595828522": "Eliminar avatar personalizado",
-  "b506b3f8a50d7648": "Subir avatar personalizado"
+  "b506b3f8a50d7648": "Subir avatar personalizado",
+  "7733eca9cae723de": "{scope} 5 h {remaining}%",
+  "b27186c65a1133c9": "5 h {remaining}%",
+  "c41f6e6028398662": "{scope} semanal {remaining}%",
+  "0a96d277c65f0cb2": "Semanal {remaining}%",
+  "a5e06add7aff4be2": "{provider} · Sin uso de 5 h ni semanal"
 }

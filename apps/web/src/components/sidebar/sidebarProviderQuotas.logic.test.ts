@@ -9,9 +9,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   collectSidebarProviderQuotaItems,
-  extractFiveHourScopeLabel,
+  extractWindowScopeLabel,
   quotaTone,
   selectPrimaryFiveHourWindow,
+  selectPrimaryWeeklyWindow,
   type SidebarProviderQuotaPresentations,
 } from "./sidebarProviderQuotas.logic";
 
@@ -63,8 +64,8 @@ function makePresentations(
   );
 }
 
-describe("selectPrimaryFiveHourWindow", () => {
-  it("picks gemini-5h as the primary 5h window for Antigravity even when 3p-5h comes first", () => {
+describe("selectPrimaryFiveHourWindow and selectPrimaryWeeklyWindow", () => {
+  it("picks gemini-5h and gemini-weekly first for Antigravity even when 3p buckets come first", () => {
     const usageLimits: ServerProviderUsageLimits = {
       checkedAt: CHECKED_AT,
       windows: [
@@ -74,6 +75,13 @@ describe("selectPrimaryFiveHourWindow", () => {
           label: "Claude and GPT models · 5-hour",
           usedPercent: 0,
           windowDurationMins: 300,
+        },
+        {
+          id: "3p-weekly",
+          kind: "weekly",
+          label: "Claude and GPT models · Weekly",
+          usedPercent: 10,
+          windowDurationMins: 10_080,
         },
         {
           id: "gemini-5h",
@@ -86,19 +94,22 @@ describe("selectPrimaryFiveHourWindow", () => {
           id: "gemini-weekly",
           kind: "weekly",
           label: "Gemini Models · Weekly",
-          usedPercent: 50,
+          usedPercent: 35,
           windowDurationMins: 10_080,
         },
       ],
     };
 
-    const selected = selectPrimaryFiveHourWindow(
-      makeProvider({ instanceId: "antigravity", driver: "antigravity", usageLimits }),
-    );
-    expect(selected?.id).toBe("gemini-5h");
+    const provider = makeProvider({
+      instanceId: "antigravity",
+      driver: "antigravity",
+      usageLimits,
+    });
+    expect(selectPrimaryFiveHourWindow(provider)?.id).toBe("gemini-5h");
+    expect(selectPrimaryWeeklyWindow(provider)?.id).toBe("gemini-weekly");
   });
 
-  it("ignores monthly/weekly windows and unavailable snapshots", () => {
+  it("ignores monthly windows and unavailable snapshots for both 5h and weekly", () => {
     const cursorMonthly = makeProvider({
       instanceId: "cursor",
       driver: "cursor",
@@ -116,6 +127,7 @@ describe("selectPrimaryFiveHourWindow", () => {
       },
     });
     expect(selectPrimaryFiveHourWindow(cursorMonthly)).toBeNull();
+    expect(selectPrimaryWeeklyWindow(cursorMonthly)).toBeNull();
 
     const failedProbe = makeProvider({
       instanceId: "codex",
@@ -130,32 +142,58 @@ describe("selectPrimaryFiveHourWindow", () => {
             usedPercent: 25,
             windowDurationMins: 300,
           },
+          {
+            id: "secondary",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 50,
+            windowDurationMins: 10_080,
+          },
         ],
         unavailable: { reason: "probeFailed", message: "Probe failed" },
       },
     });
     expect(selectPrimaryFiveHourWindow(failedProbe)).toBeNull();
+    expect(selectPrimaryWeeklyWindow(failedProbe)).toBeNull();
   });
 });
 
-describe("extractFiveHourScopeLabel", () => {
-  it("extracts concise scope labels for Antigravity and OpenCode while omitting generic Session", () => {
+describe("extractWindowScopeLabel", () => {
+  it("extracts concise scope labels for Antigravity, Claude, and OpenCode while omitting generic labels", () => {
     expect(
-      extractFiveHourScopeLabel(ProviderDriverKind.make("antigravity"), "Antigravity", {
-        id: "gemini-5h",
-        label: "Gemini Models · 5-hour",
+      extractWindowScopeLabel(ProviderDriverKind.make("antigravity"), "Antigravity", {
+        id: "gemini-weekly",
+        label: "Gemini Models · Weekly",
       }),
     ).toBe("Gemini");
     expect(
-      extractFiveHourScopeLabel(ProviderDriverKind.make("codex"), "Codex", {
+      extractWindowScopeLabel(ProviderDriverKind.make("antigravity"), "Antigravity", {
+        id: "3p-weekly",
+        label: "Claude and GPT models · Weekly",
+      }),
+    ).toBe("Claude/GPT");
+    expect(
+      extractWindowScopeLabel(ProviderDriverKind.make("claudeAgent"), "Claude", {
+        id: "seven_day_sonnet",
+        label: "Weekly · Sonnet",
+      }),
+    ).toBe("Sonnet");
+    expect(
+      extractWindowScopeLabel(ProviderDriverKind.make("codex"), "Codex", {
         id: "primary",
         label: "Session",
       }),
     ).toBeNull();
     expect(
-      extractFiveHourScopeLabel(ProviderDriverKind.make("opencode"), "OpenCode", {
-        id: "go_rolling",
-        label: "Go · Session",
+      extractWindowScopeLabel(ProviderDriverKind.make("codex"), "Codex", {
+        id: "secondary",
+        label: "Weekly",
+      }),
+    ).toBeNull();
+    expect(
+      extractWindowScopeLabel(ProviderDriverKind.make("opencode"), "OpenCode", {
+        id: "go_weekly",
+        label: "Go · Weekly",
       }),
     ).toBe("Go");
   });
@@ -174,7 +212,7 @@ describe("quotaTone", () => {
 });
 
 describe("collectSidebarProviderQuotaItems", () => {
-  it("lists each configured instance independently, keeps providers without 5h quota as null, and badges duplicate drivers", () => {
+  it("falls back to weekly when 5h is absent, preserves both quotas for tooltips, and leaves monthly-only as null", () => {
     const primaryId = EnvironmentId.make("env-local");
     const presentations = makePresentations([
       {
@@ -195,6 +233,13 @@ describe("collectSidebarProviderQuotaItems", () => {
                   usedPercent: 85,
                   windowDurationMins: 300,
                 },
+                {
+                  id: "secondary",
+                  kind: "weekly",
+                  label: "Weekly",
+                  usedPercent: 30,
+                  windowDurationMins: 10_080,
+                },
               ],
             },
           }),
@@ -206,11 +251,11 @@ describe("collectSidebarProviderQuotaItems", () => {
               checkedAt: CHECKED_AT,
               windows: [
                 {
-                  id: "primary",
-                  kind: "session",
-                  label: "Session",
+                  id: "secondary",
+                  kind: "weekly",
+                  label: "Weekly",
                   usedPercent: 95,
-                  windowDurationMins: 300,
+                  windowDurationMins: 10_080,
                 },
               ],
             },
@@ -234,6 +279,13 @@ describe("collectSidebarProviderQuotaItems", () => {
                   label: "Gemini Models · 5-hour",
                   usedPercent: 20,
                   windowDurationMins: 300,
+                },
+                {
+                  id: "gemini-weekly",
+                  kind: "weekly",
+                  label: "Gemini Models · Weekly",
+                  usedPercent: 35,
+                  windowDurationMins: 10_080,
                 },
               ],
             },
@@ -262,8 +314,11 @@ describe("collectSidebarProviderQuotaItems", () => {
         instanceId: "codex",
         displayName: "Codex Personal",
         showBadge: true,
-        remainingPercent: 15,
-        scopeLabel: null,
+        fiveHourRemainingPercent: 15,
+        fiveHourScopeLabel: null,
+        weeklyRemainingPercent: 70,
+        weeklyScopeLabel: null,
+        displayRemainingPercent: 15,
         tone: "warning",
         environmentLabel: null,
       }),
@@ -271,8 +326,11 @@ describe("collectSidebarProviderQuotaItems", () => {
         instanceId: "codex-work",
         displayName: "Codex Work",
         showBadge: true,
-        remainingPercent: 5,
-        scopeLabel: null,
+        fiveHourRemainingPercent: null,
+        fiveHourScopeLabel: null,
+        weeklyRemainingPercent: 5,
+        weeklyScopeLabel: null,
+        displayRemainingPercent: 5,
         tone: "error",
         environmentLabel: null,
       }),
@@ -280,8 +338,11 @@ describe("collectSidebarProviderQuotaItems", () => {
         instanceId: "antigravity",
         displayName: "Antigravity",
         showBadge: false,
-        remainingPercent: 80,
-        scopeLabel: "Gemini",
+        fiveHourRemainingPercent: 80,
+        fiveHourScopeLabel: "Gemini",
+        weeklyRemainingPercent: 65,
+        weeklyScopeLabel: "Gemini",
+        displayRemainingPercent: 80,
         tone: null,
         environmentLabel: null,
       }),
@@ -289,8 +350,9 @@ describe("collectSidebarProviderQuotaItems", () => {
         instanceId: "cursor",
         displayName: "Grok Build",
         showBadge: false,
-        remainingPercent: null,
-        scopeLabel: null,
+        fiveHourRemainingPercent: null,
+        weeklyRemainingPercent: null,
+        displayRemainingPercent: null,
         tone: null,
         environmentLabel: null,
       }),

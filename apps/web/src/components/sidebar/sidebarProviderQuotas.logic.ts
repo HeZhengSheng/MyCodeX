@@ -1,7 +1,7 @@
 import {
   type EnvironmentId,
   isProviderAvailable,
-  type ProviderDriverKind,
+  ProviderDriverKind,
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUsageWindow,
@@ -16,6 +16,22 @@ import {
 } from "../../providerInstances";
 
 const FIVE_HOUR_WINDOW_MINUTES = 5 * 60;
+const SEVEN_DAY_WINDOW_MINUTES = 7 * 24 * 60;
+
+const GENERIC_WINDOW_PREFIXES = new Set(["session", "weekly", "monthly", "5-hour", "quota"]);
+
+const PREFERRED_FIVE_HOUR_IDS: Partial<Record<ProviderDriverKind, readonly string[]>> = {
+  [ProviderDriverKind.make("antigravity")]: ["gemini-5h"],
+  [ProviderDriverKind.make("codex")]: ["primary"],
+  [ProviderDriverKind.make("claudeAgent")]: ["five_hour"],
+};
+
+const PREFERRED_WEEKLY_IDS: Partial<Record<ProviderDriverKind, readonly string[]>> = {
+  [ProviderDriverKind.make("antigravity")]: ["gemini-weekly"],
+  [ProviderDriverKind.make("codex")]: ["secondary"],
+  [ProviderDriverKind.make("claudeAgent")]: ["seven_day"],
+  [ProviderDriverKind.make("opencode")]: ["go_weekly"],
+};
 
 export type SidebarProviderQuotaTone = "error" | "warning" | null;
 
@@ -30,8 +46,11 @@ export interface SidebarProviderQuotaItem {
   readonly acpRegistryAgentId: string | undefined;
   readonly acpRegistryIconUrl: string | undefined;
   readonly showBadge: boolean;
-  readonly remainingPercent: number | null;
-  readonly scopeLabel: string | null;
+  readonly fiveHourRemainingPercent: number | null;
+  readonly fiveHourScopeLabel: string | null;
+  readonly weeklyRemainingPercent: number | null;
+  readonly weeklyScopeLabel: string | null;
+  readonly displayRemainingPercent: number | null;
   readonly tone: SidebarProviderQuotaTone;
 }
 
@@ -54,36 +73,47 @@ function isFiveHourWindow(window: ServerProviderUsageWindow): boolean {
   return window.kind === "session";
 }
 
-export function selectPrimaryFiveHourWindow(
+function isWeeklyWindow(window: ServerProviderUsageWindow): boolean {
+  if (window.windowDurationMins !== undefined) {
+    return window.windowDurationMins === SEVEN_DAY_WINDOW_MINUTES;
+  }
+  return window.kind === "weekly";
+}
+
+function selectPrimaryWindow(
   provider: Pick<ServerProvider, "driver" | "usageLimits">,
+  predicate: (window: ServerProviderUsageWindow) => boolean,
+  preferredIdsByDriver: Partial<Record<ProviderDriverKind, readonly string[]>>,
 ): ServerProviderUsageWindow | null {
   const limits = provider.usageLimits;
   if (!limits || limits.unavailable !== undefined) return null;
-  const fiveHourWindows = limits.windows.filter(isFiveHourWindow);
-  if (fiveHourWindows.length === 0) return null;
+  const matching = limits.windows.filter(predicate);
+  if (matching.length === 0) return null;
 
-  switch (provider.driver) {
-    case "antigravity":
-      return (
-        fiveHourWindows.find((window) => window.id === "gemini-5h") ??
-        fiveHourWindows.find((window) => window.id.toLowerCase().startsWith("gemini")) ??
-        fiveHourWindows[0] ??
-        null
-      );
-    case "codex":
-      return (
-        fiveHourWindows.find((window) => window.id === "primary") ?? fiveHourWindows[0] ?? null
-      );
-    case "claudeAgent":
-      return (
-        fiveHourWindows.find((window) => window.id === "five_hour") ?? fiveHourWindows[0] ?? null
-      );
-    default:
-      return fiveHourWindows[0] ?? null;
+  for (const preferredId of preferredIdsByDriver[provider.driver] ?? []) {
+    const exact = matching.find((window) => window.id === preferredId);
+    if (exact) return exact;
   }
+  if (provider.driver === "antigravity") {
+    const gemini = matching.find((window) => window.id.toLowerCase().startsWith("gemini"));
+    if (gemini) return gemini;
+  }
+  return matching[0] ?? null;
 }
 
-export function extractFiveHourScopeLabel(
+export function selectPrimaryFiveHourWindow(
+  provider: Pick<ServerProvider, "driver" | "usageLimits">,
+): ServerProviderUsageWindow | null {
+  return selectPrimaryWindow(provider, isFiveHourWindow, PREFERRED_FIVE_HOUR_IDS);
+}
+
+export function selectPrimaryWeeklyWindow(
+  provider: Pick<ServerProvider, "driver" | "usageLimits">,
+): ServerProviderUsageWindow | null {
+  return selectPrimaryWindow(provider, isWeeklyWindow, PREFERRED_WEEKLY_IDS);
+}
+
+export function extractWindowScopeLabel(
   driver: ProviderDriverKind,
   displayName: string,
   window: Pick<ServerProviderUsageWindow, "id" | "label">,
@@ -91,9 +121,9 @@ export function extractFiveHourScopeLabel(
   if (driver === "antigravity") {
     const id = window.id.toLowerCase();
     // oxlint-disable-next-line mxcode/no-untranslated-copy -- model family brand name
-    if (id === "gemini-5h" || id.startsWith("gemini-")) return "Gemini";
+    if (id === "gemini-5h" || id === "gemini-weekly" || id.startsWith("gemini-")) return "Gemini";
     // oxlint-disable-next-line mxcode/no-untranslated-copy -- model family brand name
-    if (id === "3p-5h" || id.startsWith("3p-")) return "Claude/GPT";
+    if (id === "3p-5h" || id === "3p-weekly" || id.startsWith("3p-")) return "Claude/GPT";
     const prefix = window.label.split("·")[0]?.trim() ?? "";
     const cleaned = prefix.replace(/\s+models?$/i, "").trim();
     if (
@@ -107,9 +137,21 @@ export function extractFiveHourScopeLabel(
   }
 
   if (window.label.includes("·")) {
-    const prefix = window.label.split("·")[0]?.trim() ?? "";
-    if (prefix.length > 0 && prefix.toLowerCase() !== displayName.toLowerCase()) {
-      return prefix;
+    const [left = "", right = ""] = window.label.split("·").map((part) => part.trim());
+    if (
+      GENERIC_WINDOW_PREFIXES.has(left.toLowerCase()) &&
+      right.length > 0 &&
+      !GENERIC_WINDOW_PREFIXES.has(right.toLowerCase()) &&
+      right.toLowerCase() !== displayName.toLowerCase()
+    ) {
+      return right;
+    }
+    if (
+      left.length > 0 &&
+      !GENERIC_WINDOW_PREFIXES.has(left.toLowerCase()) &&
+      left.toLowerCase() !== displayName.toLowerCase()
+    ) {
+      return left;
     }
   }
   return null;
@@ -150,8 +192,12 @@ export function collectSidebarProviderQuotaItems(
     ).filter((entry) => entry.enabled && entry.installed && isProviderAvailable(entry.snapshot));
 
     for (const entry of configured) {
-      const window = selectPrimaryFiveHourWindow(entry.snapshot);
-      const remaining = window ? remainingPercent(window) : null;
+      const fiveHourWindow = selectPrimaryFiveHourWindow(entry.snapshot);
+      const weeklyWindow = selectPrimaryWeeklyWindow(entry.snapshot);
+      const fiveHourRemainingPercent = fiveHourWindow ? remainingPercent(fiveHourWindow) : null;
+      const weeklyRemainingPercent = weeklyWindow ? remainingPercent(weeklyWindow) : null;
+      const displayRemainingPercent = fiveHourRemainingPercent ?? weeklyRemainingPercent;
+
       items.push({
         key: `${environmentId}:${entry.instanceId}`,
         environmentId,
@@ -163,11 +209,16 @@ export function collectSidebarProviderQuotaItems(
         acpRegistryAgentId: entry.acpRegistryAgentId,
         acpRegistryIconUrl: entry.acpRegistryIconUrl,
         showBadge: shouldShowInstanceBadge(entry, configured),
-        remainingPercent: remaining,
-        scopeLabel: window
-          ? extractFiveHourScopeLabel(entry.driverKind, entry.displayName, window)
+        fiveHourRemainingPercent,
+        fiveHourScopeLabel: fiveHourWindow
+          ? extractWindowScopeLabel(entry.driverKind, entry.displayName, fiveHourWindow)
           : null,
-        tone: quotaTone(remaining),
+        weeklyRemainingPercent,
+        weeklyScopeLabel: weeklyWindow
+          ? extractWindowScopeLabel(entry.driverKind, entry.displayName, weeklyWindow)
+          : null,
+        displayRemainingPercent,
+        tone: quotaTone(displayRemainingPercent),
       });
     }
   }

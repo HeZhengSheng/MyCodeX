@@ -99,7 +99,7 @@ function setupEnvironment(
 }
 
 describe("SidebarProviderQuotas", () => {
-  it("renders configured provider 5h quotas, tones, placeholders, and omits unconfigured providers", async () => {
+  it("renders configured provider 5h quotas, weekly fallbacks, dual tooltips, tones, and placeholders", async () => {
     const envId = EnvironmentId.make("env-sidebar-quotas-render");
     setupEnvironment(envId, [
       makeProvider({
@@ -114,6 +114,13 @@ describe("SidebarProviderQuotas", () => {
               label: "5-hour",
               usedPercent: 85,
               windowDurationMins: 300,
+            },
+            {
+              id: "secondary",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 28,
+              windowDurationMins: 10_080,
             },
           ],
         },
@@ -138,6 +145,13 @@ describe("SidebarProviderQuotas", () => {
               usedPercent: 20,
               windowDurationMins: 300,
             },
+            {
+              id: "gemini-weekly",
+              kind: "weekly",
+              label: "Gemini Models · Weekly",
+              usedPercent: 35,
+              windowDurationMins: 10_080,
+            },
           ],
         },
       }),
@@ -148,11 +162,11 @@ describe("SidebarProviderQuotas", () => {
           checkedAt,
           windows: [
             {
-              id: "five_hour",
-              kind: "session",
-              label: "5-hour",
+              id: "seven_day",
+              kind: "weekly",
+              label: "Weekly",
               usedPercent: 95,
-              windowDurationMins: 300,
+              windowDurationMins: 10_080,
             },
           ],
         },
@@ -187,16 +201,16 @@ describe("SidebarProviderQuotas", () => {
     );
 
     const codexButton = screen.container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Codex 5h 15%"]',
+      'button[aria-label="Codex · 5h 15% · Weekly 72%"]',
     );
     const antigravityButton = screen.container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Antigravity Gemini 5h 80%"]',
+      'button[aria-label="Antigravity Gemini · 5h 80% · Weekly 65%"]',
     );
     const claudeButton = screen.container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Claude 5h 5%"]',
+      'button[aria-label="Claude · Weekly 5%"]',
     );
     const cursorButton = screen.container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Grok Build · No 5h usage"]',
+      'button[aria-label="Grok Build · No 5h or weekly usage"]',
     );
 
     expect(codexButton?.textContent).toBe("15%");
@@ -242,7 +256,7 @@ describe("SidebarProviderQuotas", () => {
 
     await act(() => {
       screen.container
-        .querySelector<HTMLButtonElement>('button[aria-label="Codex 5h 75%"]')
+        .querySelector<HTMLButtonElement>('button[aria-label="Codex · 5h 75%"]')
         ?.click();
     });
 
