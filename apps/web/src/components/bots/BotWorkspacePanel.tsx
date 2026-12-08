@@ -3,30 +3,28 @@ import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import {
   BotIcon,
-  FileTextIcon,
-  FolderOpenIcon,
+  PanelRightIcon,
   PauseIcon,
   PlayIcon,
-  PlusIcon,
   SendHorizontalIcon,
   Settings2Icon,
-  Clock3Icon,
-  UploadIcon,
 } from "lucide-react";
-import { type ChangeEvent, useRef, useState } from "react";
+import { useState } from "react";
 
+import { isElectron } from "../../env";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
-import { formatBotModelDisplay } from "../settings/BotEditorDialog";
+import { BotEditorDialog, formatBotModelDisplay } from "../settings/BotEditorDialog";
+import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
-import { Input } from "../ui/input";
-import { Switch } from "../ui/switch";
-import { Textarea } from "../ui/textarea";
+import { SidebarInset } from "../ui/sidebar";
 
+import { BotAvatar } from "./BotAvatar";
+import { BotDetailsDrawer } from "./BotDetailsDrawer";
 import { BotDispatchCards } from "./BotDispatchCards";
 import { BotPromptEditor } from "./BotPromptEditor";
 import { botMentionsAsText, selectedBotMentions, useBotDirectory } from "./botMentions";
@@ -47,46 +45,54 @@ export function BotWorkspacePanel({
   const gt = useGT();
   const localEnvironmentId = usePrimaryEnvironmentId();
   const primaryEnvironmentId = environmentId ?? localEnvironmentId;
-  const { bots } = useBotDirectory(primaryEnvironmentId);
+  const { bots, dispatches } = useBotDirectory(primaryEnvironmentId);
 
   const sendMessage = useAtomCommand(serverEnvironment.sendBotMessage);
   const undoMemory = useAtomCommand(serverEnvironment.undoBotMemory);
   const addKnowledge = useAtomCommand(serverEnvironment.addBotKnowledge);
   const setPaused = useAtomCommand(serverEnvironment.setBotPaused);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [rightTab, setRightTab] = useState<0 | 1>(0);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
   const [composerText, setComposerText] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
-  const [docName, setDocName] = useState("");
-  const [docContent, setDocContent] = useState("");
 
   const bot = bots.find((b) => b.id === botId);
 
   if (!primaryEnvironmentId || !bot) {
     return (
-      <div className="flex h-full items-center justify-center p-8">
-        <Empty size="compact">
-          <EmptyMedia variant="icon">
-            <BotIcon />
-          </EmptyMedia>
-          <EmptyHeader>
-            <EmptyTitle>
-              <T>未找到该 Bot</T>
-            </EmptyTitle>
-            <EmptyDescription>
-              <T>该数字员工可能已被删除，或当前尚未连接本地运行环境。</T>
-            </EmptyDescription>
-          </EmptyHeader>
-          <Link to="/settings/bots">
-            <Button size="sm" variant="outline">
-              <Settings2Icon className="size-3.5" />
-              <T>前往 Bot 与 IM 管理</T>
-            </Button>
-          </Link>
-        </Empty>
-      </div>
+      <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+        <WorkspacePageHeader
+          electron={isElectron}
+          className="border-b border-border/70 bg-background"
+        >
+          <span className="text-sm font-medium text-muted-foreground">
+            <T>Bot 工作区</T>
+          </span>
+        </WorkspacePageHeader>
+        <div className="flex flex-1 items-center justify-center p-8">
+          <Empty size="compact">
+            <EmptyMedia variant="icon">
+              <BotIcon />
+            </EmptyMedia>
+            <EmptyHeader>
+              <EmptyTitle>
+                <T>未找到该 Bot</T>
+              </EmptyTitle>
+              <EmptyDescription>
+                <T>该数字员工可能已被删除，或当前尚未连接本地运行环境。</T>
+              </EmptyDescription>
+            </EmptyHeader>
+            <Link to="/settings/bots">
+              <Button size="sm" variant="outline">
+                <Settings2Icon className="size-3.5" />
+                <T>前往 Bot 与 IM 管理</T>
+              </Button>
+            </Link>
+          </Empty>
+        </div>
+      </SidebarInset>
     );
   }
 
@@ -116,149 +122,145 @@ export function BotWorkspacePanel({
     });
   };
 
-  const handleAddKnowledge = async () => {
-    if (!docName.trim()) return;
-    await addKnowledge({
+  const handleAddKnowledge = async (fileName: string, content: string): Promise<boolean> => {
+    const trimmedName = fileName.trim();
+    if (!trimmedName) return false;
+    const result = await addKnowledge({
       environmentId: primaryEnvironmentId,
       input: {
         botId: bot.id,
-        fileName: docName.trim(),
-        content: docContent,
+        fileName: trimmedName,
+        content,
       },
     });
-    setDocName("");
-    setDocContent("");
+    return result._tag === "Success";
   };
 
-  const handleFileUpload = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    const text = await file.text();
-    await addKnowledge({
-      environmentId: primaryEnvironmentId,
-      input: {
-        botId: bot.id,
-        fileName: file.name,
-        content: text,
-      },
-    });
-    event.target.value = "";
-  };
-
-  const tabs = [gt("调度"), gt("知识库 & 记忆")] as const;
+  const detailCount = bot.knowledgeFiles.length + bot.memories.length;
 
   return (
-    <div className="grid h-full min-h-0 grid-cols-1 bg-background lg:grid-cols-[1fr_340px]">
-      <div className="flex min-h-0 flex-col border-r border-border">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-foreground">
-              <BotIcon className="size-4" />
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+      <WorkspacePageHeader
+        electron={isElectron}
+        className="justify-between border-b border-border/70 bg-background"
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <BotAvatar name={bot.name} avatar={bot.avatar} avatarColor={bot.avatarColor} />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="truncate text-sm leading-tight font-semibold text-foreground">
+                {bot.name}
+              </h1>
+              <Badge variant={bot.paused ? "secondary" : "success"} size="sm">
+                {bot.paused ? <T>已暂停</T> : <T>运行中</T>}
+              </Badge>
             </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h1 className="truncate text-sm font-semibold text-foreground">{bot.name}</h1>
-                <Badge variant={bot.paused ? "secondary" : "success"} size="sm">
-                  {bot.paused ? <T>已暂停</T> : <T>运行中</T>}
-                </Badge>
-              </div>
-              <div className="flex items-center gap-2 text-2xs text-muted-foreground">
-                <span>
+            <div className="flex items-center gap-1.5 truncate text-2xs leading-tight text-muted-foreground">
+              <span className="truncate">
+                <T>
+                  模型：<Var>{formatBotModelDisplay(bot.primaryModel)}</Var>
+                </T>
+              </span>
+              {bot.fallbackModel ? (
+                <span className="truncate">
                   <T>
-                    模型：<Var>{formatBotModelDisplay(bot.primaryModel)}</Var>
+                    · 兜底：<Var>{formatBotModelDisplay(bot.fallbackModel)}</Var>
                   </T>
                 </span>
-                {bot.fallbackModel ? (
-                  <span>
-                    <T>
-                      · 兜底：<Var>{formatBotModelDisplay(bot.fallbackModel)}</Var>
-                    </T>
-                  </span>
-                ) : null}
-                <span>
-                  · <T>纯本地工作区（无需 Git）</T>
-                </span>
-              </div>
+              ) : null}
             </div>
           </div>
+        </div>
 
-          <div className="flex items-center gap-2">
-            <Button
-              size="xs"
-              variant="outline"
-              onClick={() =>
-                void setPaused({
-                  environmentId: primaryEnvironmentId,
-                  input: { id: bot.id, paused: !bot.paused },
-                })
-              }
-            >
-              {bot.paused ? (
-                <>
-                  <PlayIcon className="size-3" />
-                  <T>恢复</T>
-                </>
-              ) : (
-                <>
-                  <PauseIcon className="size-3" />
-                  <T>暂停</T>
-                </>
-              )}
-            </Button>
-            <Link to="/settings/bots">
-              <Button size="xs" variant="ghost">
-                <Settings2Icon className="size-3.5" />
-                <T>配置</T>
-              </Button>
-            </Link>
-          </div>
-        </header>
+        <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
+          <Button
+            size="xs"
+            variant="outline"
+            onClick={() =>
+              void setPaused({
+                environmentId: primaryEnvironmentId,
+                input: { id: bot.id, paused: !bot.paused },
+              })
+            }
+          >
+            {bot.paused ? (
+              <>
+                <PlayIcon className="size-3" />
+                <T>恢复</T>
+              </>
+            ) : (
+              <>
+                <PauseIcon className="size-3" />
+                <T>暂停</T>
+              </>
+            )}
+          </Button>
+          <Button size="xs" variant="ghost" onClick={() => setEditorOpen(true)}>
+            <Settings2Icon className="size-3.5" />
+            <T>配置</T>
+          </Button>
+          <Button
+            size="xs"
+            variant={drawerOpen ? "secondary" : "outline"}
+            aria-expanded={drawerOpen}
+            onClick={() => setDrawerOpen((prev) => !prev)}
+          >
+            <PanelRightIcon className="size-3.5" />
+            <T>详情</T>
+            {detailCount > 0 ? (
+              <Badge variant="secondary" size="sm" className="ml-0.5">
+                <span className="tabular-nums">{detailCount}</span>
+              </Badge>
+            ) : null}
+          </Button>
+        </div>
+      </WorkspacePageHeader>
 
-        <div className="flex-1 space-y-4 overflow-y-auto px-5 py-5">
+      <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+        <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-5">
           {bot.messages.map((msg) => {
             const isUser = msg.role === "user";
             return (
               <div
                 key={msg.id}
-                className={`flex flex-col gap-1 ${isUser ? "items-end" : "items-start"}`}
+                className={`flex flex-col gap-1.5 ${isUser ? "items-end" : "items-start"}`}
               >
-                <div className="flex items-center gap-2 px-1 text-2xs text-muted-foreground">
+                <div className="flex items-center gap-2 px-0.5 text-2xs text-muted-foreground">
                   <span className="font-medium text-foreground/80">{msg.sender}</span>
                   <span>{formatMessageTime(msg.createdAt)}</span>
                 </div>
-                <div
-                  className={`max-w-2xl rounded-xl border px-4 py-2.5 text-sm leading-relaxed ${
-                    isUser
-                      ? "border-primary/25 bg-primary/8 text-foreground"
-                      : "border-border/70 bg-card text-foreground shadow-xs/5"
-                  }`}
-                >
-                  {isUser ? (
-                    <div className="whitespace-pre-wrap">{msg.text}</div>
-                  ) : (
+                {isUser ? (
+                  <>
+                    <div className="max-w-[85%] rounded-2xl rounded-br-sm border border-primary/20 bg-primary/8 px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-foreground">
+                      {msg.text}
+                    </div>
+                    <BotDispatchCards
+                      environmentId={primaryEnvironmentId}
+                      sourceKind="bot"
+                      messageId={msg.id}
+                      sourceId={bot.id}
+                    />
+                  </>
+                ) : (
+                  <div className="w-full text-sm leading-relaxed text-foreground">
                     <ChatMarkdown
                       text={msg.text}
                       cwd={bot.workspaceDir}
                       environmentId={primaryEnvironmentId}
                     />
-                  )}
-                </div>
-                {isUser && (
-                  <BotDispatchCards
-                    environmentId={primaryEnvironmentId}
-                    sourceKind="bot"
-                    messageId={msg.id}
-                    sourceId={bot.id}
-                  />
+                  </div>
                 )}
               </div>
             );
           })}
         </div>
+      </div>
 
-        <div className="border-t border-border bg-card/40 p-4">
-          <div className="mx-auto flex max-w-3xl items-end gap-2">
+      <div className="shrink-0 px-4 pt-2 pb-4 sm:px-6">
+        <div className="mx-auto w-full max-w-(--chat-content-max-width)">
+          <div className="rounded-2xl border border-border/80 bg-card shadow-composer transition-colors focus-within:border-ring/50 dark:shadow-none">
             <BotPromptEditor
+              embedded
               botId={bot.id}
               bots={bots}
               value={composerText}
@@ -266,150 +268,44 @@ export function BotWorkspacePanel({
               onSend={() => void handleSend()}
               disabled={sending || bot.paused}
             />
-            <Button
-              size="sm"
-              onClick={() => void handleSend()}
-              disabled={!composerText.trim() || sending || bot.paused}
-            >
-              <SendHorizontalIcon className="size-3.5" />
-              {sending ? <T>执行中…</T> : <T>发送</T>}
-            </Button>
+            <div className="flex items-center justify-between gap-2 px-3 pt-1 pb-2.5">
+              <span className="text-2xs text-muted-foreground">
+                {bot.paused ? <T>已暂停，恢复后可继续对话</T> : <T>使用 @ 提及 Bot · Enter 发送</T>}
+              </span>
+              <Button
+                size="xs"
+                onClick={() => void handleSend()}
+                disabled={!composerText.trim() || sending || bot.paused}
+              >
+                <SendHorizontalIcon className="size-3.5" />
+                {sending ? <T>执行中…</T> : <T>发送</T>}
+              </Button>
+            </div>
           </div>
-          {sendError && (
-            <p role="alert" className="mt-2 text-xs text-destructive">
+          {sendError ? (
+            <p role="alert" className="mt-2 px-1 text-xs text-destructive">
               {sendError}
             </p>
-          )}
+          ) : null}
         </div>
       </div>
 
-      <aside className="flex min-h-0 flex-col bg-muted/20">
-        <div className="flex border-b border-border text-xs font-medium">
-          {tabs.map((label, idx) => (
-            <button
-              key={label}
-              type="button"
-              onClick={() => setRightTab(idx as 0 | 1)}
-              className={`flex-1 border-b-2 py-2.5 transition-colors ${
-                rightTab === idx
-                  ? "border-foreground text-foreground"
-                  : "border-transparent text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+      <BotDetailsDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        bot={bot}
+        dispatches={dispatches ?? []}
+        onAddKnowledge={handleAddKnowledge}
+        onUndoMemory={handleUndoMem}
+      />
 
-        <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs">
-          {rightTab === 0 ? (
-            <>
-              <div className="space-y-2.5 rounded-xl border border-border/70 bg-card/70 p-3.5">
-                <div className="flex items-center gap-1.5 font-semibold text-foreground">
-                  <Clock3Icon className="size-3.5 text-primary" />
-                  <T>触发器（Triggers）</T>
-                </div>
-                {bot.triggers.map((t) => (
-                  <div key={t.id} className="flex items-center justify-between">
-                    <span className="text-foreground/90">{t.label}</span>
-                    <Switch checked={t.enabled} disabled aria-label={t.label} />
-                  </div>
-                ))}
-                <div className="border-t border-border/50 pt-2 text-2xs text-muted-foreground">
-                  <FolderOpenIcon className="mr-1 inline size-3" />
-                  <T>
-                    工作目录：<Var>{bot.workspaceDir}</Var>
-                  </T>
-                </div>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="space-y-2.5 rounded-xl border border-border/70 bg-card/70 p-3.5">
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-1.5 font-semibold text-foreground">
-                    <FileTextIcon className="size-3.5 text-primary" />
-                    <T>知识资料区（knowledge/）</T>
-                  </span>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept=".md,.txt,.sql,.json,.csv,.yaml,.yml"
-                    className="hidden"
-                    onChange={(e) => void handleFileUpload(e)}
-                  />
-                  <Button size="xs" variant="outline" onClick={() => fileInputRef.current?.click()}>
-                    <UploadIcon className="size-3" />
-                    <T>上传文件</T>
-                  </Button>
-                </div>
-                {bot.knowledgeFiles.length === 0 ? (
-                  <div className="text-muted-foreground">
-                    <T>暂无资料（支持上传课件、指标口径 SQL 或说明文档）</T>
-                  </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    {bot.knowledgeFiles.map((f) => (
-                      <div
-                        key={f}
-                        className="flex items-center gap-2 rounded-lg border border-border bg-background/60 px-2.5 py-1.5"
-                      >
-                        <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                        <span className="truncate font-mono text-2xs">{f}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <div className="space-y-2 border-t border-border/60 pt-2.5">
-                  <Input
-                    size="sm"
-                    placeholder={gt("或手动新建：文件名（如 口径定义.md）")}
-                    value={docName}
-                    onChange={(e) => setDocName(e.target.value)}
-                  />
-                  <Textarea
-                    rows={3}
-                    placeholder={gt("粘贴文本内容...")}
-                    value={docContent}
-                    onChange={(e) => setDocContent(e.target.value)}
-                  />
-                  <Button
-                    size="xs"
-                    onClick={() => void handleAddKnowledge()}
-                    disabled={!docName.trim()}
-                  >
-                    <PlusIcon className="size-3" />
-                    <T>写入知识库</T>
-                  </Button>
-                </div>
-              </div>
-
-              <div className="space-y-2 rounded-xl border border-border/70 bg-card/70 p-3.5">
-                <div className="font-semibold text-foreground">
-                  <T>长期记忆（MEMORY.md）</T>
-                </div>
-                {bot.memories.map((m) => (
-                  <div key={m.id} className="space-y-1 rounded-lg border border-border p-2.5">
-                    <div className="leading-relaxed text-foreground">{m.text}</div>
-                    <div className="flex justify-between text-2xs text-muted-foreground">
-                      <span>{m.source}</span>
-                      {m.undoable ? (
-                        <button
-                          type="button"
-                          className="text-primary underline"
-                          onClick={() => void handleUndoMem(m.id)}
-                        >
-                          <T>撤销</T>
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-      </aside>
-    </div>
+      {editorOpen ? (
+        <BotEditorDialog
+          environmentId={primaryEnvironmentId}
+          initial={bot}
+          onClose={() => setEditorOpen(false)}
+        />
+      ) : null}
+    </SidebarInset>
   );
 }

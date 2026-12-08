@@ -19,6 +19,7 @@ export function BotPromptEditor(props: {
   readonly onChange: (value: string) => void;
   readonly onSend: () => void;
   readonly disabled: boolean;
+  readonly embedded?: boolean;
 }) {
   const gt = useGT();
   const editor = useRef<ComposerPromptEditorHandle>(null);
@@ -47,7 +48,13 @@ export function BotPromptEditor(props: {
   };
 
   return (
-    <div className="relative min-w-0 flex-1 rounded-lg border bg-background">
+    <div
+      className={
+        props.embedded
+          ? "relative min-w-0 flex-1"
+          : "relative min-w-0 flex-1 rounded-lg border bg-background"
+      }
+    >
       {matches.length !== 0 && (
         <div className="absolute inset-x-0 bottom-full z-10 mb-1">
           <ComposerCommandMenu
@@ -83,7 +90,9 @@ export function BotPromptEditor(props: {
         ariaLabel={gt("Bot 消息")}
         suggestionListId={selected ? listId : undefined}
         activeSuggestionId={selected ? composerSuggestionOptionId(listId, selected.id) : undefined}
-        className="min-h-14 px-3 py-2 text-sm"
+        className={
+          props.embedded ? "min-h-11 px-3.5 pt-3 pb-1.5 text-sm" : "min-h-14 px-3 py-2 text-sm"
+        }
         onChange={(value, collapsed, expanded) => {
           props.onChange(value);
           setCursor({ collapsed, expanded });
