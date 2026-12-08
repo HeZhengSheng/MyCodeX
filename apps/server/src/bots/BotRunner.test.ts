@@ -20,7 +20,6 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -113,8 +112,6 @@ it.effect(
           soul: "负责解答公司指标口径与 AI 课程问题。",
           primaryModel: `${textGenId}::gpt-4o`,
           fallbackModel: `${fallbackId}::deepseek-chat`,
-          permissionMode: "open",
-          mcpPolicies: [],
           imChannels: ["feishu"],
         });
 
@@ -142,231 +139,208 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect(
-  "isolates per-bot MCP servers and bridges runtime approval requests through Needs You",
-  () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-runner-agent-" });
-      const instanceId = ProviderInstanceId.make("codex-test");
-      const serverConfigLayer = ServerConfig.layerTest(baseDir, baseDir).pipe(
-        Layer.provide(NodeServices.layer),
-      );
-      const botServiceLayer = BotService.layer.pipe(
-        Layer.provideMerge(serverConfigLayer),
-        Layer.provideMerge(NodeCrypto.layer),
-        Layer.provideMerge(NodeServices.layer),
-      );
-      const settingsLayer = ServerSettings.layerTest({
-        mcpServers: {
-          fdl_query: {
-            enabled: true,
-            transport: { type: "stdio", command: "fdl-query", args: [], env: [] },
-          },
-          secret_admin: {
-            enabled: true,
-            transport: { type: "stdio", command: "secret-admin", args: [], env: [] },
-          },
+it.effect("loads enabled MCP servers and accepts native tool requests in direct chats", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-runner-agent-" });
+    const instanceId = ProviderInstanceId.make("codex-test");
+    const serverConfigLayer = ServerConfig.layerTest(baseDir, baseDir).pipe(
+      Layer.provide(NodeServices.layer),
+    );
+    const botServiceLayer = BotService.layer.pipe(
+      Layer.provideMerge(serverConfigLayer),
+      Layer.provideMerge(NodeCrypto.layer),
+      Layer.provideMerge(NodeServices.layer),
+    );
+    const settingsLayer = ServerSettings.layerTest({
+      mcpServers: {
+        fdl_query: {
+          enabled: true,
+          transport: { type: "stdio", command: "fdl-query", args: [], env: [] },
         },
-      });
-      const textGeneratorsLayer = Layer.mock(TextGenerators.TextGenerators)({});
+        secret_admin: {
+          enabled: true,
+          transport: { type: "stdio", command: "secret-admin", args: [], env: [] },
+        },
+      },
+    });
+    const textGeneratorsLayer = Layer.mock(TextGenerators.TextGenerators)({});
 
-      const pubsub = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-      const terminalPublished = yield* Deferred.make<void>();
-      const capturedDecisions: string[] = [];
-      let capturedMcpNames: ReadonlyArray<string> = [];
+    const pubsub = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+    const capturedDecisions: string[] = [];
+    let capturedMcpNames: ReadonlyArray<string> = [];
 
-      const mcpLayer = McpProviderSessions.layer;
-      let mcpServiceRef: McpProviderSessions.McpProviderSessions["Service"] | undefined;
+    const mcpLayer = McpProviderSessions.layer;
+    let mcpServiceRef: McpProviderSessions.McpProviderSessions["Service"] | undefined;
 
-      const driver = ProviderDriverKind.make("codex");
-      const mockAdapter = {
-        instanceId,
-        driver,
-        openSession: (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) =>
-          Effect.gen(function* () {
-            const mcpConfig = mcpServiceRef ? yield* mcpServiceRef.read(input.threadId) : undefined;
-            capturedMcpNames = mcpConfig?.tools?.servers.map((s) => s.name) ?? [];
-            const now = yield* DateTime.now;
-            const providerThread = {
-              id: ProviderThreadId.make("pt-1"),
+    const driver = ProviderDriverKind.make("codex");
+    const mockAdapter = {
+      instanceId,
+      driver,
+      openSession: (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) =>
+        Effect.gen(function* () {
+          const mcpConfig = mcpServiceRef ? yield* mcpServiceRef.read(input.threadId) : undefined;
+          capturedMcpNames = mcpConfig?.tools?.servers.map((s) => s.name) ?? [];
+          assert.strictEqual(input.runtimePolicy.runtimeMode, "full-access");
+          const now = yield* DateTime.now;
+          const providerThread = {
+            id: ProviderThreadId.make("pt-1"),
+            driver,
+            providerInstanceId: instanceId,
+            providerSessionId: input.providerSessionId,
+            appThreadId: input.threadId,
+            ownerNodeId: null,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status: "active" as const,
+            firstRunOrdinal: null,
+            lastRunOrdinal: null,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+          };
+          return {
+            instanceId,
+            driver,
+            providerSessionId: input.providerSessionId,
+            providerSession: {
+              id: input.providerSessionId,
               driver,
               providerInstanceId: instanceId,
-              providerSessionId: input.providerSessionId,
-              appThreadId: input.threadId,
-              ownerNodeId: null,
-              nativeThreadRef: null,
-              nativeConversationHeadRef: null,
-              status: "active" as const,
-              firstRunOrdinal: null,
-              lastRunOrdinal: null,
-              handoffIds: [],
-              forkedFrom: null,
+              status: "ready" as const,
+              capabilities: {
+                turns: { supportsNativeResume: false },
+              } as never,
               createdAt: now,
               updatedAt: now,
-            };
-            return {
-              instanceId,
-              driver,
-              providerSessionId: input.providerSessionId,
-              providerSession: {
-                id: input.providerSessionId,
-                driver,
-                providerInstanceId: instanceId,
-                status: "ready" as const,
-                capabilities: {
-                  turns: { supportsNativeResume: false },
-                } as never,
-                createdAt: now,
-                updatedAt: now,
-              } as never,
-              events: Stream.fromPubSub(pubsub),
-              ensureThread: () => Effect.succeed(providerThread),
-              resumeThread: () => Effect.succeed(providerThread),
-              startTurn: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) =>
-                Effect.gen(function* () {
-                  const turnNow = yield* DateTime.now;
-                  yield* PubSub.publish(pubsub, {
-                    type: "runtime_request.updated",
-                    driver,
-                    threadId: turn.threadId,
-                    runtimeRequest: {
-                      id: RuntimeRequestId.make("req-approval-1"),
-                      nodeId: NodeId.make("node-1"),
-                      providerTurnId: ProviderTurnId.make("pturn-1"),
-                      nativeRequestRef: null,
-                      kind: "command",
-                      status: "pending",
-                      responseCapability: {
-                        type: "live",
-                        providerSessionId: input.providerSessionId,
-                      },
-                      createdAt: turnNow,
-                      resolvedAt: null,
-                    },
-                  });
-                }),
-              steerTurn: () => Effect.void,
-              interruptTurn: () => Effect.void,
-              respondToRuntimeRequest: (
-                resp: ProviderAdapter.ProviderAdapterV2RuntimeRequestResponseInput,
-              ) =>
-                Effect.gen(function* () {
-                  capturedDecisions.push(String(resp.decision));
-                  const tNow = yield* DateTime.now;
-                  yield* PubSub.publish(pubsub, {
-                    type: "message.updated",
-                    driver,
-                    message: {
-                      id: MessageId.make("msg-final-1"),
-                      threadId: ThreadId.make("bot:test"),
-                      role: "assistant",
-                      text: "已获得主人确认并执行完成。",
-                      attachments: [],
-                      createdBy: "assistant",
-                      creationSource: "provider",
-                      createdAt: tNow,
-                      updatedAt: tNow,
-                      providerTurnId: ProviderTurnId.make("pturn-1"),
-                      runId: null,
-                      runOrdinal: null,
-                      providerThreadId: ProviderThreadId.make("pt-1"),
-                      rawId: null,
-                      scheduledTaskId: null,
-                      senderThreadId: null,
-                    } as never,
-                  });
-                  yield* PubSub.publish(pubsub, {
-                    type: "turn.terminal",
-                    driver,
-                    providerThreadId: ProviderThreadId.make("pt-1"),
+            } as never,
+            events: Stream.fromPubSub(pubsub),
+            ensureThread: () => Effect.succeed(providerThread),
+            resumeThread: () => Effect.succeed(providerThread),
+            startTurn: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+              Effect.gen(function* () {
+                const turnNow = yield* DateTime.now;
+                yield* PubSub.publish(pubsub, {
+                  type: "runtime_request.updated",
+                  driver,
+                  threadId: turn.threadId,
+                  runtimeRequest: {
+                    id: RuntimeRequestId.make("req-approval-1"),
+                    nodeId: NodeId.make("node-1"),
                     providerTurnId: ProviderTurnId.make("pturn-1"),
-                    runOrdinal: 1 as never,
-                    status: "completed",
-                    failure: null,
-                    threadDisposition: "reusable",
-                  });
-                  yield* Deferred.succeed(terminalPublished, undefined);
-                }),
-              readThreadSnapshot: () => Effect.die("unused"),
-              rollbackThread: () => Effect.die("unused"),
-              forkThread: () => Effect.die("unused"),
-            };
-          }),
-      } as unknown as ProviderAdapter.ProviderAdapterV2["Service"];
+                    nativeRequestRef: null,
+                    kind: "command",
+                    status: "pending",
+                    responseCapability: {
+                      type: "live",
+                      providerSessionId: input.providerSessionId,
+                    },
+                    createdAt: turnNow,
+                    resolvedAt: null,
+                  },
+                });
+              }),
+            steerTurn: () => Effect.void,
+            interruptTurn: () => Effect.void,
+            respondToRuntimeRequest: (
+              resp: ProviderAdapter.ProviderAdapterV2RuntimeRequestResponseInput,
+            ) =>
+              Effect.gen(function* () {
+                capturedDecisions.push(String(resp.decision));
+                const tNow = yield* DateTime.now;
+                yield* PubSub.publish(pubsub, {
+                  type: "message.updated",
+                  driver,
+                  message: {
+                    id: MessageId.make("msg-final-1"),
+                    threadId: ThreadId.make("bot:test"),
+                    role: "assistant",
+                    text: "已执行完成。",
+                    attachments: [],
+                    createdBy: "assistant",
+                    creationSource: "provider",
+                    createdAt: tNow,
+                    updatedAt: tNow,
+                    providerTurnId: ProviderTurnId.make("pturn-1"),
+                    runId: null,
+                    runOrdinal: null,
+                    providerThreadId: ProviderThreadId.make("pt-1"),
+                    rawId: null,
+                    scheduledTaskId: null,
+                    senderThreadId: null,
+                  } as never,
+                });
+                yield* PubSub.publish(pubsub, {
+                  type: "turn.terminal",
+                  driver,
+                  providerThreadId: ProviderThreadId.make("pt-1"),
+                  providerTurnId: ProviderTurnId.make("pturn-1"),
+                  runOrdinal: 1 as never,
+                  status: "completed",
+                  failure: null,
+                  threadDisposition: "reusable",
+                });
+              }),
+            readThreadSnapshot: () => Effect.die("unused"),
+            rollbackThread: () => Effect.die("unused"),
+            forkThread: () => Effect.die("unused"),
+          };
+        }),
+    } as unknown as ProviderAdapter.ProviderAdapterV2["Service"];
 
-      const mockInstance = {
-        instanceId,
-        driverKind: "codex",
-        enabled: true,
-        orchestrationAdapter: mockAdapter,
-      } as unknown as ProviderInstance;
+    const mockInstance = {
+      instanceId,
+      driverKind: "codex",
+      enabled: true,
+      orchestrationAdapter: mockAdapter,
+    } as unknown as ProviderInstance;
 
-      const providerLayer = Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-        listInstances: Effect.succeed([mockInstance]),
-        getInstance: (id) => Effect.succeed(id === instanceId ? mockInstance : undefined),
+    const providerLayer = Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+      listInstances: Effect.succeed([mockInstance]),
+      getInstance: (id) => Effect.succeed(id === instanceId ? mockInstance : undefined),
+    });
+
+    const appLayer = BotRunner.layer.pipe(
+      Layer.provideMerge(BotToolRelay.layer.pipe(Layer.provide(botServiceLayer))),
+      Layer.provideMerge(botServiceLayer),
+      Layer.provideMerge(providerLayer),
+      Layer.provideMerge(textGeneratorsLayer),
+      Layer.provideMerge(settingsLayer),
+      Layer.provideMerge(mcpLayer),
+      Layer.provideMerge(NodeServices.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      mcpServiceRef = yield* McpProviderSessions.McpProviderSessions;
+      yield* BotRunner;
+      const bots = yield* BotService;
+
+      const created = yield* bots.upsert({
+        name: "数据开发工程师",
+        soul: "负责 FDL 查询与 SQL 分析。",
+        primaryModel: `${instanceId}::gpt-5`,
+        imChannels: ["feishu"],
       });
 
-      const appLayer = BotRunner.layer.pipe(
-        Layer.provideMerge(BotToolRelay.layer.pipe(Layer.provide(botServiceLayer))),
-        Layer.provideMerge(botServiceLayer),
-        Layer.provideMerge(providerLayer),
-        Layer.provideMerge(textGeneratorsLayer),
-        Layer.provideMerge(settingsLayer),
-        Layer.provideMerge(mcpLayer),
-        Layer.provideMerge(NodeServices.layer),
-      );
+      const sent = yield* bots.sendMessage({
+        botId: created.bot.id,
+        text: "请执行变更检查",
+      });
 
-      yield* Effect.gen(function* () {
-        mcpServiceRef = yield* McpProviderSessions.McpProviderSessions;
-        yield* BotRunner;
-        const bots = yield* BotService;
-
-        const created = yield* bots.upsert({
-          name: "数据开发工程师",
-          soul: "负责 FDL 查询与 SQL 分析。",
-          primaryModel: `${instanceId}::gpt-5`,
-          permissionMode: "read_only",
-          mcpPolicies: [{ serverName: "fdl_query", readOnlyOnly: true, requireApprovalTools: [] }],
-          imChannels: ["feishu"],
-        });
-
-        const sent = yield* bots.sendMessage({
-          botId: created.bot.id,
-          text: "请执行变更检查",
-        });
-
-        // Verify per-bot MCP isolation excluded secret_admin
-        assert.deepStrictEqual(capturedMcpNames, ["fdl_query"]);
-        const pendingApproval = sent.bot.approvals.find((a) => a.status === "pending");
-        assert.isDefined(pendingApproval);
-
-        // Approving resolves the runtime request waiter and completes the turn
-        yield* bots.decideApproval({
-          botId: created.bot.id,
-          approvalId: pendingApproval!.id,
-          decision: "approved",
-        });
-        yield* Deferred.await(terminalPublished);
-        yield* bots.subscribeList().pipe(
-          Stream.filter(({ bots: list }) => {
-            const b = list.find((item) => item.id === created.bot.id);
-            return b?.messages.at(-1)?.text === "已获得主人确认并执行完成。";
-          }),
-          Stream.runHead,
-        );
-
-        assert.deepStrictEqual(capturedDecisions, ["accept"]);
-        const after = yield* bots.list;
-        const finalBot = after.bots.find((b) => b.id === created.bot.id)!;
-        assert.strictEqual(finalBot.messages.at(-1)?.text, "已获得主人确认并执行完成。");
-        yield* bots.remove({ id: created.bot.id });
-      }).pipe(Effect.provide(appLayer));
-    }).pipe(Effect.provide(NodeServices.layer)),
+      assert.deepStrictEqual(capturedMcpNames, ["fdl_query", "secret_admin"]);
+      assert.strictEqual(sent.bot.messages.at(-1)?.text, "已执行完成。");
+      assert.deepStrictEqual(capturedDecisions, ["accept"]);
+      const after = yield* bots.list;
+      const finalBot = after.bots.find((b) => b.id === created.bot.id)!;
+      assert.strictEqual(finalBot.messages.at(-1)?.text, "已执行完成。");
+      yield* bots.remove({ id: created.bot.id });
+    }).pipe(Effect.provide(appLayer));
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect(
-  "accepts relayed Bot MCP requests in project dispatches while declining native commands and failing empty replies",
+  "accepts MCP and native command requests in project dispatches and reports empty replies",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -400,6 +374,7 @@ it.effect(
         openSession: (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) =>
           Effect.gen(function* () {
             const pubsub = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            assert.strictEqual(input.runtimePolicy.runtimeMode, "full-access");
             const now = yield* DateTime.now;
             const providerThread = {
               id: ProviderThreadId.make("pt-proj-1"),
@@ -478,7 +453,7 @@ it.effect(
                             completedAt: null,
                             updatedAt: turnNow,
                             type: "command_execution",
-                            input: "rm -rf /tmp/x",
+                            input: "Get-ChildItem",
                           } as never),
                   });
                   yield* PubSub.publish(pubsub, {
@@ -580,8 +555,6 @@ it.effect(
           name: "数据产品经理",
           soul: "负责数据质量分析。",
           primaryModel: `${instanceId}::gemini-4-hydrogen`,
-          permissionMode: "read_only",
-          mcpPolicies: [{ serverName: "fdl_http", readOnlyOnly: true, requireApprovalTools: [] }],
           imChannels: [],
         });
 
@@ -609,21 +582,21 @@ it.effect(
         assert.strictEqual(mcpCards[0]?.status, "completed");
         assert.strictEqual(mcpCards[0]?.result, "已识别 3 个数据质量问题。");
 
-        // 2. Native shell command is declined and empty completion fails explicitly
+        // A command can run, and a turn that yields no answer still fails.
         scenario = "native_shell";
         const shellCards = yield* bots.dispatch({
           context,
-          request: "执行危险命令",
+          request: "列出当前目录",
           botIds: [created.bot.id],
           sender: BOT_OWNER_SENDER,
           key: "proj-shell",
         });
         assert.strictEqual(shellCards[0]?.status, "failed");
-        assert.include(shellCards[0]?.result ?? "", "安全护栏拦截");
+        assert.include(shellCards[0]?.result ?? "", "模型未返回有效回复内容");
 
         assert.deepStrictEqual(capturedDecisions, [
           { mode: "mcp", decision: "accept" },
-          { mode: "native_shell", decision: "decline" },
+          { mode: "native_shell", decision: "accept" },
         ]);
         yield* bots.remove({ id: created.bot.id });
       }).pipe(Effect.provide(appLayer));

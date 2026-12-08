@@ -1,7 +1,6 @@
 import * as Schema from "effect/Schema";
 
 import {
-  BotApprovalId,
   BotId,
   BotMemoryId,
   IsoDateTime,
@@ -11,36 +10,8 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 
-export const BotPermissionMode = Schema.Literals(["owner_only", "read_only", "open"]);
-export type BotPermissionMode = typeof BotPermissionMode.Type;
-
-export const BotApprovalStatus = Schema.Literals(["pending", "approved", "rejected"]);
-export type BotApprovalStatus = typeof BotApprovalStatus.Type;
-
 export const BotTriggerKind = Schema.Literals(["manual", "cron", "im_mention", "webhook"]);
 export type BotTriggerKind = typeof BotTriggerKind.Type;
-
-export const BotMcpToolPolicy = Schema.Struct({
-  serverName: TrimmedNonEmptyString,
-  readOnlyOnly: Schema.Boolean,
-  requireApprovalTools: Schema.Array(TrimmedNonEmptyString),
-});
-export type BotMcpToolPolicy = typeof BotMcpToolPolicy.Type;
-
-export const BotApprovalRequest = Schema.Struct({
-  id: BotApprovalId,
-  botId: BotId,
-  title: TrimmedNonEmptyString,
-  summary: TrimmedNonEmptyString,
-  toolName: TrimmedNonEmptyString,
-  argumentsPreview: Schema.String,
-  status: BotApprovalStatus,
-  requestedBy: TrimmedNonEmptyString,
-  createdAt: IsoDateTime,
-  resolvedAt: Schema.optional(IsoDateTime),
-  dispatchId: Schema.optional(TrimmedNonEmptyString),
-});
-export type BotApprovalRequest = typeof BotApprovalRequest.Type;
 
 export const BotMemoryEntry = Schema.Struct({
   id: BotMemoryId,
@@ -133,18 +104,16 @@ export const BotRecord = Schema.Struct({
   mentionToken: Schema.optional(BotMentionReference.fields.token),
   name: TrimmedNonEmptyString,
   avatarColor: TrimmedNonEmptyString,
+  avatar: Schema.optional(TrimmedNonEmptyString),
   soul: Schema.String,
   primaryModel: TrimmedNonEmptyString,
   fallbackModel: Schema.optional(TrimmedNonEmptyString),
-  permissionMode: BotPermissionMode,
   paused: Schema.Boolean,
   workspaceDir: TrimmedNonEmptyString,
-  mcpPolicies: Schema.Array(BotMcpToolPolicy),
   knowledgeFiles: Schema.Array(TrimmedNonEmptyString),
   imChannels: Schema.Array(Schema.Literals(["feishu", "wecom"])),
   triggers: Schema.Array(BotTriggerSummary),
   memories: Schema.Array(BotMemoryEntry),
-  approvals: Schema.Array(BotApprovalRequest),
   messages: Schema.Array(BotChatMessage),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -164,11 +133,10 @@ export const BotUpsertInput = Schema.Struct({
   id: Schema.optional(BotId),
   name: TrimmedNonEmptyString,
   avatarColor: Schema.optional(TrimmedNonEmptyString),
+  avatar: Schema.optional(TrimmedNonEmptyString),
   soul: Schema.String,
   primaryModel: TrimmedNonEmptyString,
   fallbackModel: Schema.optional(TrimmedNonEmptyString),
-  permissionMode: BotPermissionMode,
-  mcpPolicies: Schema.Array(BotMcpToolPolicy),
   imChannels: Schema.Array(Schema.Literals(["feishu", "wecom"])),
 });
 export type BotUpsertInput = typeof BotUpsertInput.Type;
@@ -193,13 +161,6 @@ export const BotDeleteResult = Schema.Struct({
   deleted: Schema.Boolean,
 });
 export type BotDeleteResult = typeof BotDeleteResult.Type;
-
-export const BotDecideApprovalInput = Schema.Struct({
-  botId: BotId,
-  approvalId: BotApprovalId,
-  decision: Schema.Literals(["approved", "rejected"]),
-});
-export type BotDecideApprovalInput = typeof BotDecideApprovalInput.Type;
 
 export const BotUndoMemoryInput = Schema.Struct({
   botId: BotId,

@@ -23,9 +23,8 @@ import { useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
-import { useEnvironmentProviders } from "../../state/environments";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
-import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -42,11 +41,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "..
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
-import {
-  BotEditorDialog,
-  formatBotModelDisplay,
-  type BotEditorSubmitValue,
-} from "./BotEditorDialog";
+import { BotEditorDialog, formatBotModelDisplay } from "./BotEditorDialog";
 import { SecretInput } from "./SecretInput";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -130,9 +125,7 @@ function FeishuConfigDialog({
             <T>配置飞书（Feishu）长连接通道</T>
           </DialogTitle>
           <DialogDescription>
-            <T>
-              基于官方 WebSocket 长连接收发群消息与交互审批卡片，企业内网无需配置公网域名或 IP。
-            </T>
+            <T>基于官方 WebSocket 长连接收发群消息，企业内网无需配置公网域名或 IP。</T>
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -150,7 +143,7 @@ function FeishuConfigDialog({
               <div>
                 <T>
                   3. 在“事件与回调”选择 <strong>使用长连接接收事件</strong>，添加{" "}
-                  <Var>im.message.receive_v1</Var> 权限及卡片回调后发布版本。
+                  <Var>im.message.receive_v1</Var> 事件后发布版本。
                 </T>
               </div>
             </div>
@@ -456,10 +449,6 @@ function BotsAndImSettingsContent({ environmentId }: { readonly environmentId: E
     serverEnvironment.imChannels({ environmentId, input: {} }),
   );
   const queries = useAtomValue(botsListAtom(environmentIdsKey([environmentId])));
-  const providersByEnvironment = useEnvironmentProviders();
-  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
-
-  const upsertBot = useAtomCommand(serverEnvironment.upsertBot);
   const setPaused = useAtomCommand(serverEnvironment.setBotPaused);
   const deleteBot = useAtomCommand(serverEnvironment.deleteBot);
 
@@ -469,19 +458,10 @@ function BotsAndImSettingsContent({ environmentId }: { readonly environmentId: E
 
   const feishu = channelsQuery.data?.feishu;
   const wecom = channelsQuery.data?.wecom;
-  const providers = providersByEnvironment.get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
   const firstQuery = queries[0];
   const bots: ReadonlyArray<BotRecord> = firstQuery
     ? AsyncResult.getOrElse(firstQuery, () => ({ bots: [] as ReadonlyArray<BotRecord> })).bots
     : [];
-
-  const handleSaveBot = async (value: BotEditorSubmitValue): Promise<boolean> => {
-    const res = await upsertBot({
-      environmentId,
-      input: value,
-    });
-    return res._tag === "Success";
-  };
 
   const handleDeleteBot = async (bot: BotRecord) => {
     const confirmed = await requestConfirmDialog(
@@ -526,7 +506,7 @@ function BotsAndImSettingsContent({ environmentId }: { readonly environmentId: E
           description={
             feishu?.appId
               ? gt("App ID：{appId} · 内网免公网 WebSocket 双向收发", { appId: feishu.appId })
-              : gt("免公网 IP/域名直连飞书群，支持 @Bot 问答与 Needs You 审批卡片。")
+              : gt("免公网 IP/域名直连飞书群，支持 @Bot 问答。")
           }
           status={feishu?.lastError}
           control={
@@ -597,9 +577,7 @@ function BotsAndImSettingsContent({ environmentId }: { readonly environmentId: E
                   <T>还没有数字员工 Bot</T>
                 </EmptyTitle>
                 <EmptyDescription>
-                  <T>
-                    为数据开发、BI 运维或 AI 培训老师创建独立工作区，默认开启只读护栏，不绑定 Git。
-                  </T>
+                  <T>为数据开发、BI 运维或 AI 培训老师创建独立工作区。</T>
                 </EmptyDescription>
               </EmptyHeader>
               <Button size="sm" onClick={() => setBotDialog({})}>
@@ -610,7 +588,6 @@ function BotsAndImSettingsContent({ environmentId }: { readonly environmentId: E
           </div>
         ) : (
           bots.map((bot) => {
-            const pendingCount = bot.approvals.filter((a) => a.status === "pending").length;
             const modelText = bot.fallbackModel
               ? `${formatBotModelDisplay(bot.primaryModel)} → ${formatBotModelDisplay(bot.fallbackModel)}`
               : formatBotModelDisplay(bot.primaryModel);
@@ -623,27 +600,10 @@ function BotsAndImSettingsContent({ environmentId }: { readonly environmentId: E
                     <Badge variant={bot.paused ? "secondary" : "success"} size="sm">
                       {bot.paused ? <T>已暂停</T> : <T>运行中</T>}
                     </Badge>
-                    <Badge variant="outline" size="sm">
-                      {bot.permissionMode === "open" ? (
-                        <T>开放协作</T>
-                      ) : bot.permissionMode === "owner_only" ? (
-                        <T>仅主人可用</T>
-                      ) : (
-                        <T>同事只读 + 写必审批</T>
-                      )}
-                    </Badge>
-                    {pendingCount > 0 ? (
-                      <Badge variant="warning" size="sm">
-                        <T>
-                          <Var>{pendingCount}</Var> 待审批
-                        </T>
-                      </Badge>
-                    ) : null}
                   </span>
                 }
-                description={gt("模型：{model} · 已挂载 {mcpCount} 个 MCP 工具 · 工作区：{dir}", {
+                description={gt("模型：{model} · 工作区：{dir}", {
                   model: modelText,
-                  mcpCount: bot.mcpPolicies.length,
                   dir: bot.workspaceDir,
                 })}
                 control={
@@ -710,10 +670,7 @@ function BotsAndImSettingsContent({ environmentId }: { readonly environmentId: E
         <BotEditorDialog
           environmentId={environmentId}
           {...(botDialog.editing ? { initial: botDialog.editing } : {})}
-          providers={providers}
-          settings={settings}
           onClose={() => setBotDialog(null)}
-          onSave={handleSaveBot}
         />
       ) : null}
     </>

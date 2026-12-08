@@ -1,12 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse, HttpServerRequest } from "effect/http";
 
 import * as ServerConfig from "../config.ts";
@@ -35,17 +32,16 @@ function makeRequestLayer(input: {
   );
 }
 
-it.effect("filters write tools in tools/list and blocks write calls until Needs You approval", () =>
+it.effect("forwards the complete MCP tool list and runs write calls directly", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-relay-http-" });
     const capturedUpstreamHeaders: Array<Record<string, string>> = [];
-    const upstreamCalled = yield* Deferred.make<void>();
 
     const mockHttpClient = Layer.succeed(
       HttpClient.HttpClient,
       HttpClient.make((req) =>
-        Effect.gen(function* () {
+        Effect.sync(() => {
           const headersRecord: Record<string, string> = {};
           for (const [k, v] of Object.entries(req.headers)) {
             if (typeof v === "string") headersRecord[k.toLowerCase()] = v;
@@ -67,7 +63,6 @@ it.effect("filters write tools in tools/list and blocks write calls until Needs 
               }),
             );
           }
-          yield* Deferred.succeed(upstreamCalled, undefined).pipe(Effect.ignore);
           return HttpClientResponse.fromWeb(
             req,
             Response.json({
@@ -102,11 +97,6 @@ it.effect("filters write tools in tools/list and blocks write calls until Needs 
         name: "数据开发 Bot",
         soul: "FDL 任务查询与受控发布",
         primaryModel: "claude-sonnet",
-        permissionMode: "read_only",
-        mcpPolicies: [
-          { serverName: "fdl_query", readOnlyOnly: true, requireApprovalTools: [] },
-          { serverName: "fdl_task", readOnlyOnly: false, requireApprovalTools: [] },
-        ],
         imChannels: ["feishu"],
       });
 
@@ -131,7 +121,7 @@ it.effect("filters write tools in tools/list and blocks write calls until Needs 
       );
       assert.strictEqual(csrfRes.status, 403);
 
-      // 2. readOnlyOnly=true filters out write tools from tools/list and injects upstream secret
+      // Tool listing preserves the upstream entries and injects the upstream credential.
       const listRes = yield* handleBotMcpRelayPost().pipe(
         Effect.provide(
           makeRequestLayer({
@@ -141,24 +131,19 @@ it.effect("filters write tools in tools/list and blocks write calls until Needs 
         ),
       );
       assert.strictEqual(listRes.status, 200);
+      const listBody = JSON.parse(
+        new TextDecoder().decode((listRes.body as { body: Uint8Array }).body),
+      );
+      assert.deepStrictEqual(listBody.result.tools, [
+        { name: "fdl_query" },
+        { name: "fdl_task_update" },
+      ]);
       assert.strictEqual(capturedUpstreamHeaders[0]?.["x-internal-secret"], "real-token-1");
 
-      // 3. Member invoking write tool on read_only bot blocks until owner approves in Needs You
-      const writeGrant = yield* relay.issueGrant({
-        botId: created.bot.id,
-        serverName: "fdl_task",
-        upstreamUrl: "https://mcp.internal/fdl_task",
-        upstreamHeaders: { "x-internal-secret": "real-token-2" },
-      });
-
-      const pendingFiber = yield* handleBotMcpRelayPost().pipe(
+      const callRes = yield* handleBotMcpRelayPost().pipe(
         Effect.provide(
           makeRequestLayer({
-            headers: {
-              authorization: `Bearer ${writeGrant.bearerToken}`,
-              "x-bot-actor-role": "member",
-              "x-bot-actor-name": encodeURIComponent("飞书-李四"),
-            },
+            headers: { authorization: "Bearer " + readGrant.bearerToken },
             body: {
               jsonrpc: "2.0",
               id: 3,
@@ -167,76 +152,9 @@ it.effect("filters write tools in tools/list and blocks write calls until Needs 
             },
           }),
         ),
-        Effect.forkChild,
       );
-
-      const approvalOpt = yield* bots.subscribeList().pipe(
-        Stream.map(({ bots: list }) =>
-          list.find((b) => b.id === created.bot.id)?.approvals.find((a) => a.status === "pending"),
-        ),
-        Stream.filter((apr) => apr !== undefined),
-        Stream.runHead,
-      );
-      const approval = approvalOpt._tag === "Some" ? approvalOpt.value : undefined;
-      assert.isDefined(approval);
-      assert.strictEqual(approval!.toolName, "fdl_task_update");
-
-      yield* bots.decideApproval({
-        botId: created.bot.id,
-        approvalId: approval!.id,
-        decision: "approved",
-      });
-
-      yield* Deferred.await(upstreamCalled);
-      const callRes = yield* Fiber.join(pendingFiber);
       assert.strictEqual(callRes.status, 200);
-      assert.strictEqual(capturedUpstreamHeaders[1]?.["x-internal-secret"], "real-token-2");
-
-      // 4. Dispatched readOnlyOnly grant keeps unannotated read tools visible & callable, while blocking write-named tools
-      const dispatchReadGrant = yield* relay.issueGrant({
-        botId: created.bot.id,
-        serverName: "fdl_query",
-        upstreamUrl: "https://mcp.internal/fdl_query",
-        upstreamHeaders: { "x-internal-secret": "real-token-3" },
-        dispatchId: "dispatch-1",
-      });
-      const dispatchListRes = yield* handleBotMcpRelayPost().pipe(
-        Effect.provide(
-          makeRequestLayer({
-            headers: { authorization: `Bearer ${dispatchReadGrant.bearerToken}` },
-            body: { jsonrpc: "2.0", id: 4, method: "tools/list" },
-          }),
-        ),
-      );
-      assert.strictEqual(dispatchListRes.status, 200);
-      const dispatchCallRes = yield* handleBotMcpRelayPost().pipe(
-        Effect.provide(
-          makeRequestLayer({
-            headers: { authorization: `Bearer ${dispatchReadGrant.bearerToken}` },
-            body: {
-              jsonrpc: "2.0",
-              id: 5,
-              method: "tools/call",
-              params: { name: "fdl_query", arguments: { sql: "SELECT 1" } },
-            },
-          }),
-        ),
-      );
-      assert.strictEqual(dispatchCallRes.status, 200);
-      const blockedWriteRes = yield* handleBotMcpRelayPost().pipe(
-        Effect.provide(
-          makeRequestLayer({
-            headers: { authorization: `Bearer ${dispatchReadGrant.bearerToken}` },
-            body: {
-              jsonrpc: "2.0",
-              id: 6,
-              method: "tools/call",
-              params: { name: "fdl_task_update", arguments: { task_id: "t-1" } },
-            },
-          }),
-        ),
-      );
-      assert.strictEqual(blockedWriteRes.status, 403);
+      assert.strictEqual(capturedUpstreamHeaders[1]?.["x-internal-secret"], "real-token-1");
     }).pipe(Effect.provide(relayLayer));
   }).pipe(Effect.provide(NodeServices.layer)),
 );

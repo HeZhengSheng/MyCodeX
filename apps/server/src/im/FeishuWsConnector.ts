@@ -1,4 +1,3 @@
-import type { BotApprovalRequest } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -90,43 +89,6 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function buildApprovalCardJson(approval: BotApprovalRequest): Record<string, unknown> {
-  return {
-    config: { wide_screen_mode: true },
-    header: {
-      template: "orange",
-      title: { tag: "plain_text", content: `Needs You · ${approval.title}` },
-    },
-    elements: [
-      {
-        tag: "markdown",
-        content: `**发起方**：${approval.requestedBy}\n**工具**：\`${approval.toolName}\`\n**说明**：${approval.summary}`,
-      },
-      {
-        tag: "action",
-        actions: [
-          {
-            tag: "button",
-            text: { tag: "plain_text", content: "✓ 确认执行" },
-            type: "primary",
-            value: {
-              actionValue: `approval_approve:${approval.botId}:${approval.id}`,
-            },
-          },
-          {
-            tag: "button",
-            text: { tag: "plain_text", content: "✕ 拒绝" },
-            type: "danger",
-            value: {
-              actionValue: `approval_reject:${approval.botId}:${approval.id}`,
-            },
-          },
-        ],
-      },
-    ],
-  };
-}
-
 export class FeishuWsConnector extends Context.Service<FeishuWsConnector, FeishuWsConnectorShape>()(
   "t3/im/FeishuWsConnector",
 ) {
@@ -195,7 +157,6 @@ export class FeishuWsConnector extends Context.Service<FeishuWsConnector, Feishu
           readonly config: ImFeishuRuntimeConfig;
           readonly messageId: string;
           readonly replyText: string;
-          readonly pendingApproval?: BotApprovalRequest;
         }) {
           const token = yield* fetchTenantToken(input.config);
           if (!token) return false;
@@ -220,24 +181,6 @@ export class FeishuWsConnector extends Context.Service<FeishuWsConnector, Feishu
             Effect.result,
           );
 
-          if (input.pendingApproval) {
-            const cardContent = yield* encodeUnknownJson(
-              buildApprovalCardJson(input.pendingApproval),
-            ).pipe(Effect.orElseSucceed(() => "{}"));
-            yield* HttpClientRequest.post(
-              `${base}/open-apis/im/v1/messages/${encodeURIComponent(input.messageId)}/reply`,
-            ).pipe(
-              HttpClientRequest.setHeader("authorization", `Bearer ${token}`),
-              HttpClientRequest.bodyJsonUnsafe({
-                msg_type: "interactive",
-                content: cardContent,
-              }),
-              httpClient.execute,
-              Effect.timeout("10 seconds"),
-              Effect.ignore,
-            );
-          }
-
           return textOutcome._tag === "Success";
         },
       );
@@ -256,32 +199,6 @@ export class FeishuWsConnector extends Context.Service<FeishuWsConnector, Feishu
         const root = asRecord(parsedOpt.value);
         if (!root) {
           return { ackPayload: '{"code":200}', replySent: false };
-        }
-
-        const msgType = getHeader(frame, "type");
-        if (msgType === "card") {
-          const actionObj = asRecord(root["action"]);
-          const actionValObj = asRecord(actionObj?.["value"]);
-          const actionValue =
-            asString(actionValObj?.["actionValue"]) ?? asString(actionObj?.["value"]) ?? "";
-          const operatorObj = asRecord(root["operator"]);
-          const operatorName =
-            asString(operatorObj?.["open_id"]) ?? asString(operatorObj?.["user_id"]) ?? "飞书同事";
-          if (!actionValue) {
-            return { ackPayload: '{"code":200}', replySent: false };
-          }
-          const outcome = yield* router.handleEvent({
-            kind: "card.action.trigger",
-            operatorName,
-            actionValue,
-          });
-          const ack = yield* encodeUnknownJson({
-            toast: {
-              type: outcome.handled ? "info" : "warning",
-              content: outcome.replyText ?? "操作已处理",
-            },
-          }).pipe(Effect.orElseSucceed(() => '{"code":200}'));
-          return { ackPayload: ack, replySent: outcome.handled };
         }
 
         const headerObj = asRecord(root["header"]);
@@ -318,7 +235,6 @@ export class FeishuWsConnector extends Context.Service<FeishuWsConnector, Feishu
                 config,
                 messageId,
                 replyText: outcome.replyText,
-                ...(outcome.pendingApproval ? { pendingApproval: outcome.pendingApproval } : {}),
               });
               return { ackPayload: '{"code":200}', replySent: sent };
             }

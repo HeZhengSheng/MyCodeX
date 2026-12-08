@@ -13,7 +13,7 @@ import * as ServerConfig from "../config.ts";
 import { BotService } from "./BotService.ts";
 import { formatBotDispatchResults } from "./BotDispatch.ts";
 
-it.effect("creates a non-git bot workspace with cold-start guardrails and toggles pause", () =>
+it.effect("creates a non-git bot workspace with the supplied instructions and toggles pause", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -34,25 +34,16 @@ it.effect("creates a non-git bot workspace with cold-start guardrails and toggle
         soul: "协助团队审批 FineBI 角色与巡检 FDL 告警。",
         primaryModel: "claude-sonnet",
         fallbackModel: "deepseek-chat",
-        permissionMode: "read_only",
-        mcpPolicies: [
-          {
-            serverName: "finebi-roles",
-            readOnlyOnly: false,
-            requireApprovalTools: ["finebi_role_add_users"],
-          },
-        ],
         imChannels: ["feishu"],
       });
 
       assert.strictEqual(created.bot.name, "数据平台运维 Bot");
       assert.strictEqual(created.bot.paused, false);
-      assert.strictEqual(created.bot.permissionMode, "read_only");
       assert.isTrue(yield* fs.exists(path.join(created.bot.workspaceDir, "SOUL.md")));
       assert.isTrue(yield* fs.exists(path.join(created.bot.workspaceDir, "knowledge")));
       assert.isTrue(yield* fs.exists(path.join(created.bot.workspaceDir, "MEMORY.md")));
       const soulContent = yield* fs.readFileString(path.join(created.bot.workspaceDir, "SOUL.md"));
-      assert.include(soulContent, "## Never");
+      assert.strictEqual(soulContent, created.bot.soul);
 
       const paused = yield* bots.setPaused({ id: created.bot.id, paused: true });
       assert.strictEqual(paused.bot.paused, true);
@@ -99,8 +90,6 @@ it.effect(
               name,
               soul: "private source instructions",
               primaryModel: "mock",
-              permissionMode: "read_only",
-              mcpPolicies: [],
               imChannels: [],
             })
             .pipe(Effect.map(({ bot }) => bot));
@@ -135,20 +124,6 @@ it.effect(
                   sender: input.sender,
                 });
                 assert.strictEqual(loop[0]?.status, "failed");
-                const decision = yield* Deferred.make<"approved" | "rejected">();
-                const approval = yield* service.requestApproval({
-                  botId: c.id,
-                  title: "Approve",
-                  summary: "Confirm a tool call",
-                  requestedBy: "Owner",
-                  argumentsPreview: "{}",
-                  toolName: "mock_write",
-                  dispatchId: input.dispatch.card.id,
-                });
-                yield* service.registerApprovalWaiter(approval.id, (value) =>
-                  Deferred.succeed(decision, value).pipe(Effect.asVoid),
-                );
-                assert.strictEqual(yield* Deferred.await(decision), "approved");
               }
             } else {
               assert.include(
@@ -182,22 +157,12 @@ it.effect(
           .pipe(Effect.forkChild);
         const ready = yield* service.subscribeList().pipe(
           Stream.filter(
-            ({ bots, dispatches }) =>
-              !!dispatches?.some((card) => card.botId === b.id && card.status === "paused") &&
-              !!bots
-                .find((bot) => bot.id === c.id)
-                ?.approvals.some((approval) => approval.status === "pending"),
+            ({ dispatches }) =>
+              !!dispatches?.some((card) => card.botId === b.id && card.status === "paused"),
           ),
           Stream.runHead,
         );
         if (ready._tag === "None") return yield* Effect.die("Expected collaboration state");
-        const approval = ready.value.bots.find((bot) => bot.id === c.id)!.approvals[0]!;
-        assert.isTrue(ready.value.dispatches?.some((card) => card.id === approval.dispatchId));
-        yield* service.decideApproval({
-          botId: c.id,
-          approvalId: approval.id,
-          decision: "approved",
-        });
         const paused = ready.value.dispatches!.find((card) => card.botId === b.id)!;
         yield* service.dispatchAction({ id: paused.id, action: "resume" });
         const { bot } = yield* Fiber.join(sending);

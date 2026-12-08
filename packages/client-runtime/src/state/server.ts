@@ -2077,10 +2077,6 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
-    decideBotApproval: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:bot:decide-approval",
-      tag: WS_METHODS.botsDecideApproval,
-    }),
     undoBotMemory: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:bot:undo-memory",
       tag: WS_METHODS.botsUndoMemory,

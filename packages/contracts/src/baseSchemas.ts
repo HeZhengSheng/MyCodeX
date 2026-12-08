@@ -376,7 +376,5 @@ export const PlanId = makeEntityId("PlanId");
 export type PlanId = typeof PlanId.Type;
 export const BotId = makeEntityId("BotId");
 export type BotId = typeof BotId.Type;
-export const BotApprovalId = makeEntityId("BotApprovalId");
-export type BotApprovalId = typeof BotApprovalId.Type;
 export const BotMemoryId = makeEntityId("BotMemoryId");
 export type BotMemoryId = typeof BotMemoryId.Type;

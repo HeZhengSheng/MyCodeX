@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { BotApprovalRequest, BotDispatchRequest, EnvironmentId } from "@t3tools/contracts";
+import type { BotDispatchRequest, EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { BotIcon } from "lucide-react";
@@ -34,9 +34,6 @@ export function BotDispatchCards(props: {
           <BotDispatchCard
             key={card.id}
             card={card}
-            approvals={
-              target?.approvals.filter((approval) => approval.dispatchId === card.id) ?? []
-            }
             environmentId={props.environmentId}
             targetExists={target !== undefined}
           />
@@ -48,28 +45,20 @@ export function BotDispatchCards(props: {
 
 function BotDispatchCard({
   card,
-  approvals,
   environmentId,
   targetExists,
 }: {
   readonly card: BotDispatchRequest;
-  readonly approvals: ReadonlyArray<BotApprovalRequest>;
   readonly environmentId: EnvironmentId;
   readonly targetExists: boolean;
 }) {
   const gt = useGT();
   const dispatchAction = useAtomCommand(serverEnvironment.actOnBotDispatch);
-  const decide = useAtomCommand(serverEnvironment.decideBotApproval);
   const canAct = useAtomValue(serverEnvironment.actOnBotDispatch.permissionAtom(environmentId));
-  const canApprove = useAtomValue(
-    serverEnvironment.decideBotApproval.permissionAtom(environmentId),
-  );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const awaitingApproval =
-    card.status === "running" && approvals.some((item) => item.status === "pending");
   const label = {
-    running: awaitingApproval ? gt("待审批") : gt("正在回复"),
+    running: gt("正在回复"),
     paused: gt("已暂停"),
     needs_confirmation: gt("已达协作层数上限"),
     completed: gt("已回复"),
@@ -85,20 +74,6 @@ function BotDispatchCard({
     if (result._tag === "Failure") setError(gt("操作失败，请刷新状态后重试。"));
     setBusy(false);
   };
-  const approvalAction = async (
-    approval: BotApprovalRequest,
-    decision: "approved" | "rejected",
-  ) => {
-    setError(null);
-    setBusy(true);
-    const result = await decide({
-      environmentId,
-      input: { botId: card.botId, approvalId: approval.id, decision },
-    });
-    if (result._tag === "Failure") setError(gt("审批未能保存，请刷新状态后重试。"));
-    setBusy(false);
-  };
-
   return (
     <section className="rounded-lg border bg-card px-3 py-2 text-sm">
       <div className="flex items-center gap-2">
@@ -153,44 +128,6 @@ function BotDispatchCard({
           </Button>
         </div>
       )}
-      {approvals.map((approval) => (
-        <div key={approval.id} className="mt-2 space-y-2 rounded-md border p-2">
-          <p className="font-medium">{approval.title}</p>
-          <p className="text-xs text-muted-foreground">{approval.summary}</p>
-          <pre className="max-h-36 overflow-auto whitespace-pre-wrap text-xs">
-            {approval.argumentsPreview}
-          </pre>
-          {approval.status === "pending" && card.status === "running" ? (
-            <div className="flex gap-2">
-              <Button
-                size="xs"
-                disabled={busy || !canApprove}
-                onClick={() => void approvalAction(approval, "approved")}
-              >
-                <T>批准</T>
-              </Button>
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={busy || !canApprove}
-                onClick={() => void approvalAction(approval, "rejected")}
-              >
-                <T>拒绝</T>
-              </Button>
-            </div>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              {approval.status === "approved" ? (
-                <T>已批准</T>
-              ) : approval.status === "rejected" ? (
-                <T>已拒绝</T>
-              ) : (
-                <T>已失效</T>
-              )}
-            </p>
-          )}
-        </div>
-      ))}
       {card.result && (
         <details className="mt-2">
           <summary className="cursor-pointer text-xs">

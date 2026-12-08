@@ -2416,7 +2416,6 @@ export const layerWsRpc = (
         [WS_METHODS.botsUpsert]: (input) => botService.upsert(input),
         [WS_METHODS.botsSetPaused]: (input) => botService.setPaused(input),
         [WS_METHODS.botsDelete]: (input) => botService.remove(input),
-        [WS_METHODS.botsDecideApproval]: (input) => botService.decideApproval(input),
         [WS_METHODS.botsUndoMemory]: (input) => botService.undoMemory(input),
         [WS_METHODS.botsSendMessage]: (input) => botService.sendMessage(input),
         [WS_METHODS.botsDispatchAction]: (input) => botService.dispatchAction(input),

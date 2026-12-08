@@ -71,8 +71,6 @@ it.effect(
               name,
               soul: `SOUL for ${name}`,
               primaryModel: "mock",
-              permissionMode: "read_only",
-              mcpPolicies: [],
               imChannels: [],
             })
             .pipe(Effect.map(({ bot }) => bot));

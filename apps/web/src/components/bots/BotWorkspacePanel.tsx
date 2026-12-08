@@ -1,15 +1,8 @@
-import type {
-  BotApprovalId,
-  BotId,
-  BotMemoryId,
-  BotPermissionMode,
-  EnvironmentId,
-} from "@t3tools/contracts";
+import type { BotId, BotMemoryId, EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import {
   BotIcon,
-  CheckIcon,
   FileTextIcon,
   FolderOpenIcon,
   PauseIcon,
@@ -17,11 +10,8 @@ import {
   PlusIcon,
   SendHorizontalIcon,
   Settings2Icon,
-  ShieldAlertIcon,
   Clock3Icon,
   UploadIcon,
-  WrenchIcon,
-  XIcon,
 } from "lucide-react";
 import { type ChangeEvent, useRef, useState } from "react";
 
@@ -60,14 +50,12 @@ export function BotWorkspacePanel({
   const { bots } = useBotDirectory(primaryEnvironmentId);
 
   const sendMessage = useAtomCommand(serverEnvironment.sendBotMessage);
-  const decideApproval = useAtomCommand(serverEnvironment.decideBotApproval);
   const undoMemory = useAtomCommand(serverEnvironment.undoBotMemory);
   const addKnowledge = useAtomCommand(serverEnvironment.addBotKnowledge);
   const setPaused = useAtomCommand(serverEnvironment.setBotPaused);
-  const upsertBot = useAtomCommand(serverEnvironment.upsertBot);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [rightTab, setRightTab] = useState<0 | 1 | 2>(0);
+  const [rightTab, setRightTab] = useState<0 | 1>(0);
   const [composerText, setComposerText] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
@@ -102,8 +90,6 @@ export function BotWorkspacePanel({
     );
   }
 
-  const pendingApprovals = bot.approvals.filter((a) => a.status === "pending");
-
   const handleSend = async () => {
     const text = botMentionsAsText(composerText).trim();
     if (!text || sending || bot.paused) return;
@@ -121,13 +107,6 @@ export function BotWorkspacePanel({
     if (result._tag === "Success") setComposerText("");
     else setSendError(gt("发送失败，请检查连接后重试。"));
     setSending(false);
-  };
-
-  const handleDecide = async (approvalId: BotApprovalId, decision: "approved" | "rejected") => {
-    await decideApproval({
-      environmentId: primaryEnvironmentId,
-      input: { botId: bot.id, approvalId, decision },
-    });
   };
 
   const handleUndoMem = async (memoryId: BotMemoryId) => {
@@ -166,34 +145,10 @@ export function BotWorkspacePanel({
     event.target.value = "";
   };
 
-  const handlePermissionChange = async (permissionMode: BotPermissionMode) => {
-    await upsertBot({
-      environmentId: primaryEnvironmentId,
-      input: {
-        id: bot.id,
-        name: bot.name,
-        avatarColor: bot.avatarColor,
-        soul: bot.soul,
-        primaryModel: bot.primaryModel,
-        ...(bot.fallbackModel !== undefined ? { fallbackModel: bot.fallbackModel } : {}),
-        permissionMode,
-        mcpPolicies: bot.mcpPolicies,
-        imChannels: bot.imChannels,
-      },
-    });
-  };
-
-  const tabs = [gt("待拍板 & 调度"), gt("知识库 & 记忆"), gt("工具 & 权限")] as const;
-
-  const permissionOptions = [
-    ["owner_only", gt("仅主人可用"), gt("仅你自己可在本地和 IM 触发任务。")],
-    ["read_only", gt("同事只读 + 写必审批"), gt("推荐数据岗：查数直接回答，写库先审批。")],
-    ["open", gt("开放协作"), gt("推荐培训/答疑岗：群内成员皆可自由提问。")],
-  ] as const;
+  const tabs = [gt("调度"), gt("知识库 & 记忆")] as const;
 
   return (
     <div className="grid h-full min-h-0 grid-cols-1 bg-background lg:grid-cols-[1fr_340px]">
-      {/* Left: Workspace Conversation Stream & Approval Queue */}
       <div className="flex min-h-0 flex-col border-r border-border">
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -205,15 +160,6 @@ export function BotWorkspacePanel({
                 <h1 className="truncate text-sm font-semibold text-foreground">{bot.name}</h1>
                 <Badge variant={bot.paused ? "secondary" : "success"} size="sm">
                   {bot.paused ? <T>已暂停</T> : <T>运行中</T>}
-                </Badge>
-                <Badge variant="outline" size="sm">
-                  {bot.permissionMode === "open" ? (
-                    <T>开放协作</T>
-                  ) : bot.permissionMode === "owner_only" ? (
-                    <T>仅主人可用</T>
-                  ) : (
-                    <T>受控审批</T>
-                  )}
                 </Badge>
               </div>
               <div className="flex items-center gap-2 text-2xs text-muted-foreground">
@@ -308,48 +254,6 @@ export function BotWorkspacePanel({
               </div>
             );
           })}
-
-          {pendingApprovals.map((apr) => (
-            <div
-              key={apr.id}
-              className="max-w-2xl space-y-2.5 rounded-xl border border-warning/40 bg-warning/8 p-4 shadow-xs/5"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <ShieldAlertIcon className="size-4 text-warning" />
-                  <span className="text-sm font-semibold text-foreground">{apr.title}</span>
-                </div>
-                <Badge variant="warning" size="sm">
-                  <T>Needs You · 待审批</T>
-                </Badge>
-              </div>
-              <div className="text-xs leading-relaxed text-muted-foreground">{apr.summary}</div>
-              <pre className="overflow-x-auto rounded-lg border border-border bg-background/90 p-2.5 font-mono text-xs text-foreground">
-                {apr.toolName}({apr.argumentsPreview})
-              </pre>
-              <div className="flex items-center justify-between pt-1">
-                <span className="text-2xs text-muted-foreground">
-                  <T>
-                    发起方：<Var>{apr.requestedBy}</Var>
-                  </T>
-                </span>
-                <div className="flex gap-2">
-                  <Button size="xs" onClick={() => void handleDecide(apr.id, "approved")}>
-                    <CheckIcon className="size-3.5" />
-                    <T>确认执行</T>
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    onClick={() => void handleDecide(apr.id, "rejected")}
-                  >
-                    <XIcon className="size-3.5" />
-                    <T>拒绝</T>
-                  </Button>
-                </div>
-              </div>
-            </div>
-          ))}
         </div>
 
         <div className="border-t border-border bg-card/40 p-4">
@@ -379,14 +283,13 @@ export function BotWorkspacePanel({
         </div>
       </div>
 
-      {/* Right: 3-Tab Operational Inspector */}
       <aside className="flex min-h-0 flex-col bg-muted/20">
         <div className="flex border-b border-border text-xs font-medium">
           {tabs.map((label, idx) => (
             <button
               key={label}
               type="button"
-              onClick={() => setRightTab(idx as 0 | 1 | 2)}
+              onClick={() => setRightTab(idx as 0 | 1)}
               className={`flex-1 border-b-2 py-2.5 transition-colors ${
                 rightTab === idx
                   ? "border-foreground text-foreground"
@@ -401,30 +304,6 @@ export function BotWorkspacePanel({
         <div className="flex-1 space-y-4 overflow-y-auto p-4 text-xs">
           {rightTab === 0 ? (
             <>
-              <div className="space-y-2 rounded-xl border border-border/70 bg-card/70 p-3.5">
-                <div className="flex items-center justify-between font-semibold text-foreground">
-                  <span className="flex items-center gap-1.5">
-                    <ShieldAlertIcon className="size-3.5 text-warning" />
-                    <T>待审批队列（Needs You）</T>
-                  </span>
-                  <Badge variant={pendingApprovals.length > 0 ? "warning" : "secondary"} size="sm">
-                    {pendingApprovals.length}
-                  </Badge>
-                </div>
-                {pendingApprovals.length === 0 ? (
-                  <div className="text-muted-foreground">
-                    <T>当前无待审批高风险写操作</T>
-                  </div>
-                ) : (
-                  pendingApprovals.map((a) => (
-                    <div key={a.id} className="space-y-1 rounded-lg border border-border p-2.5">
-                      <div className="font-medium text-foreground">{a.title}</div>
-                      <div className="text-2xs text-muted-foreground">{a.requestedBy}</div>
-                    </div>
-                  ))
-                )}
-              </div>
-
               <div className="space-y-2.5 rounded-xl border border-border/70 bg-card/70 p-3.5">
                 <div className="flex items-center gap-1.5 font-semibold text-foreground">
                   <Clock3Icon className="size-3.5 text-primary" />
@@ -444,7 +323,7 @@ export function BotWorkspacePanel({
                 </div>
               </div>
             </>
-          ) : rightTab === 1 ? (
+          ) : (
             <>
               <div className="space-y-2.5 rounded-xl border border-border/70 bg-card/70 p-3.5">
                 <div className="flex items-center justify-between">
@@ -526,53 +405,6 @@ export function BotWorkspacePanel({
                     </div>
                   </div>
                 ))}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="space-y-2 rounded-xl border border-border/70 bg-card/70 p-3.5">
-                <div className="font-semibold text-foreground">
-                  <T>群成员权限档位（3 档）</T>
-                </div>
-                {permissionOptions.map(([mode, label, hint]) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => void handlePermissionChange(mode)}
-                    className={`w-full rounded-lg border px-3 py-2 text-left transition-colors ${
-                      bot.permissionMode === mode
-                        ? "border-primary bg-primary/10 text-foreground"
-                        : "border-border hover:bg-accent"
-                    }`}
-                  >
-                    <div className="font-semibold">{label}</div>
-                    <div className="mt-0.5 text-2xs text-muted-foreground">{hint}</div>
-                  </button>
-                ))}
-              </div>
-
-              <div className="space-y-2 rounded-xl border border-border/70 bg-card/70 p-3.5">
-                <div className="flex items-center gap-1.5 font-semibold text-foreground">
-                  <WrenchIcon className="size-3.5 text-primary" />
-                  <T>MCP 工具白名单（BotToolRelay）</T>
-                </div>
-                {bot.mcpPolicies.length === 0 ? (
-                  <div className="text-muted-foreground">
-                    <T>零外部工具（纯知识库安全模式）</T>
-                  </div>
-                ) : (
-                  bot.mcpPolicies.map((p) => (
-                    <div
-                      key={p.serverName}
-                      className="flex items-center justify-between rounded-lg border border-border px-2.5 py-2"
-                    >
-                      <span className="font-mono text-2xs font-medium">{p.serverName}</span>
-                      <Badge variant={p.readOnlyOnly ? "secondary" : "outline"} size="sm">
-                        {p.readOnlyOnly ? <T>仅只读</T> : <T>写操作需审批</T>}
-                      </Badge>
-                    </div>
-                  ))
-                )}
               </div>
             </>
           )}

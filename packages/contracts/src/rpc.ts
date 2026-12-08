@@ -144,7 +144,6 @@ import {
   AttachmentUploadSigningKeyError,
 } from "./assets.ts";
 import {
-  BotDecideApprovalInput,
   BotDispatchActionInput,
   BotDeleteInput,
   BotDeleteResult,
@@ -712,7 +711,6 @@ export const WS_METHODS = {
   botsUpsert: "bots.upsert",
   botsSetPaused: "bots.setPaused",
   botsDelete: "bots.delete",
-  botsDecideApproval: "bots.decideApproval",
   botsUndoMemory: "bots.undoMemory",
   botsSendMessage: "bots.sendMessage",
   botsDispatchAction: "bots.dispatchAction",
@@ -2603,12 +2601,6 @@ const WsBotsDeleteRpc = Rpc.make(WS_METHODS.botsDelete, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
-const WsBotsDecideApprovalRpc = Rpc.make(WS_METHODS.botsDecideApproval, {
-  payload: BotDecideApprovalInput,
-  success: BotMutationResult,
-  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
-});
-
 const WsBotsUndoMemoryRpc = Rpc.make(WS_METHODS.botsUndoMemory, {
   payload: BotUndoMemoryInput,
   success: BotMutationResult,
@@ -2976,7 +2968,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsUpsertRpc,
   WsBotsSetPausedRpc,
   WsBotsDeleteRpc,
-  WsBotsDecideApprovalRpc,
   WsBotsUndoMemoryRpc,
   WsBotsSendMessageRpc,
   WsBotsDispatchActionRpc,

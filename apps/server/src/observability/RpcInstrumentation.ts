@@ -133,7 +133,6 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botsUpsert]: "bots",
   [WS_METHODS.botsSetPaused]: "bots",
   [WS_METHODS.botsDelete]: "bots",
-  [WS_METHODS.botsDecideApproval]: "bots",
   [WS_METHODS.botsUndoMemory]: "bots",
   [WS_METHODS.botsSendMessage]: "bots",
   [WS_METHODS.botsDispatchAction]: "bots",

@@ -17,7 +17,7 @@ import { decodeFeishuFrame, encodeFeishuFrame } from "./FeishuWsFrame.ts";
 import { ImChannelService } from "./ImChannelService.ts";
 import { ImMessageRouter } from "./ImMessageRouter.ts";
 
-it.effect("connects Feishu WS on upsert, replies to messages, and handles card actions", () =>
+it.effect("connects Feishu WS on upsert, replies to messages", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-feishu-ws-" });
@@ -105,12 +105,10 @@ it.effect("connects Feishu WS on upsert, replies to messages, and handles card a
       const im = yield* ImChannelService;
       const connector = yield* FeishuWsConnector;
 
-      const created = yield* bots.upsert({
+      yield* bots.upsert({
         name: "数据开发助手",
         soul: "解答 FDL 口径问题",
         primaryModel: "claude-sonnet",
-        permissionMode: "read_only",
-        mcpPolicies: [],
         imChannels: ["feishu"],
       });
 
@@ -155,35 +153,6 @@ it.effect("connects Feishu WS on upsert, replies to messages, and handles card a
       assert.include(sentReplies[0]!.url, "om_msg_101/reply");
       assert.include(sentReplies[0]!.content, "今日订单口径是什么");
 
-      // Trigger card approval action via Feishu card frame
-      const pending = yield* bots.requestApproval({
-        botId: created.bot.id,
-        title: "修改任务",
-        summary: "测试飞书卡片回传",
-        toolName: "fdl_task_update",
-        argumentsPreview: "{}",
-        requestedBy: "飞书-ou_zhangsan",
-      });
-      const cardOutcome = yield* connector.processInboundFrame(
-        {
-          seqId: 2n,
-          logId: 3n,
-          service: 12,
-          method: 1,
-          headers: [{ key: "type", value: "card" }],
-          payload: new TextEncoder().encode(
-            JSON.stringify({
-              operator: { open_id: "ou_owner" },
-              action: {
-                value: { actionValue: `approval_approve:${created.bot.id}:${pending.id}` },
-              },
-            }),
-          ),
-        },
-        cfg,
-      );
-      assert.strictEqual(cardOutcome.replySent, true);
-      assert.include(cardOutcome.ackPayload, "确认批准");
       // Keep activeSocket typed cleanly
       assert.isTrue(activeSocket === null || typeof activeSocket.send === "function");
       assert.isArray(outboundFrames);
