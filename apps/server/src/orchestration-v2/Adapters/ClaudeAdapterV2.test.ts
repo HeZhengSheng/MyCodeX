@@ -776,6 +776,30 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     assert.isFalse(overrides.allowedTools?.includes(ClaudeAdapterV2.CLAUDE_T3_MCP_TOOL_WILDCARD));
   });
 
+  it("omits mx-code while keeping user MCP servers when session endpoint is empty", () => {
+    const threadId = ThreadId.make("thread-claude-empty-endpoint");
+    const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
+      mcpSession: {
+        ...mcpSessionFor(threadId),
+        endpoint: "",
+        authorizationHeader: "",
+        tools: {
+          servers: [
+            {
+              name: "fdl_query",
+              transport: { type: "stdio", command: "node", args: ["fdl.js"], env: [] },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "fdl",
+        },
+      },
+      readOnlySandbox: false,
+    });
+    assert.deepEqual(Object.keys(overrides.mcpServers ?? {}), ["fdl_query"]);
+    assert.isUndefined(overrides.allowedTools);
+  });
+
   it("invalidates live-query reuse when MCP credentials rotate or tracked folders change", () => {
     const threadId = ThreadId.make("thread-claude-mcp-credential-rotation");
     const mcpSession = mcpSessionFor(threadId);

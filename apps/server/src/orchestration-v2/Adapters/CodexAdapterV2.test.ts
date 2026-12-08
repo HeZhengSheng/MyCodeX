@@ -3514,6 +3514,83 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect("omits mx-code while keeping user MCP servers when session endpoint is empty", () =>
+    Effect.gen(function* () {
+      const scenario = "empty-endpoint-mcp-servers";
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-codex-empty-endpoint"),
+        threadId: ThreadId.make(`thread-${scenario}`),
+        providerSessionId: `provider-session-${scenario}`,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        endpoint: "",
+        authorizationHeader: "",
+        browserToolsAvailable: false,
+        tools: {
+          servers: [
+            {
+              name: "linear",
+              transport: {
+                type: "http",
+                url: "https://mcp.linear.app/mcp",
+                headers: [{ name: "Authorization", value: "Bearer lin", sensitive: true }],
+              },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "empty-endpoint",
+        },
+      });
+      const requests: Array<{ readonly config: Record<string, unknown> }> = [];
+      yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario,
+          entries: codexReplayPreamble({
+            nativeThreadId: "empty-endpoint-mcp-thread",
+            nativeTurnId: "unused",
+            prompt: "unused",
+          })
+            .slice(0, 5)
+            .map((entry) =>
+              entry.type === "expect_outbound" && entry.label === "thread/start"
+                ? {
+                    ...entry,
+                    frame: {
+                      id: 2,
+                      method: "thread/start",
+                      params: { config: CodexAdapterV2.CODEX_THREAD_CONFIG },
+                    },
+                  }
+                : entry,
+            ),
+        }),
+        () => Effect.void,
+        (method, params) =>
+          Effect.sync(() => {
+            if (method === "thread/start") {
+              requests.push(params as { readonly config: Record<string, unknown> });
+            }
+          }),
+      );
+      const config = requests[0]?.config ?? {};
+      assert.deepEqual(config["mcp_servers.linear"], {
+        url: "https://mcp.linear.app/mcp",
+        http_headers: { Authorization: "Bearer lin" },
+      });
+      assert.isUndefined(config["mcp_servers.mx-code"]);
+      assert.isUndefined(config["mcp_servers.mx-code-direct"]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   // regression: #15839 launch-arg MCP servers survive the thread's mx-code server
   it.effect("replays historical and dotted MCP config while enforcing other thread config", () =>
     Effect.gen(function* () {

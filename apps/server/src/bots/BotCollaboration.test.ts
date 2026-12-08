@@ -1,7 +1,24 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { BotId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  BotId,
+  MessageId,
+  NodeId,
+  ProjectId,
+  ProviderInstanceId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -13,6 +30,7 @@ import * as ServerConfig from "../config.ts";
 import { makeBotCollaborationTools } from "./BotCollaborationTools.ts";
 import { makeBotContextPack } from "./BotDispatch.ts";
 import { BotService } from "./BotService.ts";
+import { projectBotContext } from "./ProjectBotCollaboration.ts";
 
 it("builds hybrid context packs with recent messages and older excerpts", () => {
   const messages = Array.from({ length: 12 }, (_, idx) => ({
@@ -209,4 +227,341 @@ it.effect(
         assert.strictEqual(finalCards[0]?.status, "completed");
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "projectBotContext inherits messages from forked parent threads, respects /clear boundaries, and falls back to handoff summaries",
+  () =>
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe("2026-12-08T06:00:00.000Z");
+      const projectId = ProjectId.make("proj_fork");
+      const parentThreadId = ThreadId.make("thread_parent");
+      const forkThreadId = ThreadId.make("thread_fork");
+      const clearedForkThreadId = ThreadId.make("thread_fork_cleared");
+      const handoffOnlyThreadId = ThreadId.make("thread_handoff_only");
+      const parentRunId = RunId.make("run:parent:1");
+      const forkPromptId = MessageId.make("msg_fork_prompt");
+      const clearedRun1Id = RunId.make("run:cleared:1");
+      const clearedRun2Id = RunId.make("run:cleared:2");
+      const clearedOldMsgId = MessageId.make("msg_cleared_old");
+      const clearedNewMsgId = MessageId.make("msg_cleared_new");
+      const handoffMsgId = MessageId.make("msg_handoff_prompt");
+      const providerInstanceId = ProviderInstanceId.make("antigravity");
+      const providerThreadId = ProviderThreadId.make("pt_parent");
+      const rootNodeId = NodeId.make("node_1");
+
+      const makeThread = (
+        id: ThreadId,
+        forkedFrom: OrchestrationV2ThreadProjection["thread"]["forkedFrom"] = null,
+      ): OrchestrationV2ThreadProjection["thread"] => ({
+        createdBy: "user",
+        creationSource: "web",
+        id,
+        projectId,
+        title: "销售报表数据集质量问题排查",
+        providerInstanceId,
+        modelSelection: { instanceId: providerInstanceId, model: "gemini-4-hydrogen" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        lineage:
+          forkedFrom?.type === "run"
+            ? {
+                parentThreadId: forkedFrom.threadId,
+                relationshipToParent: "fork",
+                rootThreadId: parentThreadId,
+              }
+            : { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+        forkedFrom,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+      });
+
+      const makeRun = (
+        id: RunId,
+        threadId: ThreadId,
+        ordinal: number,
+        userMessageId: MessageId,
+        status: OrchestrationV2Run["status"] = "completed",
+        freshContext = false,
+      ): OrchestrationV2Run => ({
+        id,
+        threadId,
+        ordinal: ordinal as OrchestrationV2Run["ordinal"],
+        providerInstanceId,
+        modelSelection: { instanceId: providerInstanceId, model: "gemini-4-hydrogen" },
+        providerThreadId,
+        userMessageId,
+        rootNodeId: null,
+        activeAttemptId: null,
+        status,
+        requestedAt: now,
+        startedAt: now,
+        completedAt: status === "completed" ? now : null,
+        checkpointId: null,
+        contextHandoffId: null,
+        ...(freshContext ? { freshContext: true } : {}),
+      });
+
+      const makeMsg = (
+        id: MessageId,
+        threadId: ThreadId,
+        runId: RunId,
+        role: "user" | "assistant",
+        text: string,
+      ): OrchestrationV2ConversationMessage => ({
+        createdBy: role === "user" ? "user" : "agent",
+        creationSource: role === "user" ? "web" : "provider",
+        id,
+        threadId,
+        runId,
+        nodeId: null,
+        role,
+        text,
+        attachments: [],
+        streaming: false,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const parentTurnItems: ReadonlyArray<OrchestrationV2TurnItem> = [
+        {
+          id: TurnItemId.make("ti_u1"),
+          threadId: parentThreadId,
+          runId: parentRunId,
+          nodeId: rootNodeId,
+          providerThreadId,
+          providerTurnId: ProviderTurnId.make("pturn_1"),
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make("msg_parent_u1"),
+          workflowScript: false,
+          freshContext: false,
+          inputIntent: "turn_start",
+          text: "提取 13 张报表涉及的 HANA 视图全称",
+          attachments: [],
+        },
+        {
+          id: TurnItemId.make("ti_a1"),
+          threadId: parentThreadId,
+          runId: parentRunId,
+          nodeId: rootNodeId,
+          providerThreadId,
+          providerTurnId: ProviderTurnId.make("pturn_1"),
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 2,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "assistant_message",
+          messageId: MessageId.make("msg_parent_a1"),
+          text: "1、战区业绩追踪：FR_SALES_D_103_2024",
+          streaming: false,
+        },
+      ];
+
+      const handoffRecord: OrchestrationV2ContextHandoff = {
+        id: "handoff-1" as OrchestrationV2ContextHandoff["id"],
+        transferId: null,
+        threadId: handoffOnlyThreadId,
+        targetRunId: RunId.make("run:handoff:1"),
+        fromProviderThreadIds: [],
+        toProviderThreadId: providerThreadId,
+        coveredRunOrdinals: { from: 1, to: 1 },
+        strategy: "full_thread_summary",
+        status: "ready",
+        summaryMessageId: null,
+        summaryText: "Provider handoff summary: datasets FR_SALES_D_103_2024.",
+        createdByProviderInstanceId: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      const forkRef = { type: "run" as const, threadId: parentThreadId, runId: parentRunId };
+      const emptyProjectionFields = {
+        providerSessions: [],
+        plans: [],
+        contextTransfers: [],
+        visibleTurnItems: [],
+        updatedAt: now,
+      } as const;
+      const storeByThread = new Map<ThreadId, OrchestrationV2ThreadProjection>([
+        [
+          parentThreadId,
+          {
+            ...emptyProjectionFields,
+            thread: makeThread(parentThreadId),
+            runs: [makeRun(parentRunId, parentThreadId, 1, MessageId.make("msg_parent_u1"))],
+            attempts: [],
+            nodes: [],
+            messages: [],
+            turnItems: parentTurnItems,
+            providerThreads: [],
+            providerTurns: [],
+            runtimeRequests: [],
+            subagents: [],
+            contextHandoffs: [],
+            checkpoints: [],
+            checkpointScopes: [],
+          },
+        ],
+        [
+          forkThreadId,
+          {
+            ...emptyProjectionFields,
+            thread: makeThread(forkThreadId, forkRef),
+            runs: [makeRun(RunId.make("run:fork:1"), forkThreadId, 1, forkPromptId, "running")],
+            attempts: [],
+            nodes: [],
+            messages: [
+              makeMsg(
+                forkPromptId,
+                forkThreadId,
+                RunId.make("run:fork:1"),
+                "user",
+                "你觉得可以从这些数据集中找出哪些数据质量问题？",
+              ),
+            ],
+            turnItems: [],
+            providerThreads: [],
+            providerTurns: [],
+            runtimeRequests: [],
+            subagents: [],
+            contextHandoffs: [],
+            checkpoints: [],
+            checkpointScopes: [],
+          },
+        ],
+        [
+          clearedForkThreadId,
+          {
+            ...emptyProjectionFields,
+            thread: makeThread(clearedForkThreadId, forkRef),
+            runs: [
+              makeRun(clearedRun1Id, clearedForkThreadId, 1, clearedOldMsgId),
+              makeRun(clearedRun2Id, clearedForkThreadId, 2, clearedNewMsgId, "running", true),
+            ],
+            attempts: [],
+            nodes: [],
+            messages: [
+              makeMsg(
+                clearedOldMsgId,
+                clearedForkThreadId,
+                clearedRun1Id,
+                "user",
+                "old before clear",
+              ),
+              makeMsg(
+                clearedNewMsgId,
+                clearedForkThreadId,
+                clearedRun2Id,
+                "user",
+                "new after clear",
+              ),
+            ],
+            turnItems: [],
+            providerThreads: [],
+            providerTurns: [],
+            runtimeRequests: [],
+            subagents: [],
+            contextHandoffs: [],
+            checkpoints: [],
+            checkpointScopes: [],
+          },
+        ],
+        [
+          handoffOnlyThreadId,
+          {
+            ...emptyProjectionFields,
+            thread: makeThread(handoffOnlyThreadId),
+            runs: [
+              makeRun(RunId.make("run:handoff:1"), handoffOnlyThreadId, 1, handoffMsgId, "running"),
+            ],
+            attempts: [],
+            nodes: [],
+            messages: [
+              makeMsg(
+                handoffMsgId,
+                handoffOnlyThreadId,
+                RunId.make("run:handoff:1"),
+                "user",
+                "分析这些数据集",
+              ),
+            ],
+            turnItems: [],
+            providerThreads: [],
+            providerTurns: [],
+            runtimeRequests: [],
+            subagents: [],
+            contextHandoffs: [handoffRecord],
+            checkpoints: [],
+            checkpointScopes: [],
+          },
+        ],
+      ]);
+
+      const projectionStore = {
+        getForkSourceRunIds: () => Effect.succeed([parentRunId]),
+        getThreadRecords: (threadId: ThreadId) => Effect.succeed(storeByThread.get(threadId)!),
+      } as never;
+      const projects = {
+        getById: () =>
+          Effect.succeedSome({
+            id: projectId,
+            title: "日常对话",
+            workspaceRoot: "/workspace/daily",
+          }),
+      } as never;
+
+      // 1. Forked thread inherits parent messages before its first user prompt
+      const forkCtx = yield* projectBotContext({
+        threadId: forkThreadId,
+        messageId: forkPromptId,
+        projectionStore,
+        projects,
+      });
+      assert.deepStrictEqual(forkCtx.context.recentMessages, [
+        { role: "user", text: "提取 13 张报表涉及的 HANA 视图全称" },
+        { role: "assistant", text: "1、战区业绩追踪：FR_SALES_D_103_2024" },
+      ]);
+
+      // 2. /clear boundary prevents inherited or pre-clear messages from leaking
+      const clearedCtx = yield* projectBotContext({
+        threadId: clearedForkThreadId,
+        messageId: clearedNewMsgId,
+        projectionStore,
+        projects,
+      });
+      assert.deepStrictEqual(clearedCtx.context.recentMessages, []);
+
+      // 3. Fallback to context handoff summary when no direct or inherited messages exist
+      const handoffCtx = yield* projectBotContext({
+        threadId: handoffOnlyThreadId,
+        messageId: handoffMsgId,
+        projectionStore,
+        projects,
+      });
+      assert.deepStrictEqual(handoffCtx.context.recentMessages, [
+        { role: "system", text: "Provider handoff summary: datasets FR_SALES_D_103_2024." },
+      ]);
+    }),
 );

@@ -95,6 +95,15 @@ describe("pi T3 MCP injection", () => {
       permissionOnly.env[T3_PI_MCP_EXTENSION_PATH_ENV],
       "/tmp/cache/pi-t3-mcp-extension.ts",
     );
+
+    const emptyEndpoint = buildPiRpcLaunch({
+      launchArgs: [],
+      environment: {},
+      mcpSession: { ...mcpSession, endpoint: "", authorizationHeader: "" },
+      extensionPath: "/tmp/cache/pi-t3-mcp-extension.ts",
+    });
+    assert.isUndefined(emptyEndpoint.env[T3_MCP_URL_ENV]);
+    assert.isUndefined(emptyEndpoint.env[T3_MCP_BEARER_ENV]);
   });
 
   it("forces tools and user extensions off for unattended text generation", () => {

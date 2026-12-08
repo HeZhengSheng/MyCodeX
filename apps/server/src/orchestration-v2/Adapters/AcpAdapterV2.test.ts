@@ -13819,6 +13819,85 @@ describe("AcpAdapterV2", () => {
         assert.notInclude(prompts.at(-1) ?? "", "external_mcp_app_item-1");
       }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect("omits mx-code while keeping user MCP servers when session endpoint is empty", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const mockAgentPath = yield* bundledMockAgentPath;
+      const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
+      const runtimeInputs: Array<AcpAdapterV2RuntimeInput> = [];
+      const makeRuntime = makeMockRuntime({
+        childProcessSpawner,
+        mockAgentPath,
+        protocolEvents,
+      });
+      const instanceId = ProviderInstanceId.make("acp-empty-endpoint-test");
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          mcpOverHttp: true,
+          makeRuntime: (runtimeInput) =>
+            Effect.sync(() => runtimeInputs.push(runtimeInput)).pipe(
+              Effect.andThen(makeRuntime(runtimeInput)),
+            ),
+        },
+        selfInvocation,
+      });
+      const threadId = ThreadId.make("thread-acp-empty-endpoint");
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("env-empty-endpoint"),
+        threadId,
+        providerSessionId: "mcp-session-empty-endpoint",
+        providerInstanceId: instanceId,
+        endpoint: "",
+        authorizationHeader: "",
+        browserToolsAvailable: false,
+        tools: {
+          servers: [
+            {
+              name: "fdl_query",
+              transport: { type: "stdio", command: "node", args: ["fdl.js"], env: [] },
+            },
+            {
+              name: "mx-bot-collaboration",
+              transport: {
+                type: "http",
+                url: "http://127.0.0.1:43123/bot-mcp-relay/mx-bot-collaboration",
+                headers: [],
+              },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "bot-tools",
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-empty-endpoint"),
+        modelSelection: { instanceId, model: "default" },
+        runtimePolicy,
+      });
+      const runtimeInput = runtimeInputs[0];
+      assert.isDefined(runtimeInput);
+      assert.deepEqual(
+        runtimeInput?.mcpServers.map((s) => s.name),
+        ["fdl_query", "mx-bot-collaboration"],
+      );
+      assert.deepEqual(
+        runtimeInput?.httpMcpServers?.map((s) => s.name),
+        ["fdl_query", "mx-bot-collaboration"],
+      );
+      assert.isUndefined(runtimeInput?.processEnvironment);
+    }).pipe(Effect.provide(layerTest)),
+  );
 });
 
 describe("acpPostSettleContinuationOfferEvidence", () => {

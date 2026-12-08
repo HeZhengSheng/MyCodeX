@@ -11,6 +11,7 @@ const listBots = "list_bots";
 const dispatchBots = "dispatch_bots";
 const listFiles = "project_list_files";
 const readFile = "project_read_file";
+const readSourceThread = "source_thread_read";
 
 const DispatchArguments = Schema.Struct({
   botIds: Schema.Array(BotId).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_BOT_MENTIONS)),
@@ -18,11 +19,16 @@ const DispatchArguments = Schema.Struct({
   mode: Schema.optional(BotDispatchMode),
 });
 const PathArguments = Schema.Struct({ path: Schema.String.check(Schema.isMaxLength(1_024)) });
+const SourceThreadReadArguments = Schema.Struct({
+  offset: Schema.optional(Schema.Number),
+  limit: Schema.optional(Schema.Number),
+});
 const isBotError = Schema.is(BotError);
 const decodeDispatch = Schema.decodeUnknownEffect(DispatchArguments);
 const decodePath = Schema.decodeUnknownEffect(PathArguments);
+const decodeSourceThreadRead = Schema.decodeUnknownEffect(SourceThreadReadArguments);
 
-const definitions = [
+const baseDefinitions = [
   {
     name: listBots,
     description: "List the Bots available for collaboration, including their IDs and pause state.",
@@ -48,6 +54,9 @@ const definitions = [
       additionalProperties: false,
     },
   },
+] as const;
+
+const projectFileDefinitions = [
   {
     name: listFiles,
     description:
@@ -71,12 +80,31 @@ const definitions = [
   },
 ] as const;
 
+const sourceThreadDefinition = {
+  name: readSourceThread,
+  description:
+    "Read earlier messages from the source project conversation (including inherited messages from forked parent conversations). Defaults to the newest messages; pass offset and limit to page from oldest (0-based).",
+  inputSchema: {
+    type: "object",
+    properties: {
+      offset: { type: "number" },
+      limit: { type: "number" },
+    },
+    additionalProperties: false,
+  },
+} as const;
+
+export type BotCollaborationToolDefinition =
+  | (typeof baseDefinitions)[number]
+  | (typeof projectFileDefinitions)[number]
+  | typeof sourceThreadDefinition;
+
 export function botDirectoryEntries(bots: ReadonlyArray<BotRecord>) {
   return bots.map(({ id, name, paused }) => ({ id, name, paused }));
 }
 
 export interface BotLocalTools {
-  readonly definitions: ReadonlyArray<(typeof definitions)[number]>;
+  readonly definitions: ReadonlyArray<BotCollaborationToolDefinition>;
   readonly call: (name: string, args: unknown) => Effect.Effect<unknown, BotError>;
 }
 
@@ -86,6 +114,10 @@ export function makeBotCollaborationTools(input: {
   readonly fs: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly privateBotsRoot: string;
+  readonly readSourceThread?: (input: {
+    readonly offset?: number;
+    readonly limit?: number;
+  }) => Effect.Effect<unknown, BotError>;
 }): BotLocalTools | undefined {
   const { execution, fs, path, service, privateBotsRoot } = input;
   const context = execution.dispatch?.context ?? execution.context;
@@ -152,6 +184,13 @@ export function makeBotCollaborationTools(input: {
         };
       }
       if (name === listFiles || name === readFile) return yield* projectFile(args, name);
+      if (name === readSourceThread && input.readSourceThread !== undefined) {
+        const query = yield* decodeSourceThreadRead(args ?? {});
+        return yield* input.readSourceThread({
+          ...(query.offset === undefined ? {} : { offset: query.offset }),
+          ...(query.limit === undefined ? {} : { limit: query.limit }),
+        });
+      }
       return yield* new BotError({ message: "Tool is unavailable in this Bot turn." });
     },
     Effect.mapError((error) =>
@@ -161,5 +200,10 @@ export function makeBotCollaborationTools(input: {
     ),
   );
 
-  return { definitions: directory === undefined ? definitions.slice(0, 2) : definitions, call };
+  const definitions: BotCollaborationToolDefinition[] = [
+    ...baseDefinitions,
+    ...(directory === undefined ? [] : projectFileDefinitions),
+    ...(input.readSourceThread === undefined ? [] : [sourceThreadDefinition]),
+  ];
+  return { definitions, call };
 }

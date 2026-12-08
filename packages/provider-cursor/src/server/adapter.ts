@@ -243,13 +243,17 @@ export function cursorMcpServers(
             },
       ]),
     ),
-    [T3_MCP_SERVER]: {
-      type: "http",
-      url: session.endpoint,
-      headers: {
-        Authorization: session.authorizationHeader,
-      },
-    },
+    ...(session.endpoint.trim().length > 0
+      ? {
+          [T3_MCP_SERVER]: {
+            type: "http",
+            url: session.endpoint,
+            headers: {
+              Authorization: session.authorizationHeader,
+            },
+          },
+        }
+      : {}),
   };
 }
 

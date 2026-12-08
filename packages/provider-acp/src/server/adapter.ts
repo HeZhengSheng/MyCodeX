@@ -1239,57 +1239,68 @@ function acpMcpContext(
   // Both lists carry them: an agent that takes T3's server over ACP or HTTP
   // gets only that list, so the user's servers would otherwise be lost.
   const userServers = acpUserMcpServers(session.tools?.servers ?? [], resolveCommand);
+  const hasT3Mcp = session.endpoint.trim().length > 0;
   // codex-acp 1.2.0 and pi-acp drop injected HTTP servers, so HTTP is opt-in per flavor.
   return {
-    servers: [
-      {
-        name: "mx-code",
-        command: self.command,
-        args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
-        env: [
-          { name: "ELECTRON_RUN_AS_NODE", value: "1" },
-          { name: "T3_ACP_MCP_ENDPOINT", value: session.endpoint },
-          { name: "T3_ACP_MCP_AUTHORIZATION", value: session.authorizationHeader },
-          ...(bridgeToolExposure === undefined
-            ? []
-            : [{ name: "T3_ACP_MCP_TOOL_EXPOSURE", value: bridgeToolExposure }]),
-        ],
-      },
-      ...userServers,
-    ],
-    acpServers: [{ type: "acp", name: "mx-code", serverId: "mx-code" }, ...userServers],
+    servers: hasT3Mcp
+      ? [
+          {
+            name: "mx-code",
+            command: self.command,
+            args: [...selfInvocationArgs(self, ["acp-mcp-bridge"])],
+            env: [
+              { name: "ELECTRON_RUN_AS_NODE", value: "1" },
+              { name: "T3_ACP_MCP_ENDPOINT", value: session.endpoint },
+              { name: "T3_ACP_MCP_AUTHORIZATION", value: session.authorizationHeader },
+              ...(bridgeToolExposure === undefined
+                ? []
+                : [{ name: "T3_ACP_MCP_TOOL_EXPOSURE", value: bridgeToolExposure }]),
+            ],
+          },
+          ...userServers,
+        ]
+      : userServers,
+    acpServers: hasT3Mcp
+      ? [{ type: "acp", name: "mx-code", serverId: "mx-code" }, ...userServers]
+      : userServers,
     httpServers:
       mcpOverHttp === true
-        ? [
-            {
-              type: "http",
-              name: "mx-code",
-              url: session.endpoint,
-              headers: [
-                { name: "Authorization", value: session.authorizationHeader },
-                ...(exposure === undefined
-                  ? []
-                  : [{ name: McpProviderSession.MCP_TOOL_EXPOSURE_HEADER, value: exposure }]),
-              ],
-            },
-            ...userServers,
-          ]
+        ? hasT3Mcp
+          ? [
+              {
+                type: "http",
+                name: "mx-code",
+                url: session.endpoint,
+                headers: [
+                  { name: "Authorization", value: session.authorizationHeader },
+                  ...(exposure === undefined
+                    ? []
+                    : [{ name: McpProviderSession.MCP_TOOL_EXPOSURE_HEADER, value: exposure }]),
+                ],
+              },
+              ...userServers,
+            ]
+          : userServers
         : [],
-    endpoint: session.endpoint,
-    authorization: session.authorizationHeader,
-    ...(bridgeToolExposure === undefined ? {} : { bridgeToolExposure }),
-    processEnvironment: {
-      // The thread id every process the agent starts inherits, so a tool run
-      // from its shell can find its T3 thread. Claude and Codex sessions set
-      // the same variable (PortScanner.AGENT_THREAD_ENV; a string literal here
-      // because this package cannot reach apps/server).
-      MXCODE_THREAD_ID: session.threadId,
-      T3_ACP_MCP_ENDPOINT: session.endpoint,
-      T3_ACP_MCP_AUTHORIZATION: session.authorizationHeader,
-      T3_ACP_MCP_NODE: self.command,
-      ...(self.entrypoint === undefined ? {} : { T3_ACP_MCP_ENTRYPOINT: self.entrypoint }),
-      ...(callLauncher === undefined ? {} : { T3_ACP_MCP_CALL: callLauncher }),
-    },
+    ...(hasT3Mcp
+      ? {
+          endpoint: session.endpoint,
+          authorization: session.authorizationHeader,
+          ...(bridgeToolExposure === undefined ? {} : { bridgeToolExposure }),
+          processEnvironment: {
+            // The thread id every process the agent starts inherits, so a tool run
+            // from its shell can find its T3 thread. Claude and Codex sessions set
+            // the same variable (PortScanner.AGENT_THREAD_ENV; a string literal here
+            // because this package cannot reach apps/server).
+            MXCODE_THREAD_ID: session.threadId,
+            T3_ACP_MCP_ENDPOINT: session.endpoint,
+            T3_ACP_MCP_AUTHORIZATION: session.authorizationHeader,
+            T3_ACP_MCP_NODE: self.command,
+            ...(self.entrypoint === undefined ? {} : { T3_ACP_MCP_ENTRYPOINT: self.entrypoint }),
+            ...(callLauncher === undefined ? {} : { T3_ACP_MCP_CALL: callLauncher }),
+          },
+        }
+      : {}),
   };
 }
 

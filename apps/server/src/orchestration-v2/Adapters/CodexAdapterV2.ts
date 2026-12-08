@@ -1755,7 +1755,7 @@ function codexThreadRuntimeParams(input: {
 } {
   const { mcpSession } = input;
   const t3Server =
-    mcpSession === undefined
+    mcpSession === undefined || mcpSession.endpoint.trim().length === 0
       ? undefined
       : {
           url: mcpSession.endpoint,
@@ -1784,12 +1784,12 @@ function codexThreadRuntimeParams(input: {
               ]),
             ),
           }),
+      ...(mcpSession === undefined ? {} : codexUserMcpServers(tools.servers)),
       ...(t3Server === undefined
         ? {}
         : {
             // Override only T3's servers so launch-argument MCP servers survive;
             // the user's servers go in the same way, one key each.
-            ...codexUserMcpServers(tools.servers),
             [`mcp_servers.${CODEX_T3_MCP_SERVER}`]: {
               ...t3Server,
               disabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS,

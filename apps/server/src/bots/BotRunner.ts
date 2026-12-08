@@ -25,13 +25,21 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { agentTools } from "../mcp/resolveAgentTools.ts";
-import { expandEnvironmentReferences } from "../mcp/mcpEnvironmentReferences.ts";
+import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
+import {
+  environmentReferenceNames,
+  expandEnvironmentReferences,
+} from "../mcp/mcpEnvironmentReferences.ts";
+import { readLoginShellVariables } from "../os-jank.ts";
+import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
+import { readProjectConversationMessages } from "./ProjectBotCollaboration.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
@@ -72,14 +80,25 @@ function parseExplicitModelRef(raw: string): {
   return { model: trimmed };
 }
 
-function resolveBotMcpServers(settings: ServerSettings): ReadonlyArray<ResolvedMcpServer> {
-  const candidates: ResolvedMcpServer[] = Object.entries(settings.mcpServers)
-    .filter(([, cfg]) => cfg.enabled)
-    .map(([name, cfg]) => ({ name, transport: cfg.transport }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-  const expanded = expandEnvironmentReferences(candidates, (name) => process.env[name]);
-  return expanded.servers;
-}
+const resolveBotMcpServers = Effect.fn("BotRunner.resolveBotMcpServers")(function* (
+  settings: ServerSettings,
+  projectId: ProjectId | null,
+  spawner: Option.Option<ChildProcessSpawner.ChildProcessSpawner["Service"]>,
+) {
+  const candidates = resolveAgentTools(settings, projectId).servers;
+  const names = environmentReferenceNames(candidates);
+  if (names.length === 0) return candidates;
+  const unset = names.filter((name) => process.env[name] === undefined);
+  const shell: Partial<Record<string, string>> =
+    unset.length === 0 || Option.isNone(spawner)
+      ? {}
+      : yield* readLoginShellVariables(unset).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+          Effect.orElseSucceed(() => ({})),
+        );
+  return expandEnvironmentReferences(candidates, (name) => process.env[name] ?? shell[name])
+    .servers;
+});
 
 const loadBotWorkspaceContext = Effect.fn("BotRunner.loadBotWorkspaceContext")(function* (
   fs: FileSystem.FileSystem,
@@ -210,6 +229,8 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
       const botToolRelay = yield* BotToolRelay;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
+      const projectionStoreOption = yield* Effect.serviceOption(ProjectionStoreV2);
+      const spawnerOption = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
 
       const resolveCandidate = Effect.fn("BotRunner.resolveCandidate")(function* (
         rawModel: string | undefined,
@@ -298,7 +319,12 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
         }
 
         const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
-        const configuredServers = settings ? resolveBotMcpServers(settings) : [];
+        const dispatchSource = input.dispatch?.context.source ?? input.context?.source;
+        const sourceProjectId =
+          dispatchSource?.kind === "project" ? dispatchSource.projectId : null;
+        const configuredServers = settings
+          ? yield* resolveBotMcpServers(settings, sourceProjectId, spawnerOption)
+          : [];
         const sessionServers: ResolvedMcpServer[] = [];
         const sessionScope = yield* Scope.make();
         const addRelay = Effect.fn("BotRunner.addRelay")(function* (
@@ -590,6 +616,43 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             input.dispatch !== undefined ||
             (input.context !== undefined &&
               (yield* botService.list).bots.some((candidate) => candidate.id !== bot.id));
+          const dispatchSource = input.dispatch?.context.source ?? input.context?.source;
+          const readSourceThread =
+            dispatchSource?.kind === "project" && Option.isSome(projectionStoreOption)
+              ? ({ offset, limit }: { readonly offset?: number; readonly limit?: number }) =>
+                  readProjectConversationMessages({
+                    threadId: dispatchSource.threadId,
+                    upToMessageId: dispatchSource.messageId,
+                    projectionStore: projectionStoreOption.value,
+                  }).pipe(
+                    Effect.map(({ thread, history }) => {
+                      const pageSize = Math.min(Math.max(Math.trunc(limit ?? 20), 1), 50);
+                      const start =
+                        offset === undefined
+                          ? Math.max(0, history.length - pageSize)
+                          : Math.max(0, Math.trunc(offset));
+                      const slice = history.slice(start, start + pageSize).map((msg, idx) => ({
+                        index: start + idx,
+                        role: msg.role,
+                        text: msg.text.slice(0, 12_000),
+                        truncated: msg.text.length > 12_000,
+                      }));
+                      return {
+                        threadId: thread.id,
+                        title: thread.title,
+                        total: history.length,
+                        offset: start,
+                        hasMoreBefore: start > 0,
+                        hasMoreAfter: start + slice.length < history.length,
+                        messages: slice,
+                      };
+                    }),
+                    Effect.mapError(
+                      () =>
+                        new BotError({ message: "Couldn't read the source project conversation." }),
+                    ),
+                  )
+              : undefined;
           const localTools = canCollaborate
             ? makeBotCollaborationTools({
                 execution: input,
@@ -597,6 +660,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
                 fs,
                 path,
                 privateBotsRoot: path.join(serverConfig.baseDir, "bots"),
+                ...(readSourceThread === undefined ? {} : { readSourceThread }),
               })
             : undefined;
           const wsCtx = yield* loadBotWorkspaceContext(fs, path, bot);
