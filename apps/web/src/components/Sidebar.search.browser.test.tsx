@@ -31,11 +31,13 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 });
 
 it("keeps the search query and results after opening a result", async () => {
-  const first = threadWithHistory("search-first", 1);
-  const second = threadWithHistory("search-second", 1);
+  const worktree = { worktreePath: "/tmp/sidebar-shared", branch: "feature/sidebar" };
+  const first = { ...threadWithHistory("search-first", 1), ...worktree };
+  const second = { ...threadWithHistory("search-second", 1), ...worktree };
   using _environment = installFakeEnvironment([first, second]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    boringSidebarEnabled: true,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   using _auth = vi
@@ -48,6 +50,9 @@ it("keeps the search query and results after opening a result", async () => {
   await router.load();
   // AppRoot owns the application router.
   await using screen = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(screen.getByText(worktree.branch, { exact: true })).toBeVisible();
+  await expect.element(screen.getByTestId("sidebar-row-folder")).toHaveLength(2);
+  await screen.getByRole("button", { name: "Search threads" }).click();
   const search = screen.getByRole("combobox", { name: "Search threads" });
   const results = screen.getByRole("listbox", { name: "Thread search results" });
   await vi.waitFor(() => {
@@ -62,4 +67,29 @@ it("keeps the search query and results after opening a result", async () => {
   });
   await expect.element(search).toHaveValue("search-");
   await expect.element(results.getByRole("option")).toHaveLength(2);
+
+  const searchToggle = screen.getByRole("button", { name: "Search threads" });
+  search.element().focus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).not.toBeInTheDocument();
+  await expect.element(searchToggle).toHaveFocus();
+
+  const divider = screen.getByRole("separator", { name: "Resize Bots section" });
+  divider.element().focus();
+  await userEvent.keyboard("{Home}{ArrowDown}");
+  await expect.element(divider).toHaveAttribute("aria-valuenow", "45");
+  const botToggle = screen.getByRole("button", { name: "Bots", exact: true });
+  await botToggle.click();
+  await expect.element(divider).not.toBeInTheDocument();
+  await botToggle.click();
+  await expect.element(divider).toHaveAttribute("aria-valuenow", "45");
+  divider.element().focus();
+  await userEvent.keyboard("{Home}");
+
+  await screen.getByRole("button", { name: "New bot" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog).toBeVisible();
+  const mascot = dialog.getByRole("button", { name: "Mascot E1" });
+  await mascot.click();
+  await expect.element(mascot).toHaveAttribute("aria-pressed", "true");
 });

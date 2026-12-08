@@ -20,6 +20,13 @@
       "noticeFile": "apps/web/src/components/files/office/LICENSE.opencode"
     },
     {
+      "name": "Orca Bot mascots",
+      "bundles": ["desktop", "web"],
+      "license": "MIT",
+      "sourceUrl": "https://github.com/stablyai/orca",
+      "noticeFile": "apps/web/src/components/bots/bot-mascots/LICENSE.txt"
+    },
+    {
       "bundles": ["desktop", "web"],
       "license": "MIT",
       "name": "Ionic keyboard assist",

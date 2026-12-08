@@ -33,6 +33,7 @@ it.effect("creates a non-git bot workspace with the supplied instructions and to
         name: "数据平台运维 Bot",
         soul: "协助团队审批 FineBI 角色与巡检 FDL 告警。",
         primaryModel: "claude-sonnet",
+        avatar: "mascot:E1",
         fallbackModel: "deepseek-chat",
         imChannels: ["feishu"],
       });
@@ -44,9 +45,15 @@ it.effect("creates a non-git bot workspace with the supplied instructions and to
       assert.isTrue(yield* fs.exists(path.join(created.bot.workspaceDir, "MEMORY.md")));
       const soulContent = yield* fs.readFileString(path.join(created.bot.workspaceDir, "SOUL.md"));
       assert.strictEqual(soulContent, created.bot.soul);
+      assert.strictEqual(created.bot.avatar, "mascot:E1");
+      const savedBot = JSON.parse(
+        yield* fs.readFileString(path.join(created.bot.workspaceDir, "bot.json")),
+      ) as { avatar?: unknown };
+      assert.strictEqual(savedBot.avatar, "mascot:E1");
 
       const paused = yield* bots.setPaused({ id: created.bot.id, paused: true });
       assert.strictEqual(paused.bot.paused, true);
+      assert.strictEqual(paused.bot.avatar, "mascot:E1");
 
       // Verify subscribeList emits initial snapshot + live changes
       const subscribed = yield* Deferred.make<void>();

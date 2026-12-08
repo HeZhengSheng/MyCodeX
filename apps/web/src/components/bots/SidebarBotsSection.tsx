@@ -1,111 +1,227 @@
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
-import { BotIcon, ChevronDownIcon, ChevronRightIcon, PlusIcon } from "lucide-react";
-import { useState } from "react";
+import type { BotDispatchRequest, EnvironmentId } from "@t3tools/contracts";
+import { useGT } from "gt-react";
+import { PlusIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
+import { useRef, useState } from "react";
 
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../../state/environments";
-import { SidebarGroup, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
-
+import { BotEditorDialog } from "../settings/BotEditorDialog";
+import { SidebarSectionHeader } from "../sidebar/SidebarSectionHeader";
+import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuItem,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
+import { SidebarInput, useSidebarMobile } from "../ui/sidebar";
+import { BotSidebarRow } from "./BotSidebarRow";
 import { useBotDirectories } from "./botMentions";
 
-export function SidebarBotsSection() {
+function focusBotSearch(input: HTMLInputElement | null) {
+  input?.focus();
+}
+
+export function SidebarBotsSection({
+  expanded,
+  onExpandedChange,
+}: {
+  expanded: boolean;
+  onExpandedChange: (expanded: boolean) => void;
+}) {
   const gt = useGT();
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const [expanded, setExpanded] = useState(true);
   const identities = useEnvironmentIdentities();
+  const [editorEnvironmentId, setEditorEnvironmentId] = useState<EnvironmentId | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [sort, setSort] = useState("activity");
+  const [hidePaused, setHidePaused] = useState(false);
+  const searchButtonRef = useRef<HTMLButtonElement>(null);
   const environmentIds = [
     ...new Set([
       ...(primaryEnvironmentId ? [primaryEnvironmentId] : []),
       ...identities.map((identity) => identity.environmentId),
     ]),
   ];
-  const bots = useBotDirectories(environmentIds).flatMap(({ environmentId, bots, dispatches }) =>
-    bots.map((bot) => ({
-      ...bot,
-      environmentId,
-      running: dispatches?.some((entry) => entry.botId === bot.id && entry.status === "running"),
-    })),
-  );
-  return (
-    <SidebarGroup>
-      <div className="px-2 py-1">
-        <div className="flex items-center justify-between px-1.5 py-1 text-2xs font-semibold text-sidebar-muted-foreground">
-          <button
-            type="button"
-            className="flex items-center gap-1 hover:text-sidebar-foreground"
-            onClick={() => setExpanded((prev) => !prev)}
-          >
-            {expanded ? (
-              <ChevronDownIcon className="size-3.5" />
-            ) : (
-              <ChevronRightIcon className="size-3.5" />
-            )}
-            <span>
-              <T>数字员工 Bot</T>
-            </span>
-            {bots.length > 0 ? <span className="text-3xs">({bots.length})</span> : null}
-          </button>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => void navigate({ to: "/settings/bots" })}
-              className="rounded px-1.5 py-0.5 text-2xs font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-            >
-              <T>管理</T>
-            </button>
-          </div>
-        </div>
+  const creationEnvironmentId =
+    environmentIds.find((id) => id === search.environmentId) ?? environmentIds[0];
+  const openCreation = (id: EnvironmentId) => {
+    setEditorEnvironmentId(id);
+    onExpandedChange(true);
+  };
+  const foldedQuery = query.trim().toLocaleLowerCase();
+  const bots = useBotDirectories(environmentIds)
+    .flatMap(({ environmentId, bots, dispatches }) => {
+      const dispatchesByBot = new Map<string, BotDispatchRequest[]>();
+      for (const entry of dispatches ?? []) {
+        const entries = dispatchesByBot.get(entry.botId);
+        if (entries) entries.push(entry);
+        else dispatchesByBot.set(entry.botId, [entry]);
+      }
+      return bots.map((bot) => {
+        const entries =
+          dispatchesByBot
+            .get(bot.id)
+            ?.toSorted((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)) ?? [];
+        const message = bot.messages.findLast((entry) => entry.text.trim().length > 0);
+        const summary = (message?.text ?? bot.soul.trim().split("\n")[0] ?? "")
+          .replace(/^[#>]+\s*|[\x60*_~]/g, "")
+          .replace(/\s+/g, " ")
+          .trim();
+        const messageAt = message?.createdAt;
+        const dispatchAt = entries[0]?.createdAt;
+        const latestAt =
+          messageAt && dispatchAt
+            ? Date.parse(messageAt) > Date.parse(dispatchAt)
+              ? messageAt
+              : dispatchAt
+            : (messageAt ?? dispatchAt ?? bot.updatedAt);
+        return { bot, environmentId, entries, summary, latestAt };
+      });
+    })
+    .filter(
+      ({ bot, summary }) =>
+        (!hidePaused || !bot.paused) &&
+        [bot.name, summary, bot.soul].some((value) =>
+          value.toLocaleLowerCase().includes(foldedQuery),
+        ),
+    )
+    .sort(
+      (a, b) =>
+        (sort === "activity" ? Date.parse(b.latestAt) - Date.parse(a.latestAt) : 0) ||
+        a.bot.name.localeCompare(b.bot.name),
+    );
+  const closeSearch = () => {
+    setSearchOpen(false);
+    setQuery("");
+    searchButtonRef.current?.focus();
+  };
+  const createLabel = gt("New bot");
 
-        {expanded ? (
-          <SidebarMenu>
-            {bots.length === 0 ? (
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  size="sm"
-                  onClick={() => void navigate({ to: "/settings/bots" })}
-                >
-                  <PlusIcon className="size-3.5 shrink-0 text-sidebar-muted-foreground" />
-                  <span className="truncate text-xs text-sidebar-muted-foreground">
-                    <T>配置飞书/企微与新建 Bot</T>
-                  </span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ) : (
-              bots.map((bot) => {
-                const botPath = `/bots/${bot.id}`;
-                const isActive =
-                  pathname === botPath &&
-                  (search.environmentId ?? primaryEnvironmentId) === bot.environmentId;
-                return (
-                  <SidebarMenuItem key={`${bot.environmentId}:${bot.id}`}>
-                    <SidebarMenuButton
-                      size="sm"
-                      isActive={isActive}
-                      onClick={() =>
-                        void navigate({
-                          to: "/bots/$botId",
-                          params: { botId: bot.id },
-                          search: { environmentId: bot.environmentId },
-                        })
-                      }
-                    >
-                      <BotIcon className="size-3.5 shrink-0 text-sidebar-muted-foreground" />
-                      <span className="min-w-0 flex-1 truncate">{bot.name}</span>
-                      {(bot.paused || bot.running) && (
-                        <span className="text-3xs text-sidebar-muted-foreground">
-                          {bot.paused ? gt("已暂停") : gt("正在回复")}
-                        </span>
-                      )}
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                );
-              })
-            )}
-          </SidebarMenu>
-        ) : null}
-      </div>
-    </SidebarGroup>
+  return (
+    <section aria-label={gt("Bots")} className="flex min-h-0 flex-col gap-0.5 px-2.5 pb-1">
+      <SidebarSectionHeader
+        title={gt("Bots")}
+        expanded={expanded}
+        onToggle={() => onExpandedChange(!expanded)}
+      >
+        <SidebarHeaderIconButton
+          ref={searchButtonRef}
+          label={gt("Search bots")}
+          aria-expanded={expanded && searchOpen}
+          onClick={() => {
+            if (searchOpen && expanded) closeSearch();
+            else {
+              onExpandedChange(true);
+              setSearchOpen(true);
+            }
+          }}
+        >
+          <SearchIcon />
+        </SidebarHeaderIconButton>
+        <Menu>
+          <MenuTrigger render={<SidebarHeaderIconButton label={gt("Bot filters")} />}>
+            <SlidersHorizontalIcon />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            <MenuRadioGroup value={sort} onValueChange={setSort}>
+              <MenuRadioItem value="activity">{gt("Recent activity")}</MenuRadioItem>
+              <MenuRadioItem value="name">{gt("Name")}</MenuRadioItem>
+            </MenuRadioGroup>
+            <MenuCheckboxItem checked={hidePaused} onCheckedChange={setHidePaused}>
+              {gt("Hide paused bots")}
+            </MenuCheckboxItem>
+            <MenuSeparator />
+            <MenuItem
+              onClick={() => {
+                if (isMobile) setOpenMobile(false);
+                void navigate({ to: "/settings/bots" });
+              }}
+            >
+              {gt("Bot and IM settings")}
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+        <SidebarHeaderIconButton
+          label={createLabel}
+          disabled={!creationEnvironmentId}
+          onClick={() => {
+            if (creationEnvironmentId) openCreation(creationEnvironmentId);
+          }}
+        >
+          <PlusIcon />
+        </SidebarHeaderIconButton>
+      </SidebarSectionHeader>
+      {expanded && searchOpen ? (
+        <div className="flex shrink-0 items-center gap-1 rounded-md border border-sidebar-border px-1.5">
+          <SidebarInput
+            ref={focusBotSearch}
+            nativeInput
+            type="search"
+            value={query}
+            aria-label={gt("Filter bots")}
+            placeholder={gt("Search bots")}
+            onChange={(event) => setQuery(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+              event.stopPropagation();
+              event.preventDefault();
+              closeSearch();
+            }}
+          />
+          <SidebarHeaderIconButton label={gt("Close bot search")} onClick={closeSearch}>
+            <XIcon />
+          </SidebarHeaderIconButton>
+        </div>
+      ) : null}
+      {expanded ? (
+        <ul
+          aria-label={gt("Bots")}
+          className="min-h-0 space-y-0.5 overflow-y-auto overscroll-contain"
+        >
+          {bots.length === 0 ? (
+            <li className="px-2 py-2 text-xs text-sidebar-muted-foreground">
+              {foldedQuery || hidePaused ? gt("No matching bots") : gt("No bots yet")}
+            </li>
+          ) : (
+            bots.map(({ bot, environmentId, entries, latestAt, summary }) => (
+              <BotSidebarRow
+                key={`${environmentId}:${bot.id}`}
+                bot={bot}
+                summary={summary}
+                latestAt={latestAt}
+                dispatches={entries}
+                active={
+                  pathname === `/bots/${bot.id}` &&
+                  (search.environmentId ?? primaryEnvironmentId) === environmentId
+                }
+                onOpen={() => {
+                  if (isMobile) setOpenMobile(false);
+                  void navigate({
+                    to: "/bots/$botId",
+                    params: { botId: bot.id },
+                    search: { environmentId },
+                  });
+                }}
+              />
+            ))
+          )}
+        </ul>
+      ) : null}
+      {editorEnvironmentId ? (
+        <BotEditorDialog
+          environmentId={editorEnvironmentId}
+          onClose={() => setEditorEnvironmentId(null)}
+        />
+      ) : null}
+    </section>
   );
 }

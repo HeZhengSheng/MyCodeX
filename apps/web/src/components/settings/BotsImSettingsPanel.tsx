@@ -23,10 +23,10 @@ import { useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
-import { useEnvironmentProviders } from "../../state/environments";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
-import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { BotAvatar } from "../bots/BotAvatar";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -42,11 +42,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "..
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
-import {
-  BotEditorDialog,
-  formatBotModelDisplay,
-  type BotEditorSubmitValue,
-} from "./BotEditorDialog";
+import { BotEditorDialog, formatBotModelDisplay } from "./BotEditorDialog";
 import { SecretInput } from "./SecretInput";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -454,10 +450,6 @@ function BotsAndImSettingsContent({ environmentId }: { readonly environmentId: E
     serverEnvironment.imChannels({ environmentId, input: {} }),
   );
   const queries = useAtomValue(botsListAtom(environmentIdsKey([environmentId])));
-  const providersByEnvironment = useEnvironmentProviders();
-  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
-
-  const upsertBot = useAtomCommand(serverEnvironment.upsertBot);
   const setPaused = useAtomCommand(serverEnvironment.setBotPaused);
   const deleteBot = useAtomCommand(serverEnvironment.deleteBot);
 
@@ -467,19 +459,10 @@ function BotsAndImSettingsContent({ environmentId }: { readonly environmentId: E
 
   const feishu = channelsQuery.data?.feishu;
   const wecom = channelsQuery.data?.wecom;
-  const providers = providersByEnvironment.get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
   const firstQuery = queries[0];
   const bots: ReadonlyArray<BotRecord> = firstQuery
     ? AsyncResult.getOrElse(firstQuery, () => ({ bots: [] as ReadonlyArray<BotRecord> })).bots
     : [];
-
-  const handleSaveBot = async (value: BotEditorSubmitValue): Promise<boolean> => {
-    const res = await upsertBot({
-      environmentId,
-      input: value,
-    });
-    return res._tag === "Success";
-  };
 
   const handleDeleteBot = async (bot: BotRecord) => {
     const confirmed = await requestConfirmDialog(
@@ -614,6 +597,7 @@ function BotsAndImSettingsContent({ environmentId }: { readonly environmentId: E
                 key={bot.id}
                 title={
                   <span className="flex flex-wrap items-center gap-2">
+                    <BotAvatar {...bot} />
                     <span>{bot.name}</span>
                     <Badge variant={bot.paused ? "secondary" : "success"} size="sm">
                       {bot.paused ? <T>已暂停</T> : <T>运行中</T>}
@@ -688,10 +672,7 @@ function BotsAndImSettingsContent({ environmentId }: { readonly environmentId: E
         <BotEditorDialog
           environmentId={environmentId}
           {...(botDialog.editing ? { initial: botDialog.editing } : {})}
-          providers={providers}
-          settings={settings}
           onClose={() => setBotDialog(null)}
-          onSave={handleSaveBot}
         />
       ) : null}
     </>
