@@ -1,3 +1,4 @@
+import { BotDispatchCards } from "../bots/BotDispatchCards";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
@@ -276,6 +277,14 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
         <ModelSwitchRow environmentId={ctx.activeThreadEnvironmentId} modelSwitch={modelSwitch} />
       ) : null}
       <UserMessageContent row={row} />
+      {ctx.threadRef && (
+        <BotDispatchCards
+          environmentId={ctx.activeThreadEnvironmentId}
+          sourceKind="project"
+          messageId={row.message.id}
+          sourceId={ctx.threadRef.threadId}
+        />
+      )}
     </>
   );
 }

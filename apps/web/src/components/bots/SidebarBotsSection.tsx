@@ -1,32 +1,33 @@
-import { useAtomValue } from "@effect/atom-react";
-import type { BotRecord, EnvironmentId } from "@t3tools/contracts";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { AsyncResult } from "effect/reactivity";
 import { T, useGT, Var } from "gt-react";
 import { BotIcon, ChevronDownIcon, ChevronRightIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 
-import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
-import { usePrimaryEnvironmentId } from "../../state/environments";
-import { serverEnvironment } from "../../state/server";
+import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../../state/environments";
 import { Badge } from "../ui/badge";
 import { SidebarGroup, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 
-const sidebarBotsAtom = environmentAtomList("web-sidebar-bots", (environmentId) =>
-  serverEnvironment.botsLive({ environmentId, input: {} }),
-);
+import { useBotDirectories } from "./botMentions";
 
 export function SidebarBotsSection() {
   const gt = useGT();
   const navigate = useNavigate();
-  const pathname = useLocation({ select: (location) => location.pathname });
+  const { pathname, search } = useLocation();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const [expanded, setExpanded] = useState(true);
-  const connectedIds: EnvironmentId[] = primaryEnvironmentId ? [primaryEnvironmentId] : [];
-
-  const queries = useAtomValue(sidebarBotsAtom(environmentIdsKey(connectedIds)));
-  const bots: BotRecord[] = queries.flatMap(
-    (q) => AsyncResult.getOrElse(q, () => ({ bots: [] as ReadonlyArray<BotRecord> })).bots,
+  const identities = useEnvironmentIdentities();
+  const environmentIds = [
+    ...new Set([
+      ...(primaryEnvironmentId ? [primaryEnvironmentId] : []),
+      ...identities.map((identity) => identity.environmentId),
+    ]),
+  ];
+  const bots = useBotDirectories(environmentIds).flatMap(({ environmentId, bots, dispatches }) =>
+    bots.map((bot) => ({
+      ...bot,
+      environmentId,
+      running: dispatches?.some((entry) => entry.botId === bot.id && entry.status === "running"),
+    })),
   );
   const pendingApprovals = bots.reduce(
     (sum, bot) => sum + bot.approvals.filter((a) => a.status === "pending").length,
@@ -87,10 +88,12 @@ export function SidebarBotsSection() {
             ) : (
               bots.map((bot) => {
                 const botPath = `/bots/${bot.id}`;
-                const isActive = pathname === botPath;
+                const isActive =
+                  pathname === botPath &&
+                  (search.environmentId ?? primaryEnvironmentId) === bot.environmentId;
                 const botPending = bot.approvals.filter((a) => a.status === "pending").length;
                 return (
-                  <SidebarMenuItem key={bot.id}>
+                  <SidebarMenuItem key={`${bot.environmentId}:${bot.id}`}>
                     <SidebarMenuButton
                       size="sm"
                       isActive={isActive}
@@ -98,6 +101,7 @@ export function SidebarBotsSection() {
                         void navigate({
                           to: "/bots/$botId",
                           params: { botId: bot.id },
+                          search: { environmentId: bot.environmentId },
                         })
                       }
                     >
@@ -111,9 +115,11 @@ export function SidebarBotsSection() {
                         <span className="text-3xs text-sidebar-muted-foreground">
                           {bot.paused
                             ? gt("已暂停")
-                            : bot.permissionMode === "open"
-                              ? gt("开放")
-                              : gt("受控")}
+                            : bot.running
+                              ? gt("正在回复")
+                              : bot.permissionMode === "open"
+                                ? gt("开放")
+                                : gt("受控")}
                         </span>
                       )}
                     </SidebarMenuButton>

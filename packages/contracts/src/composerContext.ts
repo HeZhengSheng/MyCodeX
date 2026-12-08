@@ -13,6 +13,7 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { GUEST_MESSAGE_MAX_LENGTH, GUEST_NAME_MAX_LENGTH } from "./guestShare.ts";
+import { BotMentionReference } from "./bot.ts";
 
 /** Image and file records reference `ChatAttachment` ids, never bytes. */
 
@@ -312,6 +313,7 @@ export type GuestMessageAttribution = typeof GuestMessageAttribution.Type;
 export const OrchestrationMessageContext = Schema.Struct({
   version: Schema.Literal(1),
   guest: Schema.optional(GuestMessageAttribution),
+  botMentions: Schema.optional(Schema.Array(BotMentionReference).check(Schema.isMaxLength(8))),
   records: Schema.Array(Schema.Unknown)
     .check(
       Schema.isMaxLength(COMPOSER_CONTEXT_MAX_RECORDS),

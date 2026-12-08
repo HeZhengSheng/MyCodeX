@@ -2089,6 +2089,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:bot:send-message",
       tag: WS_METHODS.botsSendMessage,
     }),
+    actOnBotDispatch: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:dispatch-action",
+      tag: WS_METHODS.botsDispatchAction,
+    }),
     addBotKnowledge: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:bot:add-knowledge",
       tag: WS_METHODS.botsAddKnowledge,

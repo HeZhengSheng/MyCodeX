@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts";
 import {
   BlocksIcon,
+  BotIcon,
   FolderIcon,
   MessagesSquareIcon,
   PackageIcon,
@@ -30,7 +31,7 @@ import { memo, useLayoutEffect, useRef, useState } from "react";
 import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../composer-logic";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
-import { Command, CommandGroup, CommandItem, CommandList } from "../ui/command";
+import { Command, CommandGroup, CommandGroupLabel, CommandItem, CommandList } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -39,6 +40,14 @@ import { ComposerBanner } from "./ComposerBanner";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
 
 export type ComposerCommandItem =
+  | {
+      id: string;
+      type: "bot";
+      mentionToken: string;
+      name: string;
+      label: string;
+      description: string;
+    }
   | {
       id: string;
       type: "path";
@@ -127,6 +136,8 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   const gt = useGT();
   const m = useMessages();
   const listRef = useRef<HTMLDivElement>(null);
+  const botItems = props.items.filter((item) => item.type === "bot");
+  const otherItems = props.items.filter((item) => item.type !== "bot");
   const highlightScrollTopRef = useRef<number | null>(null);
   const [descriptionDismissed, setDescriptionDismissed] = useState(false);
   const [highlightedItemId, setHighlightedItemId] = useState(props.activeItemId);
@@ -180,21 +191,29 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             className="min-h-0 scroll-pb-6"
             scrollAreaClassName="max-h-72"
           >
-            <CommandGroup>
-              {props.items.map((item) => (
-                <ComposerCommandMenuItem
-                  key={item.id}
-                  optionId={composerSuggestionOptionId(props.listId, item.id)}
-                  item={item}
-                  triggerKind={props.triggerKind}
-                  resolvedTheme={props.resolvedTheme}
-                  isActive={props.activeItemId === item.id}
-                  descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
-                  onHighlight={props.onHighlightedItemChange}
-                  onSelect={props.onSelect}
-                />
+            {[
+              { kind: "bots", items: botItems },
+              { kind: "other", items: otherItems },
+            ]
+              .filter((group) => group.items.length > 0)
+              .map((group) => (
+                <CommandGroup key={group.kind}>
+                  {group.kind === "bots" && <CommandGroupLabel>{gt("Bots")}</CommandGroupLabel>}
+                  {group.items.map((item) => (
+                    <ComposerCommandMenuItem
+                      key={item.id}
+                      optionId={composerSuggestionOptionId(props.listId, item.id)}
+                      item={item}
+                      triggerKind={props.triggerKind}
+                      resolvedTheme={props.resolvedTheme}
+                      isActive={props.activeItemId === item.id}
+                      descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
+                      onHighlight={props.onHighlightedItemChange}
+                      onSelect={props.onSelect}
+                    />
+                  ))}
+                </CommandGroup>
               ))}
-            </CommandGroup>
           </CommandList>
         ) : (
           <div className="px-5 pt-3.5 pb-7">
@@ -263,6 +282,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         props.onSelect(props.item);
       }}
     >
+      {props.item.type === "bot" ? (
+        <BotIcon className="size-4 shrink-0 text-secondary-label" aria-hidden />
+      ) : null}
       {props.item.type === "path" ? (
         <PierreEntryIcon
           pathValue={props.item.path}

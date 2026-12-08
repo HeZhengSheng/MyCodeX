@@ -8,6 +8,8 @@ import * as NodeCrypto from "node:crypto";
 import type { BotApprovalId, BotId, BotMcpToolPolicy } from "@t3tools/contracts";
 
 import { BotService } from "./BotService.ts";
+import type { BotLocalTools } from "./BotCollaborationTools.ts";
+import type { ForwardBotMcpRequest } from "./BotStdioMcp.ts";
 
 const DEFAULT_WRITE_TOOL_PATTERNS = [
   /_update$/i,
@@ -27,6 +29,12 @@ export interface BotRelayGrant {
   readonly tokenHash: Buffer;
   readonly upstreamUrl?: string | undefined;
   readonly upstreamHeaders: Readonly<Record<string, string>>;
+  readonly localTools?: BotLocalTools;
+  readonly forward?: ForwardBotMcpRequest;
+  readonly readOnlyTools: Set<string>;
+  readonly upstreamSession: { id?: string; protocol?: string };
+  readonly dispatchId?: string;
+  readonly actor?: { readonly role: "owner" | "member"; readonly name: string };
 }
 
 export interface BotToolCallContext {
@@ -67,7 +75,13 @@ export interface BotToolRelayShape {
     readonly serverName: string;
     readonly upstreamUrl?: string;
     readonly upstreamHeaders: Readonly<Record<string, string>>;
+    readonly localTools?: BotLocalTools;
+    readonly forward?: ForwardBotMcpRequest;
+    readonly dispatchId?: string;
+    readonly actor?: BotRelayGrant["actor"];
   }) => Effect.Effect<{ readonly grantId: string; readonly bearerToken: string }>;
+  readonly localTools: (token: string) => Effect.Effect<BotLocalTools | undefined>;
+  readonly revokeGrant: (grantId: string) => Effect.Effect<void>;
   readonly revokeBotGrants: (botId: BotId) => Effect.Effect<void>;
   readonly resolveHttpTarget: (token: string) => Effect.Effect<BotRelayHttpTarget | null>;
   readonly authorizeToolCall: (input: BotToolCallContext) => Effect.Effect<BotToolCallDecision>;
@@ -98,6 +112,12 @@ export class BotToolRelay extends Context.Service<BotToolRelay, BotToolRelayShap
             tokenHash: sha256(bearerToken),
             ...(input.upstreamUrl !== undefined ? { upstreamUrl: input.upstreamUrl } : {}),
             upstreamHeaders: { ...input.upstreamHeaders },
+            readOnlyTools: new Set(),
+            upstreamSession: {},
+            ...(input.forward === undefined ? {} : { forward: input.forward }),
+            ...(input.localTools === undefined ? {} : { localTools: input.localTools }),
+            ...(input.dispatchId === undefined ? {} : { dispatchId: input.dispatchId }),
+            ...(input.actor === undefined ? {} : { actor: input.actor }),
           });
           return { grantId, bearerToken };
         },
@@ -174,7 +194,11 @@ export class BotToolRelay extends Context.Service<BotToolRelay, BotToolRelayShap
           };
         }
 
-        const writeTool = isWriteToolName(input.toolName);
+        const writeTool =
+          isWriteToolName(input.toolName) ||
+          (grant.dispatchId !== undefined && !grant.readOnlyTools.has(input.toolName));
+        const actorRole = grant.actor?.role ?? input.actorRole;
+        const actorName = grant.actor?.name ?? input.actorName;
         if (policy.readOnlyOnly && writeTool) {
           return {
             allowed: false,
@@ -187,8 +211,9 @@ export class BotToolRelay extends Context.Service<BotToolRelay, BotToolRelayShap
         const needsApproval =
           policy.requireApprovalTools.includes(input.toolName) ||
           (writeTool &&
-            (bot.permissionMode === "owner_only" ||
-              (bot.permissionMode === "read_only" && input.actorRole !== "owner")));
+            (grant.dispatchId !== undefined ||
+              bot.permissionMode === "owner_only" ||
+              (bot.permissionMode === "read_only" && actorRole !== "owner")));
 
         if (needsApproval) {
           if (input.approvalId) {
@@ -212,10 +237,11 @@ export class BotToolRelay extends Context.Service<BotToolRelay, BotToolRelayShap
             .requestApproval({
               botId: bot.id,
               title: `高危写操作审批：${input.toolName}`,
-              summary: `发起人 ${input.actorName} 请求调用 ${grant.serverName}.${input.toolName}`,
+              summary: `发起人 ${actorName} 请求调用 ${grant.serverName}.${input.toolName}`,
               toolName: input.toolName,
               argumentsPreview: input.argumentsPreview,
-              requestedBy: input.actorName,
+              requestedBy: actorName,
+              ...(grant.dispatchId === undefined ? {} : { dispatchId: grant.dispatchId }),
             })
             .pipe(Effect.option);
 
@@ -232,6 +258,11 @@ export class BotToolRelay extends Context.Service<BotToolRelay, BotToolRelayShap
 
       return {
         issueGrant,
+        localTools: (token) => Effect.sync(() => findGrantByToken(token)?.localTools),
+        revokeGrant: (grantId) =>
+          Effect.sync(() => {
+            grants.delete(grantId);
+          }),
         revokeBotGrants,
         resolveHttpTarget,
         authorizeToolCall,

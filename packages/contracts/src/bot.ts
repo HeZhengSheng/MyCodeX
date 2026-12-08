@@ -5,6 +5,9 @@ import {
   BotId,
   BotMemoryId,
   IsoDateTime,
+  MessageId,
+  ThreadId,
+  ProjectId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 
@@ -35,6 +38,7 @@ export const BotApprovalRequest = Schema.Struct({
   requestedBy: TrimmedNonEmptyString,
   createdAt: IsoDateTime,
   resolvedAt: Schema.optional(IsoDateTime),
+  dispatchId: Schema.optional(TrimmedNonEmptyString),
 });
 export type BotApprovalRequest = typeof BotApprovalRequest.Type;
 
@@ -56,17 +60,77 @@ export const BotTriggerSummary = Schema.Struct({
 });
 export type BotTriggerSummary = typeof BotTriggerSummary.Type;
 
+export const BotDispatchMode = Schema.Literals(["ask", "handoff"]);
+export type BotDispatchMode = typeof BotDispatchMode.Type;
+
+export const BotDispatchSource = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("bot"), botId: BotId, messageId: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("project"),
+    projectId: ProjectId,
+    threadId: ThreadId,
+    messageId: MessageId,
+  }),
+]);
+export type BotDispatchSource = typeof BotDispatchSource.Type;
+
+export const BotDispatchRequest = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  source: BotDispatchSource,
+  botId: BotId,
+  botName: TrimmedNonEmptyString,
+  mode: BotDispatchMode,
+  summary: Schema.String,
+  status: Schema.Literals([
+    "running",
+    "paused",
+    "needs_confirmation",
+    "completed",
+    "failed",
+    "cancelled",
+  ]),
+  result: Schema.optional(Schema.String),
+  parentId: Schema.optional(TrimmedNonEmptyString),
+  depth: Schema.Number,
+  callChain: Schema.Array(BotId),
+  createdAt: IsoDateTime,
+});
+export type BotDispatchRequest = typeof BotDispatchRequest.Type;
+
+export const BotContextPack = Schema.Struct({
+  source: BotDispatchSource,
+  title: Schema.String,
+  projectDirectory: Schema.optional(Schema.String),
+  olderSummary: Schema.String,
+  recentMessages: Schema.Array(Schema.Struct({ role: Schema.String, text: Schema.String })),
+});
+export type BotContextPack = typeof BotContextPack.Type;
+
+export const BotDispatchActionInput = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  action: Schema.Literals(["resume", "confirm", "cancel"]),
+});
+export type BotDispatchActionInput = typeof BotDispatchActionInput.Type;
+
 export const BotChatMessage = Schema.Struct({
   id: TrimmedNonEmptyString,
   role: Schema.Literals(["user", "bot", "system"]),
   sender: TrimmedNonEmptyString,
   text: Schema.String,
   createdAt: IsoDateTime,
+  dispatchId: Schema.optional(TrimmedNonEmptyString),
 });
 export type BotChatMessage = typeof BotChatMessage.Type;
 
+export const BotMentionReference = Schema.Struct({
+  botId: BotId,
+  token: TrimmedNonEmptyString.check(Schema.isPattern(/^bmn_[0-9a-f-]{36}$/)),
+});
+export type BotMentionReference = typeof BotMentionReference.Type;
+
 export const BotRecord = Schema.Struct({
   id: BotId,
+  mentionToken: Schema.optional(BotMentionReference.fields.token),
   name: TrimmedNonEmptyString,
   avatarColor: TrimmedNonEmptyString,
   soul: Schema.String,
@@ -92,6 +156,7 @@ export type BotListInput = typeof BotListInput.Type;
 
 export const BotListResult = Schema.Struct({
   bots: Schema.Array(BotRecord),
+  dispatches: Schema.optional(Schema.Array(BotDispatchRequest)),
 });
 export type BotListResult = typeof BotListResult.Type;
 
@@ -146,6 +211,7 @@ export const BotSendMessageInput = Schema.Struct({
   botId: BotId,
   text: TrimmedNonEmptyString,
   sender: Schema.optional(TrimmedNonEmptyString),
+  mentions: Schema.optional(Schema.Array(BotMentionReference).check(Schema.isMaxLength(8))),
 });
 export type BotSendMessageInput = typeof BotSendMessageInput.Type;
 

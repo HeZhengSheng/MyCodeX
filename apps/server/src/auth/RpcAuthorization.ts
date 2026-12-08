@@ -141,7 +141,6 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.botsUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsSetPaused]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsDelete]: AuthOrchestrationOperateScope,
-  [WS_METHODS.botsDecideApproval]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsUndoMemory]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsSendMessage]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsAddKnowledge]: AuthOrchestrationOperateScope,

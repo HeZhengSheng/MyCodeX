@@ -19,9 +19,13 @@ import {
   type BotDecideApprovalInput,
   type BotDeleteInput,
   type BotDeleteResult,
+  type BotDispatchActionInput,
+  type BotDispatchRequest,
+  type BotContextPack,
   BotError,
   BotId,
   type BotListResult,
+  type BotMentionReference,
   type BotMemoryEntry,
   BotMemoryId,
   type BotMutationResult,
@@ -34,6 +38,15 @@ import {
 } from "@t3tools/contracts";
 
 import { ServerConfig } from "../config.ts";
+import {
+  formatBotDispatchResults,
+  makeBotContextPack,
+  makeBotDispatch,
+  type BotDispatchExecution,
+  type DispatchBotsInput,
+} from "./BotDispatch.ts";
+
+export const BOT_OWNER_SENDER = "我 (主人)";
 
 const DEFAULT_AVATAR_COLOR = "#0f766e";
 const COLD_START_NEVER_SECTION =
@@ -46,6 +59,7 @@ export interface BotRequestApprovalInput {
   readonly toolName: string;
   readonly argumentsPreview: string;
   readonly requestedBy: string;
+  readonly dispatchId?: string;
 }
 
 export interface BotTurnExecutionInput {
@@ -53,6 +67,8 @@ export interface BotTurnExecutionInput {
   readonly userText: string;
   readonly sender: string;
   readonly replyMessageId: string;
+  readonly dispatch?: BotDispatchExecution;
+  readonly context?: BotContextPack;
 }
 
 export type BotTurnExecutor = (input: BotTurnExecutionInput) => Effect.Effect<void, BotError>;
@@ -73,6 +89,15 @@ export interface BotServiceShape {
   ) => Effect.Effect<BotMutationResult, BotError>;
   readonly undoMemory: (input: BotUndoMemoryInput) => Effect.Effect<BotMutationResult, BotError>;
   readonly sendMessage: (input: BotSendMessageInput) => Effect.Effect<BotMutationResult, BotError>;
+  readonly dispatch: (
+    input: DispatchBotsInput,
+  ) => Effect.Effect<ReadonlyArray<BotDispatchRequest>, BotError>;
+  readonly resolveMentions: (
+    mentions: ReadonlyArray<BotMentionReference>,
+  ) => Effect.Effect<ReadonlyArray<BotId>, BotError>;
+  readonly dispatchAction: (
+    input: BotDispatchActionInput,
+  ) => Effect.Effect<{ readonly accepted: boolean }, BotError>;
   readonly addKnowledge: (
     input: BotAddKnowledgeInput,
   ) => Effect.Effect<BotMutationResult, BotError>;
@@ -82,12 +107,14 @@ export interface BotServiceShape {
     readonly role: "user" | "bot";
     readonly sender: string;
     readonly text: string;
+    readonly dispatchId?: string;
   }) => Effect.Effect<BotRecord, BotError>;
   readonly registerTurnExecutor: (executor: BotTurnExecutor) => Effect.Effect<void>;
   readonly registerApprovalWaiter: (
     approvalId: BotApprovalId,
     handler: BotApprovalWaiter,
   ) => Effect.Effect<void>;
+  readonly unregisterApprovalWaiter: (approvalId: BotApprovalId) => Effect.Effect<void>;
 }
 
 export class BotService extends Context.Service<BotService, BotServiceShape>()(
@@ -97,6 +124,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
     BotService,
     Effect.gen(function* () {
       const config = yield* ServerConfig;
+      const scope = yield* Effect.scope;
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const random = yield* SecureRandom.SecureRandom;
@@ -108,6 +136,15 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
 
       const decodeBotRecord = Schema.decodeUnknownEffect(Schema.fromJsonString(BotRecord));
       const encodeBotRecord = Schema.encodeEffect(Schema.fromJsonString(BotRecord));
+      const newMentionToken = random.uuidV4().pipe(Effect.map((uuid) => `bmn_${uuid}`));
+      const writeBotJson = Effect.fn("BotService.writeBotJson")(
+        function* (file: string, bot: BotRecord) {
+          const json = yield* encodeBotRecord(bot);
+          yield* fs.writeFileString(`${file}.tmp`, json);
+          yield* fs.rename(`${file}.tmp`, file);
+        },
+        Effect.mapError((cause) => new BotError({ message: String(cause) })),
+      );
 
       const loadAllFromDisk = Effect.fn("BotService.loadAllFromDisk")(function* () {
         const entries = yield* fs
@@ -122,7 +159,17 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           if (!raw) continue;
           const decoded = yield* decodeBotRecord(raw).pipe(Effect.option);
           if (decoded._tag === "Some") {
-            bots.push(decoded.value);
+            const bot = {
+              ...decoded.value,
+              mentionToken: decoded.value.mentionToken ?? (yield* newMentionToken),
+              approvals: decoded.value.approvals.map((approval) =>
+                approval.status === "pending" && approval.dispatchId !== undefined
+                  ? { ...approval, status: "rejected" as const }
+                  : approval,
+              ),
+            };
+            if (!decoded.value.mentionToken) yield* writeBotJson(jsonPath, bot);
+            bots.push(bot);
           }
         }
         bots.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -155,8 +202,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           memoryLines.length > 0 ? `${memoryLines.join("\n")}\n` : "",
         );
 
-        const json = yield* encodeBotRecord(bot);
-        yield* fs.writeFileString(path.join(dir, "bot.json"), json);
+        yield* writeBotJson(path.join(dir, "bot.json"), bot);
       });
 
       const updateAndBroadcast = Effect.fn("BotService.updateAndBroadcast")(function* (
@@ -175,7 +221,10 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
       });
 
       const list: BotServiceShape["list"] = SubscriptionRef.get(stateRef).pipe(
-        Effect.map((bots) => ({ bots })),
+        Effect.map((bots) => {
+          const dispatches = collaboration.list();
+          return { bots, ...(dispatches.length === 0 ? {} : { dispatches }) };
+        }),
       );
 
       const subscribeList: BotServiceShape["subscribeList"] = () =>
@@ -210,6 +259,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
 
         const bot: BotRecord = {
           id,
+          mentionToken: existing?.mentionToken ?? (yield* newMentionToken),
           name: input.name,
           avatarColor: input.avatarColor ?? existing?.avatarColor ?? DEFAULT_AVATAR_COLOR,
           soul: input.soul,
@@ -251,29 +301,29 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           existing ? prev.map((item) => (item.id === bot.id ? bot : item)) : [...prev, bot],
         );
         return { bot };
-      });
+      }, stateLock.withPermit);
 
-      const setPaused: BotServiceShape["setPaused"] = Effect.fn("BotService.setPaused")(
-        function* (input) {
-          const current = yield* SubscriptionRef.get(stateRef);
-          const target = current.find((b) => b.id === input.id);
-          if (!target) {
-            return yield* new BotError({ message: `Bot not found: ${input.id}` });
-          }
-          const updated: BotRecord = {
-            ...target,
-            paused: input.paused,
-            updatedAt: yield* nowIso(),
-          };
-          yield* persistBot(updated).pipe(
-            Effect.mapError((cause) => new BotError({ message: String(cause) })),
-          );
-          yield* updateAndBroadcast((prev) =>
-            prev.map((item) => (item.id === updated.id ? updated : item)),
-          );
-          return { bot: updated };
-        },
-      );
+      const setPaused: BotServiceShape["setPaused"] = Effect.fn("BotService.setPaused")(function* (
+        input,
+      ) {
+        const current = yield* SubscriptionRef.get(stateRef);
+        const target = current.find((b) => b.id === input.id);
+        if (!target) {
+          return yield* new BotError({ message: `Bot not found: ${input.id}` });
+        }
+        const updated: BotRecord = {
+          ...target,
+          paused: input.paused,
+          updatedAt: yield* nowIso(),
+        };
+        yield* persistBot(updated).pipe(
+          Effect.mapError((cause) => new BotError({ message: String(cause) })),
+        );
+        yield* updateAndBroadcast((prev) =>
+          prev.map((item) => (item.id === updated.id ? updated : item)),
+        );
+        return { bot: updated };
+      }, stateLock.withPermit);
 
       const remove: BotServiceShape["remove"] = Effect.fn("BotService.remove")(function* (input) {
         return yield* stateLock.withPermit(
@@ -294,45 +344,51 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
 
       const decideApproval: BotServiceShape["decideApproval"] = Effect.fn(
         "BotService.decideApproval",
-      )(function* (input) {
-        const current = yield* SubscriptionRef.get(stateRef);
-        const target = current.find((b) => b.id === input.botId);
-        if (!target) {
-          return yield* new BotError({ message: `Bot not found: ${input.botId}` });
-        }
-        const approval = target.approvals.find((a) => a.id === input.approvalId);
-        if (!approval) {
-          return yield* new BotError({
-            message: `Approval request not found: ${input.approvalId}`,
-          });
-        }
-        if (approval.status !== "pending") {
-          return yield* new BotError({
-            message: `Approval request already resolved as ${approval.status}`,
-          });
-        }
-        const now = yield* nowIso();
-        const nextApprovals: BotApprovalRequest[] = target.approvals.map((a) =>
-          a.id === input.approvalId ? { ...a, status: input.decision, resolvedAt: now } : a,
-        );
-        const updated: BotRecord = {
-          ...target,
-          approvals: nextApprovals,
-          updatedAt: now,
-        };
-        yield* persistBot(updated).pipe(
-          Effect.mapError((cause) => new BotError({ message: String(cause) })),
-        );
-        yield* updateAndBroadcast((prev) =>
-          prev.map((item) => (item.id === updated.id ? updated : item)),
-        );
-        const waiter = approvalWaiters.get(input.approvalId);
-        if (waiter) {
-          approvalWaiters.delete(input.approvalId);
-          yield* waiter(input.decision).pipe(Effect.ignore);
-        }
-        return { bot: updated };
-      });
+      )(
+        function* (input) {
+          const current = yield* SubscriptionRef.get(stateRef);
+          const target = current.find((b) => b.id === input.botId);
+          if (!target) {
+            return yield* new BotError({ message: `Bot not found: ${input.botId}` });
+          }
+          const approval = target.approvals.find((a) => a.id === input.approvalId);
+          if (!approval) {
+            return yield* new BotError({
+              message: `Approval request not found: ${input.approvalId}`,
+            });
+          }
+          if (approval.status !== "pending") {
+            return yield* new BotError({
+              message: `Approval request already resolved as ${approval.status}`,
+            });
+          }
+          const now = yield* nowIso();
+          const nextApprovals: BotApprovalRequest[] = target.approvals.map((a) =>
+            a.id === input.approvalId ? { ...a, status: input.decision, resolvedAt: now } : a,
+          );
+          const updated: BotRecord = {
+            ...target,
+            approvals: nextApprovals,
+            updatedAt: now,
+          };
+          yield* persistBot(updated).pipe(
+            Effect.mapError((cause) => new BotError({ message: String(cause) })),
+          );
+          yield* updateAndBroadcast((prev) =>
+            prev.map((item) => (item.id === updated.id ? updated : item)),
+          );
+          return { bot: updated };
+        },
+        stateLock.withPermit,
+        (effect, input) =>
+          effect.pipe(
+            Effect.tap(() => {
+              const waiter = approvalWaiters.get(input.approvalId);
+              approvalWaiters.delete(input.approvalId);
+              return waiter?.(input.decision) ?? Effect.void;
+            }),
+          ),
+      );
 
       const undoMemory: BotServiceShape["undoMemory"] = Effect.fn("BotService.undoMemory")(
         function* (input) {
@@ -365,6 +421,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           );
           return { bot: updated };
         },
+        stateLock.withPermit,
       );
 
       const requestApproval: BotServiceShape["requestApproval"] = Effect.fn(
@@ -386,6 +443,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           status: "pending",
           requestedBy: input.requestedBy,
           createdAt: now,
+          ...(input.dispatchId === undefined ? {} : { dispatchId: input.dispatchId }),
         };
         const updated: BotRecord = {
           ...target,
@@ -399,7 +457,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           prev.map((item) => (item.id === updated.id ? updated : item)),
         );
         return approval;
-      });
+      }, stateLock.withPermit);
 
       const recordMessage: BotServiceShape["recordMessage"] = Effect.fn("BotService.recordMessage")(
         function* (input) {
@@ -413,7 +471,9 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               const now = yield* nowIso();
               const messageId = input.messageId ?? `msg_${yield* random.uuidV4()}`;
               const existingIdx = target.messages.findIndex((m) => m.id === messageId);
+              const dispatchId = input.dispatchId ?? target.messages[existingIdx]?.dispatchId;
               const entry: BotChatMessage = {
+                ...(dispatchId === undefined ? {} : { dispatchId }),
                 id: messageId,
                 role: input.role,
                 sender: input.sender,
@@ -450,9 +510,80 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         approvalId,
         handler,
       ) =>
+        stateLock.withPermit(
+          Effect.gen(function* () {
+            const bots = yield* SubscriptionRef.get(stateRef);
+            const approval = bots
+              .flatMap((bot) => bot.approvals)
+              .find((candidate) => candidate.id === approvalId);
+            if (!approval || approval.status === "pending") {
+              approvalWaiters.set(approvalId, handler);
+              return;
+            }
+            yield* handler(approval.status);
+          }),
+        );
+
+      const unregisterApprovalWaiter: BotServiceShape["unregisterApprovalWaiter"] = (approvalId) =>
         Effect.sync(() => {
-          approvalWaiters.set(approvalId, handler);
+          approvalWaiters.delete(approvalId);
         });
+
+      const resolveMentions: BotServiceShape["resolveMentions"] = Effect.fn(
+        "BotService.resolveMentions",
+      )(function* (mentions) {
+        const bots = yield* SubscriptionRef.get(stateRef);
+        const ids = new Set<BotId>();
+        for (const mention of mentions) {
+          if (!bots.some((bot) => bot.id === mention.botId && bot.mentionToken === mention.token)) {
+            return yield* new BotError({
+              message:
+                "A Bot mention has expired or belongs to another environment. Select the Bot again.",
+            });
+          }
+          ids.add(mention.botId);
+        }
+        return [...ids];
+      });
+
+      const collaboration = yield* makeBotDispatch({
+        fs,
+        file: path.join(botsRootDir, "dispatches.json"),
+        scope,
+        now: nowIso,
+        uuid: () => random.uuidV4(),
+        bots: () => SubscriptionRef.get(stateRef),
+        resumeBot: (id) => setPaused({ id, paused: false }),
+        notify: PubSub.publish(changesPubSub, undefined),
+        run: Effect.fn("BotService.runDispatchedTurn")(function* (input) {
+          if (!registeredExecutor || !input.dispatch) {
+            return yield* new BotError({ message: "The Bot runner is unavailable." });
+          }
+          const dispatchId = input.dispatch.card.id;
+          yield* recordMessage({
+            botId: input.bot.id,
+            role: "user",
+            sender: input.sender,
+            text: input.userText,
+            dispatchId,
+          });
+          yield* recordMessage({
+            botId: input.bot.id,
+            messageId: input.replyMessageId,
+            role: "bot",
+            sender: input.bot.name,
+            text: "",
+            dispatchId,
+          });
+          yield* registeredExecutor(input);
+          const { bots } = yield* list;
+          const reply = bots
+            .find((bot) => bot.id === input.bot.id)
+            ?.messages.find((message) => message.id === input.replyMessageId)?.text;
+          if (!reply?.trim()) return yield* new BotError({ message: "The Bot returned no reply." });
+          return reply;
+        }),
+      });
 
       const sendMessage: BotServiceShape["sendMessage"] = Effect.fn("BotService.sendMessage")(
         function* (input) {
@@ -461,7 +592,10 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           if (!target) {
             return yield* new BotError({ message: `Bot not found: ${input.botId}` });
           }
-          const sender = input.sender ?? "我 (主人)";
+          const sender = input.sender ?? BOT_OWNER_SENDER;
+          const isOwner = sender === BOT_OWNER_SENDER;
+          const mentionedBots =
+            isOwner && input.mentions?.length ? yield* resolveMentions(input.mentions) : [];
           const userMsgId = `msg_${yield* random.uuidV4()}`;
           yield* recordMessage({
             botId: target.id,
@@ -471,7 +605,6 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
             text: input.text,
           });
 
-          const isOwner = sender === "我 (主人)";
           if (target.paused) {
             const updated = yield* recordMessage({
               botId: target.id,
@@ -522,11 +655,26 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
 
           const refreshedList = yield* SubscriptionRef.get(stateRef);
           const refreshedTarget = refreshedList.find((b) => b.id === target.id) ?? target;
+          const context = makeBotContextPack({
+            source: { kind: "bot", botId: target.id, messageId: userMsgId },
+            title: target.name,
+            messages: target.messages.filter((message) => message.dispatchId === undefined),
+          });
+          const results = mentionedBots.length
+            ? yield* collaboration.dispatch({
+                context,
+                request: input.text,
+                botIds: mentionedBots,
+                sender,
+                key: userMsgId,
+              })
+            : [];
           yield* registeredExecutor({
             bot: refreshedTarget,
-            userText: input.text,
+            userText: input.text + formatBotDispatchResults(results),
             sender,
             replyMessageId,
+            ...(isOwner ? { context } : {}),
           });
 
           const finalList = yield* SubscriptionRef.get(stateRef);
@@ -570,6 +718,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           );
           return { bot: updated };
         },
+        stateLock.withPermit,
       );
 
       return {
@@ -582,10 +731,14 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         decideApproval,
         undoMemory,
         sendMessage,
+        dispatch: collaboration.dispatch,
+        resolveMentions,
+        dispatchAction: collaboration.action,
         addKnowledge,
         recordMessage,
         registerTurnExecutor,
         registerApprovalWaiter,
+        unregisterApprovalWaiter,
       } satisfies BotServiceShape;
     }),
   );

@@ -129,6 +129,7 @@ import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
+import { formatBotMention } from "../bots/botMentions";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
 import {
   type QueuedAttachmentContextBinding,
@@ -2227,6 +2228,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
         setComposerHighlightedItemId(null);
       }
+      return;
+    }
+    if (item.type === "bot") {
+      if (trigger.kind !== "path") return;
+      const replacement = `${formatBotMention(item)} `;
+      const end = extendReplacementRangeForTrailingSpace(
+        snapshot.value,
+        trigger.rangeEnd,
+        replacement,
+      );
+      if (
+        applyPromptReplacement(trigger.rangeStart, end, replacement, {
+          expectedText: snapshot.value.slice(trigger.rangeStart, end),
+        })
+      )
+        setComposerHighlightedItemId(null);
       return;
     }
     if (item.type === "thread") {

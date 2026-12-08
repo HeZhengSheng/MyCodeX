@@ -453,17 +453,19 @@ export function projectComposerContextForProvider(input: {
   }
   const body = expandAssistantCitationsForProvider(
     replaceComposerContextReferences(input.text, (occurrence) =>
-      formatComposerContextProviderMarker(
-        recordsById.get(occurrence.contextId)?.kind ?? occurrence.kind,
-        occurrence.label,
-        occurrence.contextId,
-      ),
+      occurrence.kind === "bot"
+        ? occurrence.label
+        : formatComposerContextProviderMarker(
+            recordsById.get(occurrence.contextId)?.kind ?? occurrence.kind,
+            occurrence.label,
+            occurrence.contextId,
+          ),
     ),
   );
   const seen = new Set<ComposerContextId>();
   const entries: string[] = [];
   for (const occurrence of occurrences) {
-    if (seen.has(occurrence.contextId)) continue;
+    if (occurrence.kind === "bot" || seen.has(occurrence.contextId)) continue;
     seen.add(occurrence.contextId);
     const record = recordsById.get(occurrence.contextId);
     const entry = formatEnvelopeEntry(

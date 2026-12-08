@@ -49,6 +49,7 @@ import {
   rankPullRequestMatches,
 } from "../pullRequest/pullRequestList.logic";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
+import { matchBotMentions, useBotDirectory } from "../bots/botMentions";
 import { matchComposerModelItems } from "./composerModelMentions";
 import type { ModelEsque } from "./providerIconUtils";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -212,10 +213,21 @@ export function useComposerMenuItems({
       ? []
       : composerPullRequestsFromLinks(threadPullRequests ?? [], pullRequestProjectId);
 
+  const { bots } = useBotDirectory(environmentId);
   const items = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
       return [
+        ...(questionAttachmentTarget === null
+          ? matchBotMentions(bots, composerTrigger.query).map((bot) => ({
+              id: `bot:${bot.id}`,
+              type: "bot" as const,
+              mentionToken: bot.mentionToken,
+              name: bot.name,
+              label: `@${bot.name}`,
+              description: bot.paused ? gt("已暂停") : gt("Bot"),
+            }))
+          : []),
         ...matchComposerThreadItems(
           {
             shells: environmentThreadShells,

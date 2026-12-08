@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   HttpClient,
+  type HttpClientError,
   HttpClientRequest,
   HttpRouter,
   HttpServerRequest,
@@ -25,8 +26,13 @@ const JsonRpcRequestSchema = Schema.Struct({
 
 const decodeJsonRpc = Schema.decodeUnknownOption(JsonRpcRequestSchema);
 const encodeUnknownJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const readUnknownJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
-function filterToolsListResult(body: unknown): unknown {
+function filterToolsListResult(
+  body: unknown,
+  annotatedOnly: boolean,
+  readOnlyTools: Set<string>,
+): unknown {
   if (!body || typeof body !== "object") return body;
   const record = body as Record<string, unknown>;
   const result = record["result"];
@@ -35,9 +41,21 @@ function filterToolsListResult(body: unknown): unknown {
   const tools = resRecord["tools"];
   if (!Array.isArray(tools)) return body;
   const filtered = tools.filter((tool) => {
-    if (!tool || typeof tool !== "object") return true;
-    const name = (tool as Record<string, unknown>)["name"];
-    return typeof name !== "string" || !isWriteToolName(name);
+    if (!tool || typeof tool !== "object") return !annotatedOnly;
+    const record = tool as Record<string, unknown>;
+    const name = record["name"];
+    const annotations = record["annotations"];
+    if (typeof name !== "string") return !annotatedOnly;
+    if (isWriteToolName(name)) return false;
+    if (
+      typeof annotations === "object" &&
+      annotations !== null &&
+      (annotations as Record<string, unknown>)["readOnlyHint"] === true
+    ) {
+      readOnlyTools.add(name);
+      return true;
+    }
+    return !annotatedOnly;
   });
   return {
     ...record,
@@ -70,14 +88,6 @@ export const handleBotMcpRelayPost = Effect.fn("BotToolRelayHttp.handlePost")(fu
   const botService = yield* BotService;
   const httpClient = yield* HttpClient.HttpClient;
 
-  const target = yield* relay.resolveHttpTarget(token);
-  if (!target || !target.grant.upstreamUrl) {
-    return yield* HttpServerResponse.json(
-      { error: "Invalid grant or missing upstream MCP URL." },
-      { status: 403 },
-    );
-  }
-
   const rawBody = yield* request.json.pipe(Effect.orElseSucceed(() => null));
   const rpcOpt = decodeJsonRpc(rawBody);
   if (rpcOpt._tag === "None") {
@@ -87,19 +97,104 @@ export const handleBotMcpRelayPost = Effect.fn("BotToolRelayHttp.handlePost")(fu
     );
   }
   const rpc = rpcOpt.value;
+  const localTools = yield* relay.localTools(token);
+  if (localTools) {
+    const envelope = { jsonrpc: "2.0", id: rpc.id ?? null };
+    switch (rpc.method) {
+      case "initialize":
+        return yield* HttpServerResponse.json({
+          ...envelope,
+          result: {
+            protocolVersion: rpc.params?.["protocolVersion"] ?? "2024-11-05",
+            capabilities: { tools: {} },
+            serverInfo: { name: "mx-bot-collaboration", version: "1" },
+          },
+        });
+      case "notifications/initialized":
+        return HttpServerResponse.empty({ status: 202 });
+      case "ping":
+        return yield* HttpServerResponse.json({ ...envelope, result: {} });
+      case "tools/list":
+        return yield* HttpServerResponse.json({
+          ...envelope,
+          result: { tools: localTools.definitions },
+        });
+      case "tools/call": {
+        const name = typeof rpc.params?.["name"] === "string" ? rpc.params["name"] : "";
+        const result = yield* localTools
+          .call(name, rpc.params?.["arguments"] ?? {})
+          .pipe(Effect.result);
+        const message =
+          result._tag === "Success"
+            ? yield* encodeUnknownJson(result.success).pipe(Effect.orElseSucceed(() => "{}"))
+            : result.failure.message;
+        return yield* HttpServerResponse.json({
+          ...envelope,
+          result: {
+            content: [{ type: "text", text: message }],
+            isError: result._tag === "Failure",
+          },
+        });
+      }
+      default:
+        return yield* HttpServerResponse.json({
+          ...envelope,
+          error: { code: -32601, message: "Unknown method." },
+        });
+    }
+  }
 
-  const forwardToUpstream = (extraHeaders: Readonly<Record<string, string>>) =>
-    HttpClientRequest.post(target.grant.upstreamUrl!).pipe(
-      HttpClientRequest.setHeaders({
-        "content-type": "application/json",
-        ...extraHeaders,
-      }),
-      HttpClientRequest.bodyJsonUnsafe(rawBody),
-      httpClient.execute,
-      Effect.flatMap((res) => res.json),
-      Effect.timeout("60 seconds"),
-      Effect.result,
+  const target = yield* relay.resolveHttpTarget(token);
+  if (!target || (!target.grant.upstreamUrl && !target.grant.forward)) {
+    return yield* HttpServerResponse.json(
+      { error: "Invalid grant or missing upstream MCP URL." },
+      { status: 403 },
     );
+  }
+
+  const { upstreamUrl, forward, upstreamHeaders, upstreamSession } = target.grant;
+  const forwardToUpstream = forward
+    ? forward(rawBody).pipe(Effect.result)
+    : HttpClientRequest.post(upstreamUrl!).pipe(
+        HttpClientRequest.setHeaders({
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          ...upstreamHeaders,
+          ...(upstreamSession.id ? { "mcp-session-id": upstreamSession.id } : {}),
+          ...(upstreamSession.protocol ? { "mcp-protocol-version": upstreamSession.protocol } : {}),
+        }),
+        HttpClientRequest.bodyJsonUnsafe(rawBody),
+        httpClient.execute,
+        Effect.flatMap((res): Effect.Effect<unknown, HttpClientError.HttpClientError> => {
+          const id = res.headers["mcp-session-id"];
+          if (id) upstreamSession.id = id;
+          if (res.status === 202 || res.status === 204) return Effect.undefined;
+          if (!res.headers["content-type"]?.includes("text/event-stream")) return res.json;
+          return res.text.pipe(
+            Effect.map((body) => {
+              for (const line of body.split(/\r?\n/)) {
+                if (!line.startsWith("data:")) continue;
+                const decoded = readUnknownJson(line.slice(5).trim());
+                if (
+                  decoded._tag === "Some" &&
+                  typeof decoded.value === "object" &&
+                  decoded.value !== null &&
+                  "id" in decoded.value &&
+                  decoded.value.id === rpc.id
+                )
+                  return decoded.value;
+              }
+              return {
+                jsonrpc: "2.0",
+                id: rpc.id ?? null,
+                error: { code: -32000, message: "Missing MCP response." },
+              };
+            }),
+          );
+        }),
+        Effect.timeout("60 seconds"),
+        Effect.result,
+      );
 
   if (rpc.method === "tools/call") {
     const toolName = typeof rpc.params?.["name"] === "string" ? rpc.params["name"] : "unknown_tool";
@@ -126,8 +221,19 @@ export const handleBotMcpRelayPost = Effect.fn("BotToolRelayHttp.handlePost")(fu
         );
         const outcome = yield* Deferred.await(waitApproval).pipe(
           Effect.timeoutOption(APPROVAL_WAIT_TIMEOUT_MS),
+          Effect.ensuring(botService.unregisterApprovalWaiter(decision.approvalId)),
         );
-        if (outcome._tag === "None" || outcome.value !== "approved") {
+        if (outcome._tag === "None") {
+          yield* botService
+            .decideApproval({
+              botId: target.grant.botId,
+              approvalId: decision.approvalId,
+              decision: "rejected",
+            })
+            .pipe(Effect.ignore);
+        }
+        const stillAuthorized = yield* relay.resolveHttpTarget(token);
+        if (!stillAuthorized || outcome._tag === "None" || outcome.value !== "approved") {
           return yield* HttpServerResponse.json(
             {
               jsonrpc: "2.0",
@@ -156,7 +262,7 @@ export const handleBotMcpRelayPost = Effect.fn("BotToolRelayHttp.handlePost")(fu
     }
   }
 
-  const upstream = yield* forwardToUpstream(target.grant.upstreamHeaders);
+  const upstream = yield* forwardToUpstream;
   if (upstream._tag === "Failure") {
     return yield* HttpServerResponse.json(
       {
@@ -168,10 +274,32 @@ export const handleBotMcpRelayPost = Effect.fn("BotToolRelayHttp.handlePost")(fu
     );
   }
 
-  const finalBody =
-    rpc.method === "tools/list" && target.policy.readOnlyOnly
-      ? filterToolsListResult(upstream.success)
-      : upstream.success;
+  if (upstream.success === undefined) return HttpServerResponse.empty({ status: 202 });
+  if (
+    rpc.method === "initialize" &&
+    typeof upstream.success === "object" &&
+    upstream.success !== null &&
+    "result" in upstream.success
+  ) {
+    const result = upstream.success.result;
+    if (
+      result &&
+      typeof result === "object" &&
+      "protocolVersion" in result &&
+      typeof result.protocolVersion === "string"
+    )
+      upstreamSession.protocol = result.protocolVersion;
+  }
+  const finalBody = (() => {
+    if (rpc.method !== "tools/list") return upstream.success;
+    const properties = target.grant.readOnlyTools;
+    const filtered = filterToolsListResult(
+      upstream.success,
+      target.grant.dispatchId !== undefined,
+      properties,
+    );
+    return target.policy.readOnlyOnly ? filtered : upstream.success;
+  })();
 
   return yield* HttpServerResponse.json(finalBody, { status: 200 });
 });

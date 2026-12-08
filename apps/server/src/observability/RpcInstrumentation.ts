@@ -136,6 +136,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botsDecideApproval]: "bots",
   [WS_METHODS.botsUndoMemory]: "bots",
   [WS_METHODS.botsSendMessage]: "bots",
+  [WS_METHODS.botsDispatchAction]: "bots",
   [WS_METHODS.botsAddKnowledge]: "bots",
   [WS_METHODS.imGetChannels]: "im",
   [WS_METHODS.imUpsertFeishu]: "im",

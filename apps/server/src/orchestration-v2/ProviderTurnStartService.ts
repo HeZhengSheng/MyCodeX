@@ -1,6 +1,9 @@
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { BOT_OWNER_SENDER, BotService } from "../bots/BotService.ts";
+import { formatBotDispatchResults } from "../bots/BotDispatch.ts";
+import { canDispatchProjectMentions, projectBotContext } from "../bots/ProjectBotCollaboration.ts";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
   CommandId,
@@ -424,6 +427,7 @@ export const layer: Layer.Layer<
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const projects = yield* ProjectService.ProjectService;
+    const bots = Option.getOrUndefined(yield* Effect.serviceOption(BotService));
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -2725,7 +2729,30 @@ export const layer: Layer.Layer<
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
+      const prepareCollaboration =
+        !slashCommand && bots && canDispatchProjectMentions(message)
+          ? projectBotContext({ threadId, messageId: message.id, projectionStore, projects }).pipe(
+              Effect.flatMap(({ request, context }) =>
+                bots.resolveMentions(message.context?.botMentions ?? []).pipe(
+                  Effect.flatMap((botIds) =>
+                    bots.dispatch({
+                      context,
+                      request,
+                      botIds,
+                      sender: BOT_OWNER_SENDER,
+                      key: `project:${threadId}:${message.id}`,
+                    }),
+                  ),
+                ),
+              ),
+              Effect.map(formatBotDispatchResults),
+              Effect.catch((error) =>
+                Effect.succeed(`\n\nBot collaboration could not start: ${error.message}`),
+              ),
+            )
+          : undefined;
       return runExecution.startRootRun({
+        ...(prepareCollaboration === undefined ? {} : { prepareCollaboration }),
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
         providerSessionId,

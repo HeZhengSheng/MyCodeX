@@ -1,3 +1,4 @@
+import { selectedBotMentions, useBotDirectory } from "../bots/botMentions";
 import { applyThreadToolOverrides, withThreadToolOverride } from "@t3tools/shared/agentTools";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Equal from "effect/Equal";
@@ -392,6 +393,7 @@ export function useComposerSend(input: ComposerSendInput) {
     linkCheckoutPullRequest,
   } = input;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
+  const { bots } = useBotDirectory(environmentId);
   const handleNewThread = useNewThreadHandler();
   const navigate = useNavigate();
   const clientSettingsHydrated = useClientSettingsHydrated();
@@ -1053,6 +1055,11 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
     }
+    const botMentions = selectedBotMentions(messageTextForSend, bots);
+    if (botMentions.length > 8) {
+      setThreadError(threadIdForSend, m(msg("一条消息最多可提及 8 个 Bot。")));
+      return;
+    }
     const {
       missingWorktreeBaseBranch,
       baseBranchForWorktree,
@@ -1073,7 +1080,7 @@ export function useComposerSend(input: ComposerSendInput) {
       resumeCompactionTokens,
       keepFullHistory,
       phase,
-      dispatchMode,
+      dispatchMode: botMentions.length > 0 ? "queue" : dispatchMode,
       freshContext: freshArm !== undefined,
     });
     if (missingWorktreeBaseBranch) {
@@ -1138,6 +1145,7 @@ export function useComposerSend(input: ComposerSendInput) {
         previewAnnotations: composerPreviewAnnotationsSnapshot,
         threadContexts: composerThreadContextsSnapshot,
         environmentContexts: composerEnvironmentContextsSnapshot,
+        botMentions,
         replyTo,
         attachments: composerAttachmentsSnapshot.map((attachment, index) => ({
           attachment,

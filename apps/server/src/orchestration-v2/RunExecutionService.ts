@@ -641,6 +641,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   /** Waits for a baseline started with `forkBaseline`; without it the run captures one itself. */
   readonly baseline?: Effect.Effect<void>;
   readonly providerTurnOrdinal: number;
+  readonly prepareCollaboration?: Effect.Effect<string>;
   readonly nativeThreadHasTurns?: boolean;
   readonly resume?: boolean;
   readonly loadInheritedBackgroundTurnItems?: () => Effect.Effect<
@@ -2235,6 +2236,15 @@ export const layer: Layer.Layer<
           mcpAppModelContext,
           input.run.threadId,
         );
+        let collaborationContext = "";
+        if (!input.resume && input.prepareCollaboration !== undefined) {
+          const current =
+            input.shouldStartProviderTurn === undefined ||
+            (yield* input.shouldStartProviderTurn().pipe(Effect.orElseSucceed(() => false)));
+          if (current) {
+            collaborationContext = yield* input.prepareCollaboration;
+          }
+        }
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,
@@ -2252,7 +2262,10 @@ export const layer: Layer.Layer<
           attemptId: input.attemptId,
           rootNodeId: input.rootNode.id,
           providerThread: input.providerThread,
-          message: input.message,
+          message:
+            collaborationContext === ""
+              ? input.message
+              : { ...input.message, text: input.message.text + collaborationContext },
           modelSelection: input.modelSelection,
           runtimePolicy: input.runtimePolicy,
           ...(appContext.length === 0 ? {} : { appContext }),

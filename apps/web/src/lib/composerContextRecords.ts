@@ -548,6 +548,7 @@ export function buildMessageContext(input: {
   terminalContexts: ReadonlyArray<TerminalContextDraft>;
   reviewComments: ReadonlyArray<ReviewCommentContext>;
   previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
+  botMentions?: OrchestrationMessageContext["botMentions"];
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
   replyTo?: ResponseContextRecord | null;
@@ -571,7 +572,13 @@ export function buildMessageContext(input: {
     ),
     ...(input.attachments ?? []).map(attachmentContextRecord),
   ];
-  return records.length === 0 ? undefined : { version: 1, records };
+  return records.length === 0 && !input.botMentions?.length
+    ? undefined
+    : {
+        version: 1,
+        records,
+        ...(input.botMentions?.length ? { botMentions: input.botMentions } : {}),
+      };
 }
 
 export function asKnownContextRecord(

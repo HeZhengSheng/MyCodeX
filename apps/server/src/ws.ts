@@ -2419,6 +2419,7 @@ export const layerWsRpc = (
         [WS_METHODS.botsDecideApproval]: (input) => botService.decideApproval(input),
         [WS_METHODS.botsUndoMemory]: (input) => botService.undoMemory(input),
         [WS_METHODS.botsSendMessage]: (input) => botService.sendMessage(input),
+        [WS_METHODS.botsDispatchAction]: (input) => botService.dispatchAction(input),
         [WS_METHODS.botsAddKnowledge]: (input) => botService.addKnowledge(input),
         [WS_METHODS.imGetChannels]: (_input) => imChannelService.getChannels,
         [WS_METHODS.imUpsertFeishu]: (input) => imChannelService.upsertFeishu(input),

@@ -1,14 +1,11 @@
-import { useAtomValue } from "@effect/atom-react";
 import type {
   BotApprovalId,
   BotId,
   BotMemoryId,
   BotPermissionMode,
-  BotRecord,
   EnvironmentId,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { AsyncResult } from "effect/reactivity";
 import { T, useGT, Var } from "gt-react";
 import {
   BotIcon,
@@ -28,7 +25,6 @@ import {
 } from "lucide-react";
 import { type ChangeEvent, useRef, useState } from "react";
 
-import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -41,9 +37,9 @@ import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 
-const workspaceBotsAtom = environmentAtomList("web-workspace-bots", (environmentId) =>
-  serverEnvironment.botsLive({ environmentId, input: {} }),
-);
+import { BotDispatchCards } from "./BotDispatchCards";
+import { BotPromptEditor } from "./BotPromptEditor";
+import { botMentionsAsText, selectedBotMentions, useBotDirectory } from "./botMentions";
 
 function formatMessageTime(iso: string): string {
   const date = new Date(iso);
@@ -51,11 +47,17 @@ function formatMessageTime(iso: string): string {
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
-export function BotWorkspacePanel({ botId }: { readonly botId: BotId }) {
+export function BotWorkspacePanel({
+  botId,
+  environmentId,
+}: {
+  readonly botId: BotId;
+  readonly environmentId?: EnvironmentId | undefined;
+}) {
   const gt = useGT();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const connectedIds: EnvironmentId[] = primaryEnvironmentId ? [primaryEnvironmentId] : [];
-  const queries = useAtomValue(workspaceBotsAtom(environmentIdsKey(connectedIds)));
+  const localEnvironmentId = usePrimaryEnvironmentId();
+  const primaryEnvironmentId = environmentId ?? localEnvironmentId;
+  const { bots } = useBotDirectory(primaryEnvironmentId);
 
   const sendMessage = useAtomCommand(serverEnvironment.sendBotMessage);
   const decideApproval = useAtomCommand(serverEnvironment.decideBotApproval);
@@ -68,12 +70,10 @@ export function BotWorkspacePanel({ botId }: { readonly botId: BotId }) {
   const [rightTab, setRightTab] = useState<0 | 1 | 2>(0);
   const [composerText, setComposerText] = useState("");
   const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
   const [docName, setDocName] = useState("");
   const [docContent, setDocContent] = useState("");
 
-  const bots: ReadonlyArray<BotRecord> = queries.flatMap(
-    (q) => AsyncResult.getOrElse(q, () => ({ bots: [] as ReadonlyArray<BotRecord> })).bots,
-  );
   const bot = bots.find((b) => b.id === botId);
 
   if (!primaryEnvironmentId || !bot) {
@@ -105,14 +105,21 @@ export function BotWorkspacePanel({ botId }: { readonly botId: BotId }) {
   const pendingApprovals = bot.approvals.filter((a) => a.status === "pending");
 
   const handleSend = async () => {
-    const text = composerText.trim();
-    if (!text || sending) return;
-    setComposerText("");
+    const text = botMentionsAsText(composerText).trim();
+    if (!text || sending || bot.paused) return;
+    const mentions = selectedBotMentions(composerText, bots);
+    if (mentions.length > 8) {
+      setSendError(gt("一条消息最多可提及 8 个 Bot。"));
+      return;
+    }
+    setSendError(null);
     setSending(true);
-    await sendMessage({
+    const result = await sendMessage({
       environmentId: primaryEnvironmentId,
-      input: { botId: bot.id, text },
+      input: { botId: bot.id, text, ...(mentions.length ? { mentions } : {}) },
     });
+    if (result._tag === "Success") setComposerText("");
+    else setSendError(gt("发送失败，请检查连接后重试。"));
     setSending(false);
   };
 
@@ -290,6 +297,14 @@ export function BotWorkspacePanel({ botId }: { readonly botId: BotId }) {
                     />
                   )}
                 </div>
+                {isUser && (
+                  <BotDispatchCards
+                    environmentId={primaryEnvironmentId}
+                    sourceKind="bot"
+                    messageId={msg.id}
+                    sourceId={bot.id}
+                  />
+                )}
               </div>
             );
           })}
@@ -339,28 +354,28 @@ export function BotWorkspacePanel({ botId }: { readonly botId: BotId }) {
 
         <div className="border-t border-border bg-card/40 p-4">
           <div className="mx-auto flex max-w-3xl items-end gap-2">
-            <Textarea
-              rows={2}
-              className="flex-1"
-              placeholder={gt(`给 ${bot.name} 发送任务或提问（Enter 发送，Shift+Enter 换行）...`)}
+            <BotPromptEditor
+              botId={bot.id}
+              bots={bots}
               value={composerText}
-              onChange={(e) => setComposerText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void handleSend();
-                }
-              }}
+              onChange={setComposerText}
+              onSend={() => void handleSend()}
+              disabled={sending || bot.paused}
             />
             <Button
               size="sm"
               onClick={() => void handleSend()}
-              disabled={!composerText.trim() || sending}
+              disabled={!composerText.trim() || sending || bot.paused}
             >
               <SendHorizontalIcon className="size-3.5" />
               {sending ? <T>执行中…</T> : <T>发送</T>}
             </Button>
           </div>
+          {sendError && (
+            <p role="alert" className="mt-2 text-xs text-destructive">
+              {sendError}
+            </p>
+          )}
         </div>
       </div>
 

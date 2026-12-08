@@ -145,6 +145,7 @@ import {
 } from "./assets.ts";
 import {
   BotDecideApprovalInput,
+  BotDispatchActionInput,
   BotDeleteInput,
   BotDeleteResult,
   BotError,
@@ -714,6 +715,7 @@ export const WS_METHODS = {
   botsDecideApproval: "bots.decideApproval",
   botsUndoMemory: "bots.undoMemory",
   botsSendMessage: "bots.sendMessage",
+  botsDispatchAction: "bots.dispatchAction",
   botsAddKnowledge: "bots.addKnowledge",
 
   imGetChannels: "im.getChannels",
@@ -2619,6 +2621,12 @@ const WsBotsSendMessageRpc = Rpc.make(WS_METHODS.botsSendMessage, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsDispatchActionRpc = Rpc.make(WS_METHODS.botsDispatchAction, {
+  payload: BotDispatchActionInput,
+  success: Schema.Struct({ accepted: Schema.Boolean }),
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsBotsAddKnowledgeRpc = Rpc.make(WS_METHODS.botsAddKnowledge, {
   payload: BotAddKnowledgeInput,
   success: BotMutationResult,
@@ -2971,6 +2979,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsDecideApprovalRpc,
   WsBotsUndoMemoryRpc,
   WsBotsSendMessageRpc,
+  WsBotsDispatchActionRpc,
   WsBotsAddKnowledgeRpc,
   WsImGetChannelsRpc,
   WsImUpsertFeishuRpc,
