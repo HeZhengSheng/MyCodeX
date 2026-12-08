@@ -1,9 +1,10 @@
-import { useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_SERVER_SETTINGS,
   type BotRecord,
   type EnvironmentId,
   type ProviderInstanceId,
+  type ServerProvider,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import { useGT, T, Var } from "gt-react";
 import { useState } from "react";
@@ -12,10 +13,6 @@ import { useEnvironmentSettings } from "../../hooks/useSettings";
 
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { NO_PROVIDER_MODEL_SELECTION, providerInstanceEntriesFor } from "../../providerInstances";
-import { useEnvironmentProviders } from "../../state/environments";
-import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
-import { useAtomCommand } from "../../state/use-atom-command";
-import { BotAvatar, BOT_MASCOT_IDS } from "../bots/BotAvatar";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { Button } from "../ui/button";
 import {
@@ -32,6 +29,15 @@ import { Label } from "../ui/label";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME } from "./settingsLayout";
+
+export interface BotEditorSubmitValue {
+  readonly id?: BotRecord["id"];
+  readonly name: string;
+  readonly soul: string;
+  readonly primaryModel: string;
+  readonly fallbackModel?: string;
+  readonly imChannels: ReadonlyArray<"feishu" | "wecom">;
+}
 
 function encodeModelRef(instanceId: ProviderInstanceId, model: string): string {
   return model ? `${instanceId}::${model}` : "";
@@ -84,16 +90,19 @@ export function formatBotModelDisplay(raw: string): string {
 export function BotEditorDialog({
   environmentId,
   initial,
+  providers,
+  settings,
   onClose,
+  onSave,
 }: {
   readonly environmentId: EnvironmentId;
   readonly initial?: BotRecord;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly settings: ServerSettings | null;
   readonly onClose: () => void;
+  readonly onSave: (value: BotEditorSubmitValue) => Promise<boolean>;
 }) {
   const gt = useGT();
-  const providers = useEnvironmentProviders().get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
-  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
-  const upsertBot = useAtomCommand(serverEnvironment.upsertBot);
   const unifiedSettings = useEnvironmentSettings(environmentId);
   const effectiveServerSettings = settings ?? DEFAULT_SERVER_SETTINGS;
   const entries = providerInstanceEntriesFor(providers, effectiveServerSettings, null);
@@ -102,7 +111,6 @@ export function BotEditorDialog({
   const initialFallback = decodeModelRef(initial?.fallbackModel, entries);
 
   const [name, setName] = useState(initial?.name ?? "");
-  const [avatar, setAvatar] = useState(initial?.avatar ?? "initials");
   const [soul, setSoul] = useState(initial?.soul ?? "");
   const [primaryInstanceId, setPrimaryInstanceId] = useState<ProviderInstanceId>(
     initialPrimary.instanceId,
@@ -151,22 +159,18 @@ export function BotEditorDialog({
       ...(useWecom ? (["wecom"] as const) : []),
     ];
 
-    const result = await upsertBot({
-      environmentId,
-      input: {
-        ...(initial ? { id: initial.id } : {}),
-        name: trimmedName,
-        avatar,
-        soul: soul.trim() || gt("协助团队处理日常研发、数据分析与知识答疑工作。"),
-        primaryModel: encodeModelRef(primaryInstanceId, primaryModel),
-        ...(enableFallback && fallbackModel.trim()
-          ? { fallbackModel: encodeModelRef(fallbackInstanceId, fallbackModel) }
-          : {}),
-        imChannels,
-      },
+    const saved = await onSave({
+      ...(initial ? { id: initial.id } : {}),
+      name: trimmedName,
+      soul: soul.trim() || gt("协助团队处理日常研发、数据分析与知识答疑工作。"),
+      primaryModel: encodeModelRef(primaryInstanceId, primaryModel),
+      ...(enableFallback && fallbackModel.trim()
+        ? { fallbackModel: encodeModelRef(fallbackInstanceId, fallbackModel) }
+        : {}),
+      imChannels,
     });
     setSaving(false);
-    if (result._tag === "Success") {
+    if (saved) {
       onClose();
     } else {
       setError(gt("保存失败，请检查本地环境连接后重试。"));
@@ -201,31 +205,6 @@ export function BotEditorDialog({
                 onChange={(e) => setName(e.target.value)}
               />
             </div>
-
-            <fieldset className="space-y-2">
-              <legend className="text-sm font-medium">
-                <T>Bot avatar</T>
-              </legend>
-              <div className="flex flex-wrap gap-1">
-                {["initials", ...BOT_MASCOT_IDS.map((id) => `mascot:${id}`)].map((choice) => (
-                  <Button
-                    key={choice}
-                    type="button"
-                    variant={choice === avatar ? "outline" : "ghost"}
-                    size="icon"
-                    aria-label={
-                      choice === "initials"
-                        ? gt("Name initial")
-                        : gt("Mascot {id}", { id: choice.slice(7) })
-                    }
-                    aria-pressed={choice === avatar}
-                    onClick={() => setAvatar(choice)}
-                  >
-                    <BotAvatar name={name} avatar={choice} avatarColor={initial?.avatarColor} />
-                  </Button>
-                ))}
-              </div>
-            </fieldset>
 
             <div className="space-y-2">
               <Label>

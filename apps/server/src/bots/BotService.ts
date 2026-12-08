@@ -219,13 +219,11 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               undoable: false,
             };
 
-        const avatar = input.avatar ?? existing?.avatar;
         const bot: BotRecord = {
           id,
           mentionToken: existing?.mentionToken ?? (yield* newMentionToken),
           name: input.name,
           avatarColor: input.avatarColor ?? existing?.avatarColor ?? DEFAULT_AVATAR_COLOR,
-          ...(avatar === undefined ? {} : { avatar }),
           soul: input.soul,
           primaryModel: input.primaryModel,
           ...(input.fallbackModel !== undefined ? { fallbackModel: input.fallbackModel } : {}),
