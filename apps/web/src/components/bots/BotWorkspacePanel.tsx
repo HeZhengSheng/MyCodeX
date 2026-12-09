@@ -4,17 +4,27 @@ import {
   type BotMemoryId,
   type BotRecord,
   type BotSession,
+  type ChatFileAttachment,
   type EnvironmentId,
+  getProviderAttachmentLimitError,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@t3tools/contracts";
+import {
+  clampFileAttachmentUploadBytes,
+  fileAttachmentTooLargeMessage,
+} from "@t3tools/client-runtime/state/attachments";
 import { Link } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import {
   BotIcon,
   CheckIcon,
   MessageSquarePlusIcon,
   PanelLeftIcon,
   PanelRightIcon,
+  PaperclipIcon,
   PauseIcon,
   PencilIcon,
   PlayIcon,
@@ -23,22 +33,59 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
-import { usePrimaryEnvironmentId } from "../../state/environments";
+import { useTheme } from "../../hooks/useTheme";
+import {
+  awaitAttachmentUploads,
+  getUploadedAttachments,
+  refreshExpiredAttachmentUploads,
+  releaseAttachmentUpload,
+  startAttachmentUpload,
+} from "../../lib/attachmentUploadQueue";
+import {
+  inheritComposerImageThumbnail,
+  prepareImageForAttachment,
+} from "../../lib/imageCompression";
+import { randomUUID } from "../../lib/utils";
+import { assetEnvironment } from "../../state/assets";
+import { useEnvironment, usePrimaryEnvironmentId } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
+import { readPreparedConnection } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import ChatMarkdown from "../ChatMarkdown";
+import { resolveFileAttachmentUrl } from "../ChatView.logic";
+import {
+  classifyComposerAttachmentFile,
+  clipboardHtmlImageContent,
+  composerFileAttachmentMimeType,
+  imagesToAttachBesidePastedText,
+  normalizeComposerImageFileMimeType,
+  shouldHandleComposerAttachmentPaste,
+} from "../chat/composerAttachmentFiles";
+import { ExpandedImageDialog } from "../chat/ExpandedImageDialog";
+import { expandedImageKey, type ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { BotEditorDialog, formatBotModelDisplay } from "../settings/BotEditorDialog";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarInset } from "../ui/sidebar";
 
 import { BotAvatar } from "./BotAvatar";
+import {
+  BotComposerAttachmentStrip,
+  BotFilePreviewDialog,
+  BotMessageAttachments,
+  type BotFilePreviewTarget,
+  type BotPreparingImage,
+  formatBotAttachmentPreviewText,
+} from "./BotChatAttachments";
 import { BotDetailsDrawer } from "./BotDetailsDrawer";
 import { BotDispatchCards } from "./BotDispatchCards";
 import { BotPromptEditor } from "./BotPromptEditor";
@@ -86,6 +133,18 @@ function focusRenameInput(input: HTMLInputElement | null) {
   input.select();
 }
 
+function extractClipboardFiles(clipboardData: DataTransfer): File[] {
+  const fromFiles = Array.from(clipboardData.files ?? []);
+  if (fromFiles.length > 0) return fromFiles;
+  const files: File[] = [];
+  for (const item of Array.from(clipboardData.items ?? [])) {
+    if (item.kind !== "file") continue;
+    const file = item.getAsFile();
+    if (file) files.push(file);
+  }
+  return files;
+}
+
 export function BotWorkspacePanel({
   botId,
   environmentId,
@@ -96,8 +155,11 @@ export function BotWorkspacePanel({
   readonly initialSessionId?: BotSessionId | undefined;
 }) {
   const gt = useGT();
+  const messages = useMessages();
+  const { resolvedTheme } = useTheme();
   const localEnvironmentId = usePrimaryEnvironmentId();
   const primaryEnvironmentId = environmentId ?? localEnvironmentId;
+  const activeEnvironment = useEnvironment(primaryEnvironmentId);
   const { bots, dispatches } = useBotDirectory(primaryEnvironmentId);
 
   const sendMessage = useAtomCommand(serverEnvironment.sendBotMessage);
@@ -107,6 +169,10 @@ export function BotWorkspacePanel({
   const undoMemory = useAtomCommand(serverEnvironment.undoBotMemory);
   const addKnowledge = useAtomCommand(serverEnvironment.addBotKnowledge);
   const setPaused = useAtomCommand(serverEnvironment.setBotPaused);
+  const createAttachmentAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
+    reportFailure: false,
+    refresh: true,
+  });
 
   const [sessionsOpen, setSessionsOpen] = useLocalStorage(
     "bot-sessions-sidebar-open",
@@ -123,13 +189,51 @@ export function BotWorkspacePanel({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [composerText, setComposerText] = useState("");
+  const [stagedImages, setStagedImages] = useState<ReadonlyArray<ComposerImageAttachment>>([]);
+  const [preparingImages, setPreparingImages] = useState<ReadonlyArray<BotPreparingImage>>([]);
+  const [stagedFiles, setStagedFiles] = useState<ReadonlyArray<ComposerFileAttachment>>([]);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [expandedPreview, setExpandedPreview] = useState<ExpandedImagePreview | null>(null);
+  const [previewFile, setPreviewFile] = useState<BotFilePreviewTarget | null>(null);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const dragDepthRef = useRef(0);
+  const stagedRef = useRef<{
+    images: ReadonlyArray<ComposerImageAttachment>;
+    files: ReadonlyArray<ComposerFileAttachment>;
+  }>({ images: [], files: [] });
+  const cancelledPreparingIdsRef = useRef<Set<string>>(new Set());
+
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- revoke object URLs and release unsent pending uploads when leaving the workspace
+  useEffect(
+    () => () => {
+      for (const image of stagedRef.current.images) {
+        URL.revokeObjectURL(image.previewUrl);
+        releaseAttachmentUpload(image.id);
+      }
+      for (const file of stagedRef.current.files) {
+        releaseAttachmentUpload(file.id);
+      }
+    },
+    [],
+  );
 
   const bot = bots.find((b) => b.id === botId);
   const defaultSessionTitle = gt("默认对话");
   const sessions = bot ? resolveSessions(bot, defaultSessionTitle) : [];
   const activeSession = sessions.find((session) => session.id === selectedSessionId) ?? sessions[0];
+
+  const advertisedFileAttachmentBytes =
+    activeEnvironment?.serverConfig?.environment.capabilities.fileAttachments?.maxUploadBytes ??
+    null;
+  const fileStagingLimit =
+    activeEnvironment?.serverConfig == null
+      ? PROVIDER_SEND_TURN_MAX_FILE_BYTES
+      : advertisedFileAttachmentBytes === null
+        ? null
+        : clampFileAttachmentUploadBytes(advertisedFileAttachmentBytes);
 
   if (!primaryEnvironmentId || !bot || !activeSession) {
     return (
@@ -166,6 +270,246 @@ export function BotWorkspacePanel({
       </SidebarInset>
     );
   }
+
+  const syncStagedImages = (
+    updater: (
+      prev: ReadonlyArray<ComposerImageAttachment>,
+    ) => ReadonlyArray<ComposerImageAttachment>,
+  ) => {
+    setStagedImages((prev) => {
+      const next = updater(prev);
+      stagedRef.current = { ...stagedRef.current, images: next };
+      return next;
+    });
+  };
+
+  const syncStagedFiles = (
+    updater: (prev: ReadonlyArray<ComposerFileAttachment>) => ReadonlyArray<ComposerFileAttachment>,
+  ) => {
+    setStagedFiles((prev) => {
+      const next = updater(prev);
+      stagedRef.current = { ...stagedRef.current, files: next };
+      return next;
+    });
+  };
+
+  const handleAddFiles = async (incomingFiles: ReadonlyArray<File>) => {
+    if (incomingFiles.length === 0 || sending || bot.paused) return;
+    setSendError(null);
+
+    let reservedCount =
+      stagedRef.current.images.length + stagedRef.current.files.length + preparingImages.length;
+    const acceptedImages: File[] = [];
+    const acceptedFiles: ComposerFileAttachment[] = [];
+    let validationError: string | null = null;
+
+    for (const file of incomingFiles) {
+      if (reservedCount >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+        validationError = gt("每条消息最多可添加 {max} 个附件。", {
+          max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+        });
+        break;
+      }
+      const kind = classifyComposerAttachmentFile(file);
+      if (kind === "unsupported-image") {
+        validationError = gt(
+          "不支持的图片格式「{name}」，请上传 GIF、HEIC、HEIF、JPEG、PNG 或 WebP。",
+          { name: file.name },
+        );
+        continue;
+      }
+      if (kind === "image") {
+        acceptedImages.push(normalizeComposerImageFileMimeType(file));
+        reservedCount += 1;
+        continue;
+      }
+      if (fileStagingLimit === null) {
+        validationError = gt("当前运行环境暂不支持文件附件上传。");
+        continue;
+      }
+      if (file.size <= 0) {
+        validationError = gt("文件「{name}」为空或无法读取。", { name: file.name });
+        continue;
+      }
+      if (file.size > fileStagingLimit) {
+        validationError = fileAttachmentTooLargeMessage(file.name, fileStagingLimit, messages);
+        continue;
+      }
+      const mimeType = composerFileAttachmentMimeType(file);
+      const normalizedFile =
+        file.type === mimeType
+          ? file
+          : new File([file], file.name, { type: mimeType, lastModified: file.lastModified });
+      acceptedFiles.push({
+        type: "file",
+        id: randomUUID(),
+        name: normalizedFile.name || "file",
+        mimeType,
+        sizeBytes: normalizedFile.size,
+        file: normalizedFile,
+      });
+      reservedCount += 1;
+    }
+
+    if (acceptedFiles.length > 0) {
+      syncStagedFiles((prev) => [...prev, ...acceptedFiles]);
+      for (const fileAttachment of acceptedFiles) {
+        startAttachmentUpload({
+          environmentId: primaryEnvironmentId,
+          image: fileAttachment,
+        });
+      }
+    }
+
+    if (acceptedImages.length === 0) {
+      if (validationError) setSendError(validationError);
+      return;
+    }
+
+    const placeholders: BotPreparingImage[] = acceptedImages.map((file) => ({
+      id: randomUUID(),
+      name: file.name || "image",
+      file,
+    }));
+    setPreparingImages((prev) => [...prev, ...placeholders]);
+
+    const prepared: ComposerImageAttachment[] = [];
+    const errors: string[] = validationError ? [validationError] : [];
+
+    for (const placeholder of placeholders) {
+      if (cancelledPreparingIdsRef.current.has(placeholder.id)) {
+        cancelledPreparingIdsRef.current.delete(placeholder.id);
+        continue;
+      }
+      const result = await prepareImageForAttachment(
+        placeholder.file,
+        PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+      ).catch(() => ({ ok: false, reason: "unreadable" }) as const);
+
+      if (cancelledPreparingIdsRef.current.has(placeholder.id)) {
+        cancelledPreparingIdsRef.current.delete(placeholder.id);
+        continue;
+      }
+      if (!result.ok) {
+        errors.push(
+          result.reason === "unreadable"
+            ? gt("无法读取图片「{name}」。", { name: placeholder.name })
+            : gt("图片「{name}」压缩后仍超出大小限制。", { name: placeholder.name }),
+        );
+        continue;
+      }
+      await inheritComposerImageThumbnail(placeholder.file, result.file);
+      prepared.push({
+        type: "image",
+        id: placeholder.id,
+        name: result.file.name || placeholder.name,
+        mimeType: result.file.type,
+        sizeBytes: result.file.size,
+        previewUrl: URL.createObjectURL(result.file),
+        file: result.file,
+      });
+    }
+
+    const finishedIds = new Set(placeholders.map((item) => item.id));
+    setPreparingImages((prev) => prev.filter((item) => !finishedIds.has(item.id)));
+
+    if (prepared.length > 0) {
+      const limitError = getProviderAttachmentLimitError([
+        ...stagedRef.current.images,
+        ...stagedRef.current.files,
+        ...prepared,
+      ]);
+      if (limitError) {
+        for (const image of prepared) URL.revokeObjectURL(image.previewUrl);
+        errors.push(limitError);
+      } else {
+        syncStagedImages((prev) => [...prev, ...prepared]);
+        for (const image of prepared) {
+          startAttachmentUpload({
+            environmentId: primaryEnvironmentId,
+            image,
+          });
+        }
+      }
+    }
+
+    if (errors.length > 0) {
+      setSendError(errors[errors.length - 1] ?? null);
+    }
+  };
+
+  const handleRemoveStagedImage = (imageId: string) => {
+    if (preparingImages.some((item) => item.id === imageId)) {
+      cancelledPreparingIdsRef.current.add(imageId);
+      setPreparingImages((prev) => prev.filter((item) => item.id !== imageId));
+      return;
+    }
+    const existing = stagedRef.current.images.find((item) => item.id === imageId);
+    if (existing) {
+      URL.revokeObjectURL(existing.previewUrl);
+      releaseAttachmentUpload(existing.id);
+    }
+    syncStagedImages((prev) => prev.filter((item) => item.id !== imageId));
+  };
+
+  const handleRemoveStagedFile = (fileId: string) => {
+    releaseAttachmentUpload(fileId);
+    syncStagedFiles((prev) => prev.filter((item) => item.id !== fileId));
+  };
+
+  const handlePaste = (event: React.ClipboardEvent<HTMLElement>) => {
+    const clipboardData = event.clipboardData;
+    if (!clipboardData) return;
+    const files = extractClipboardFiles(clipboardData);
+    if (files.length === 0) return;
+
+    const plainText = clipboardData.getData("text/plain");
+    const html = clipboardData.getData("text/html");
+    const htmlImageState = clipboardHtmlImageContent(html);
+
+    if (
+      shouldHandleComposerAttachmentPaste({
+        files,
+        plainText,
+        htmlIsOnlyImage: htmlImageState === "only-image",
+      })
+    ) {
+      event.preventDefault();
+      void handleAddFiles(files);
+      return;
+    }
+
+    const besideTextImages = imagesToAttachBesidePastedText({
+      files,
+      plainText,
+      htmlHasImageAndText: htmlImageState === "image-and-text",
+    });
+    if (besideTextImages.length > 0) {
+      void handleAddFiles(besideTextImages);
+    }
+  };
+
+  const handleDownloadFile = async (attachment: ChatFileAttachment) => {
+    const connection = readPreparedConnection(primaryEnvironmentId);
+    if (!connection) {
+      setSendError(gt("当前未连接到运行环境，无法下载附件。"));
+      return;
+    }
+    const url = await resolveFileAttachmentUrl({
+      attachment,
+      environmentId: primaryEnvironmentId,
+      httpBaseUrl: connection.httpBaseUrl,
+      createAssetUrl: createAttachmentAssetUrl,
+    }).catch(() => null);
+    if (!url) {
+      setSendError(gt("下载附件失败，请稍后重试。"));
+      return;
+    }
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = attachment.name;
+    anchor.click();
+  };
 
   const handleCreateSession = async () => {
     if (sessionBusy) return;
@@ -224,7 +568,15 @@ export function BotWorkspacePanel({
 
   const handleSend = async () => {
     const text = botMentionsAsText(composerText).trim();
-    if (!text || sending || bot.paused) return;
+    const imagesSnapshot = stagedRef.current.images;
+    const filesSnapshot = stagedRef.current.files;
+    const allStaged: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment> = [
+      ...imagesSnapshot,
+      ...filesSnapshot,
+    ];
+    if ((!text && allStaged.length === 0) || sending || bot.paused || preparingImages.length > 0) {
+      return;
+    }
     const mentions = selectedBotMentions(composerText, bots);
     if (mentions.length > 8) {
       setSendError(gt("一条消息最多可提及 8 个 Bot。"));
@@ -232,17 +584,51 @@ export function BotWorkspacePanel({
     }
     setSendError(null);
     setSending(true);
+
+    let uploadedAttachments: ReturnType<typeof getUploadedAttachments> = [];
+    if (allStaged.length > 0) {
+      await awaitAttachmentUploads(allStaged.map((item) => item.id));
+      await refreshExpiredAttachmentUploads({
+        environmentId: primaryEnvironmentId,
+        images: allStaged,
+      });
+      uploadedAttachments = getUploadedAttachments({
+        environmentId: primaryEnvironmentId,
+        images: allStaged,
+      });
+      if (uploadedAttachments === null) {
+        setSendError(gt("部分附件上传失败，请重试或移除后再发送。"));
+        setSending(false);
+        return;
+      }
+    }
+
     const result = await sendMessage({
       environmentId: primaryEnvironmentId,
       input: {
         botId: bot.id,
         sessionId: activeSession.id,
         text,
+        ...(uploadedAttachments.length > 0 ? { attachments: uploadedAttachments } : {}),
         ...(mentions.length ? { mentions } : {}),
       },
     });
-    if (result._tag === "Success") setComposerText("");
-    else setSendError(gt("发送失败，请检查连接后重试。"));
+    if (result._tag === "Success") {
+      setComposerText("");
+      const sentImageIds = new Set(imagesSnapshot.map((item) => item.id));
+      const sentFileIds = new Set(filesSnapshot.map((item) => item.id));
+      for (const image of imagesSnapshot) {
+        URL.revokeObjectURL(image.previewUrl);
+        releaseAttachmentUpload(image.id);
+      }
+      for (const file of filesSnapshot) {
+        releaseAttachmentUpload(file.id);
+      }
+      syncStagedImages((prev) => prev.filter((item) => !sentImageIds.has(item.id)));
+      syncStagedFiles((prev) => prev.filter((item) => !sentFileIds.has(item.id)));
+    } else {
+      setSendError(gt("发送失败，请检查连接后重试。"));
+    }
     setSending(false);
   };
 
@@ -269,6 +655,12 @@ export function BotWorkspacePanel({
 
   const visibleMessages = activeSession.messages.filter((msg) => msg.dispatchId === undefined);
   const detailCount = bot.knowledgeFiles.length + bot.memories.length;
+  const hasAttachments = stagedImages.length > 0 || stagedFiles.length > 0;
+  const canSend =
+    (composerText.trim().length > 0 || hasAttachments) &&
+    !sending &&
+    !bot.paused &&
+    preparingImages.length === 0;
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
@@ -378,9 +770,16 @@ export function BotWorkspacePanel({
               {sessions.map((session) => {
                 const isActive = session.id === activeSession.id;
                 const isRenaming = renamingSessionId === session.id;
-                const lastText = session.messages
-                  .filter((m) => m.dispatchId === undefined && m.text.trim().length > 0)
-                  .at(-1)?.text;
+                const lastMessage = session.messages
+                  .filter(
+                    (m) =>
+                      m.dispatchId === undefined &&
+                      (m.text.trim().length > 0 || (m.attachments?.length ?? 0) > 0),
+                  )
+                  .at(-1);
+                const lastPreview = lastMessage?.text.trim()
+                  ? lastMessage.text.replace(/\s+/g, " ")
+                  : formatBotAttachmentPreviewText(lastMessage?.attachments, gt);
                 return (
                   <li key={session.id}>
                     <div
@@ -448,7 +847,7 @@ export function BotWorkspacePanel({
                               </span>
                             </div>
                             <p className="mt-0.5 truncate text-2xs text-muted-foreground">
-                              {lastText ? lastText.replace(/\s+/g, " ") : gt("暂无消息")}
+                              {lastPreview ?? gt("暂无消息")}
                             </p>
                           </button>
                           <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
@@ -480,7 +879,43 @@ export function BotWorkspacePanel({
           </aside>
         ) : null}
 
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <div
+          className="relative flex min-w-0 flex-1 flex-col overflow-hidden"
+          onDragEnter={(event) => {
+            if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+            event.preventDefault();
+            dragDepthRef.current += 1;
+            setIsDraggingFiles(true);
+          }}
+          onDragOver={(event) => {
+            if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "copy";
+          }}
+          onDragLeave={(event) => {
+            if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+            event.preventDefault();
+            dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+            if (dragDepthRef.current === 0) setIsDraggingFiles(false);
+          }}
+          onDrop={(event) => {
+            const droppedFiles = Array.from(event.dataTransfer.files ?? []);
+            dragDepthRef.current = 0;
+            setIsDraggingFiles(false);
+            if (droppedFiles.length === 0) return;
+            event.preventDefault();
+            void handleAddFiles(droppedFiles);
+          }}
+        >
+          {isDraggingFiles ? (
+            <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary/50 bg-background/85 backdrop-blur-xs">
+              <div className="flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-sm font-medium text-foreground shadow-sm">
+                <PaperclipIcon className="size-4 text-primary" />
+                <T>松开即可添加图片或文件附件</T>
+              </div>
+            </div>
+          ) : null}
+
           <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3 sm:px-4">
             <div className="flex min-w-0 items-center gap-2">
               <Button
@@ -529,6 +964,7 @@ export function BotWorkspacePanel({
               ) : (
                 visibleMessages.map((msg) => {
                   const isUser = msg.role === "user";
+                  const msgAttachments = msg.attachments ?? [];
                   return (
                     <div
                       key={msg.id}
@@ -541,9 +977,22 @@ export function BotWorkspacePanel({
                       </div>
                       {isUser ? (
                         <>
-                          <div className="max-w-[85%] rounded-2xl rounded-br-sm border border-primary/20 bg-primary/8 px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-foreground">
-                            {msg.text}
-                          </div>
+                          {msgAttachments.length > 0 ? (
+                            <BotMessageAttachments
+                              attachments={msgAttachments}
+                              environmentId={primaryEnvironmentId}
+                              resolvedTheme={resolvedTheme}
+                              alignEnd
+                              onExpandImage={setExpandedPreview}
+                              onPreviewFile={setPreviewFile}
+                              onDownloadFile={(file) => void handleDownloadFile(file)}
+                            />
+                          ) : null}
+                          {msg.text.trim().length > 0 ? (
+                            <div className="max-w-[85%] rounded-2xl rounded-br-sm border border-primary/20 bg-primary/8 px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-foreground">
+                              {msg.text}
+                            </div>
+                          ) : null}
                           <BotDispatchCards
                             environmentId={primaryEnvironmentId}
                             sourceKind="bot"
@@ -553,13 +1002,27 @@ export function BotWorkspacePanel({
                           />
                         </>
                       ) : (
-                        <div className="w-full text-sm leading-relaxed text-foreground">
-                          <ChatMarkdown
-                            text={msg.text}
-                            cwd={bot.workspaceDir}
-                            environmentId={primaryEnvironmentId}
-                          />
-                        </div>
+                        <>
+                          {msgAttachments.length > 0 ? (
+                            <BotMessageAttachments
+                              attachments={msgAttachments}
+                              environmentId={primaryEnvironmentId}
+                              resolvedTheme={resolvedTheme}
+                              onExpandImage={setExpandedPreview}
+                              onPreviewFile={setPreviewFile}
+                              onDownloadFile={(file) => void handleDownloadFile(file)}
+                            />
+                          ) : null}
+                          {msg.text.trim().length > 0 ? (
+                            <div className="w-full text-sm leading-relaxed text-foreground">
+                              <ChatMarkdown
+                                text={msg.text}
+                                cwd={bot.workspaceDir}
+                                environmentId={primaryEnvironmentId}
+                              />
+                            </div>
+                          ) : null}
+                        </>
                       )}
                     </div>
                   );
@@ -570,7 +1033,31 @@ export function BotWorkspacePanel({
 
           <div className="shrink-0 px-4 pt-2 pb-4 sm:px-6">
             <div className="mx-auto w-full max-w-(--chat-content-max-width)">
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                aria-label={gt("选择图片或文件附件")}
+                className="hidden"
+                onChange={(event) => {
+                  const files = Array.from(event.currentTarget.files ?? []);
+                  event.currentTarget.value = "";
+                  void handleAddFiles(files);
+                }}
+              />
               <div className="rounded-2xl border border-border/80 bg-card shadow-composer transition-colors focus-within:border-ring/50 dark:shadow-none">
+                <BotComposerAttachmentStrip
+                  images={stagedImages}
+                  preparingImages={preparingImages}
+                  files={stagedFiles}
+                  environmentId={primaryEnvironmentId}
+                  resolvedTheme={resolvedTheme}
+                  disabled={sending || bot.paused}
+                  onExpandImage={setExpandedPreview}
+                  onPreviewFile={setPreviewFile}
+                  onRemoveImage={handleRemoveStagedImage}
+                  onRemoveFile={handleRemoveStagedFile}
+                />
                 <BotPromptEditor
                   embedded
                   botId={bot.id}
@@ -578,21 +1065,36 @@ export function BotWorkspacePanel({
                   value={composerText}
                   onChange={setComposerText}
                   onSend={() => void handleSend()}
+                  onPaste={handlePaste}
                   disabled={sending || bot.paused}
                 />
                 <div className="flex items-center justify-between gap-2 px-3 pt-1 pb-2.5">
-                  <span className="text-2xs text-muted-foreground">
-                    {bot.paused ? (
-                      <T>已暂停，恢复后可继续对话</T>
-                    ) : (
-                      <T>使用 @ 提及 Bot · Enter 发送</T>
-                    )}
-                  </span>
-                  <Button
-                    size="xs"
-                    onClick={() => void handleSend()}
-                    disabled={!composerText.trim() || sending || bot.paused}
-                  >
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <SharedTooltipTrigger
+                      render={
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          disabled={sending || bot.paused}
+                          aria-label={gt("添加文件或图片")}
+                          onPointerDown={(event) => event.preventDefault()}
+                          onClick={() => fileInputRef.current?.click()}
+                        />
+                      }
+                      label={<T>添加文件或图片</T>}
+                    >
+                      <PaperclipIcon className="size-3.5" />
+                    </SharedTooltipTrigger>
+                    <span className="truncate text-2xs text-muted-foreground">
+                      {bot.paused ? (
+                        <T>已暂停，恢复后可继续对话</T>
+                      ) : (
+                        <T>支持图片与文件 · 使用 @ 提及 Bot · Enter 发送</T>
+                      )}
+                    </span>
+                  </div>
+                  <Button size="xs" onClick={() => void handleSend()} disabled={!canSend}>
                     <SendHorizontalIcon className="size-3.5" />
                     {sending ? <T>执行中…</T> : <T>发送</T>}
                   </Button>
@@ -623,6 +1125,29 @@ export function BotWorkspacePanel({
           environmentId={primaryEnvironmentId}
           initial={bot}
           onClose={() => setEditorOpen(false)}
+        />
+      ) : null}
+
+      {expandedPreview ? (
+        <ExpandedImageDialog
+          key={expandedImageKey(expandedPreview)}
+          preview={expandedPreview}
+          onClose={() => {
+            const item = expandedPreview.images[expandedPreview.index];
+            if (item?.ownsSrc === true && item.src) {
+              URL.revokeObjectURL(item.src);
+            }
+            setExpandedPreview(null);
+          }}
+        />
+      ) : null}
+
+      {previewFile ? (
+        <BotFilePreviewDialog
+          target={previewFile}
+          environmentId={primaryEnvironmentId}
+          onRemove={previewFile.localId ? handleRemoveStagedFile : undefined}
+          onClose={() => setPreviewFile(null)}
         />
       ) : null}
     </SidebarInset>

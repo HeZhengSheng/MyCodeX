@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -9,6 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
+import { createPendingAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { BotService } from "./BotService.ts";
 
@@ -337,6 +339,155 @@ it.effect(
         assert.strictEqual(afterDeleteLast.bot.sessions?.length, 1);
         assert.notStrictEqual(afterDeleteLast.bot.sessions![0]!.id, secondSessionId);
         assert.strictEqual(afterDeleteLast.bot.sessions![0]!.messages.length, 0);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "claims, persists, forwards, and cleans up image and file attachments in bot sessions",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-attachments-" });
+      const serverConfigLayer = ServerConfig.layerTest(baseDir, baseDir).pipe(
+        Layer.provide(NodeServices.layer),
+      );
+      const layer = BotService.layer.pipe(
+        Layer.provideMerge(serverConfigLayer),
+        Layer.provideMerge(NodeCrypto.layer),
+        Layer.provideMerge(NodeServices.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const service = yield* BotService;
+        yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
+
+        const mainBot = (yield* service.upsert({
+          name: "文档助手",
+          soul: "分析用户上传的图片和文件。",
+          primaryModel: "mock",
+          imChannels: [],
+        })).bot;
+        const reviewerBot = (yield* service.upsert({
+          name: "审核助手",
+          soul: "复核文档与截图。",
+          primaryModel: "mock",
+          imChannels: [],
+        })).bot;
+
+        const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+        const csvBytes = new TextEncoder().encode("metric,value\ngmv,12345\n");
+        const pendingImageId = ChatAttachmentId.make(createPendingAttachmentId());
+        const pendingFileId = ChatAttachmentId.make(createPendingAttachmentId(".csv"));
+        yield* fs.writeFile(path.join(config.attachmentsDir, `${pendingImageId}.png`), pngBytes);
+        yield* fs.writeFile(path.join(config.attachmentsDir, `${pendingFileId}.csv`), csvBytes);
+
+        const directSeenAttachments: Array<ReadonlyArray<ChatAttachment>> = [];
+        const dispatchSeenAttachments: Array<ReadonlyArray<ChatAttachment>> = [];
+        yield* service.registerTurnExecutor((input) =>
+          Effect.gen(function* () {
+            if (input.dispatch) {
+              dispatchSeenAttachments.push(input.attachments ?? []);
+              return "已收到转交的附件";
+            }
+            directSeenAttachments.push(input.attachments ?? []);
+            const reply = "已分析随附图片与 CSV";
+            yield* service.recordMessage({
+              botId: input.bot.id,
+              ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+              messageId: input.replyMessageId,
+              role: "bot",
+              sender: input.bot.name,
+              text: reply,
+            });
+            return reply;
+          }),
+        );
+
+        // Reject empty message without text or attachments.
+        const emptyResult = yield* service
+          .sendMessage({ botId: mainBot.id, text: "   " })
+          .pipe(Effect.result);
+        assert.strictEqual(emptyResult._tag, "Failure");
+
+        // Send attachment-only message (empty text) and verify claiming + auto-title.
+        const sessionId = mainBot.sessions![0]!.id;
+        const sent = yield* service.sendMessage({
+          botId: mainBot.id,
+          sessionId,
+          text: "",
+          attachments: [
+            {
+              type: "image",
+              id: pendingImageId,
+              name: "chart.png",
+              mimeType: "image/png",
+              sizeBytes: pngBytes.byteLength,
+            },
+            {
+              type: "file",
+              id: pendingFileId,
+              name: "metrics.csv",
+              mimeType: "text/csv",
+              sizeBytes: csvBytes.byteLength,
+            },
+          ],
+        });
+
+        const updatedSession = sent.bot.sessions!.find((s) => s.id === sessionId)!;
+        assert.strictEqual(updatedSession.title, "chart.png 等 2 个附件");
+        const userMessage = updatedSession.messages.find((m) => m.role === "user")!;
+        assert.strictEqual(userMessage.text, "");
+        assert.strictEqual(userMessage.attachments?.length, 2);
+        const claimedImage = userMessage.attachments![0]!;
+        const claimedFile = userMessage.attachments![1]!;
+        assert.notStrictEqual(claimedImage.id, pendingImageId);
+        assert.notStrictEqual(claimedFile.id, pendingFileId);
+        assert.strictEqual(directSeenAttachments[0]?.length, 2);
+        assert.strictEqual(directSeenAttachments[0]?.[0]?.id, claimedImage.id);
+
+        const claimedImagePath = resolveAttachmentPath({
+          attachmentsDir: config.attachmentsDir,
+          attachment: claimedImage,
+        })!;
+        const claimedFilePath = resolveAttachmentPath({
+          attachmentsDir: config.attachmentsDir,
+          attachment: claimedFile,
+        })!;
+        assert.isTrue(yield* fs.exists(claimedImagePath));
+        assert.isTrue(yield* fs.exists(claimedFilePath));
+
+        // Mentioning another Bot forwards claimed attachments to the dispatched Bot.
+        const pendingMentionFileId = ChatAttachmentId.make(createPendingAttachmentId(".txt"));
+        const noteBytes = new TextEncoder().encode("review note");
+        yield* fs.writeFile(
+          path.join(config.attachmentsDir, `${pendingMentionFileId}.txt`),
+          noteBytes,
+        );
+        yield* service.sendMessage({
+          botId: mainBot.id,
+          sessionId,
+          text: "请帮我核对附件",
+          mentions: [{ botId: reviewerBot.id, token: reviewerBot.mentionToken! }],
+          attachments: [
+            {
+              type: "file",
+              id: pendingMentionFileId,
+              name: "note.txt",
+              mimeType: "text/plain",
+              sizeBytes: noteBytes.byteLength,
+            },
+          ],
+        });
+        assert.strictEqual(dispatchSeenAttachments[0]?.length, 1);
+        assert.strictEqual(dispatchSeenAttachments[0]?.[0]?.name, "note.txt");
+
+        // Deleting the session cleans up its claimed attachment files on disk.
+        yield* service.deleteSession({ botId: mainBot.id, sessionId });
+        assert.isFalse(yield* fs.exists(claimedImagePath));
+        assert.isFalse(yield* fs.exists(claimedFilePath));
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(NodeServices.layer)),
 );

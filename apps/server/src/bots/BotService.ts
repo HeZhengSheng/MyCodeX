@@ -4,6 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
@@ -42,7 +43,17 @@ import {
   type IsoDateTime,
 } from "@t3tools/contracts";
 
+import {
+  parseThreadSegmentFromAttachmentId,
+  resolveAttachmentPath,
+  toSafeThreadAttachmentSegment,
+} from "../attachmentStore.ts";
 import { ServerConfig } from "../config.ts";
+import {
+  claimPendingAttachments,
+  releaseClaimedAttachments,
+} from "../orchestration-v2/AttachmentClaims.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
 import {
   makeBotContextPack,
   makeBotDispatch,
@@ -70,12 +81,44 @@ export interface BotTurnExecutionInput {
   readonly onDispatchProgress?: (text: string) => Effect.Effect<void>;
 }
 
-function deriveBotSessionTitle(text: string): string {
+function formatAttachmentNamesSummary(
+  attachments: ReadonlyArray<ChatAttachment> | undefined,
+): string {
+  if (!attachments?.length) return "";
+  const names = attachments
+    .slice(0, 12)
+    .map((attachment) => attachment.name)
+    .join("、");
+  return attachments.length > 12 ? `${names} 等 ${attachments.length} 个附件` : names;
+}
+
+function formatMessageTextWithAttachments(
+  text: string,
+  attachments: ReadonlyArray<ChatAttachment> | undefined,
+): string {
+  const trimmed = text.trim();
+  const summary = formatAttachmentNamesSummary(attachments);
+  if (!summary) return text;
+  const tag = `[附件：${summary}]`;
+  return trimmed ? `${trimmed}\n${tag}` : tag;
+}
+
+function deriveBotSessionTitle(text: string, attachments?: ReadonlyArray<ChatAttachment>): string {
   const cleaned = text.replace(/\s+/g, " ").trim();
-  if (!cleaned) return DEFAULT_BOT_SESSION_TITLE;
-  return cleaned.length > MAX_DERIVED_TITLE_CHARS
-    ? `${cleaned.slice(0, MAX_DERIVED_TITLE_CHARS)}…`
-    : cleaned;
+  if (cleaned) {
+    return cleaned.length > MAX_DERIVED_TITLE_CHARS
+      ? `${cleaned.slice(0, MAX_DERIVED_TITLE_CHARS)}…`
+      : cleaned;
+  }
+  const firstAttachment = attachments?.[0];
+  if (!firstAttachment) return DEFAULT_BOT_SESSION_TITLE;
+  const label =
+    attachments.length > 1
+      ? `${firstAttachment.name} 等 ${attachments.length} 个附件`
+      : firstAttachment.name;
+  return label.length > MAX_DERIVED_TITLE_CHARS
+    ? `${label.slice(0, MAX_DERIVED_TITLE_CHARS)}…`
+    : label;
 }
 
 export function getBotSessions(bot: BotRecord): ReadonlyArray<BotSession> {
@@ -87,7 +130,9 @@ export function getBotSessions(bot: BotRecord): ReadonlyArray<BotSession> {
   return [
     {
       id: BotSessionId.make(`sess_default_${bot.id}`),
-      title: firstUser ? deriveBotSessionTitle(firstUser.text) : LEGACY_BOT_SESSION_TITLE,
+      title: firstUser
+        ? deriveBotSessionTitle(firstUser.text, firstUser.attachments)
+        : LEGACY_BOT_SESSION_TITLE,
       messages: directMessages,
       createdAt: bot.createdAt,
       updatedAt: directMessages.at(-1)?.createdAt ?? bot.updatedAt,
@@ -134,7 +179,7 @@ export function botSessionConversationHistory(
       id: message.id,
       role: message.role,
       sender: message.role === "user" ? message.sender : bot.name,
-      text: message.text,
+      text: formatMessageTextWithAttachments(message.text, message.attachments),
     });
     if (message.role === "user") {
       for (const card of byMessage.get(message.id) ?? []) {
@@ -197,6 +242,7 @@ export interface BotServiceShape {
     readonly role: "user" | "bot";
     readonly sender: string;
     readonly text: string;
+    readonly attachments?: ReadonlyArray<ChatAttachment>;
     readonly dispatchId?: string;
   }) => Effect.Effect<BotRecord, BotError>;
   readonly registerTurnExecutor: (executor: BotTurnExecutor) => Effect.Effect<void>;
@@ -232,7 +278,34 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const random = yield* SecureRandom.SecureRandom;
+      const documentTextOption = yield* Effect.serviceOption(DocumentText.DocumentText);
       const botsRootDir = path.join(config.baseDir, "bots");
+
+      const botSessionAttachmentThreadId = (sessionId: BotSessionId) => `bot-${sessionId}`;
+
+      const removeSessionAttachments = Effect.fn("BotService.removeSessionAttachments")(function* (
+        session: BotSession,
+      ) {
+        const expectedSegment = toSafeThreadAttachmentSegment(
+          botSessionAttachmentThreadId(session.id),
+        );
+        if (!expectedSegment) return;
+        const paths = new Set<string>();
+        for (const message of session.messages) {
+          for (const attachment of message.attachments ?? []) {
+            if (parseThreadSegmentFromAttachmentId(attachment.id) !== expectedSegment) continue;
+            const resolved = resolveAttachmentPath({
+              attachmentsDir: config.attachmentsDir,
+              attachment,
+            });
+            if (resolved) paths.add(resolved);
+          }
+        }
+        if (paths.size === 0) return;
+        yield* releaseClaimedAttachments([...paths]).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+        );
+      });
 
       yield* fs
         .makeDirectory(botsRootDir, { recursive: true })
@@ -274,7 +347,9 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           sessions = [
             {
               id: sessionId,
-              title: firstUser ? deriveBotSessionTitle(firstUser.text) : LEGACY_BOT_SESSION_TITLE,
+              title: firstUser
+                ? deriveBotSessionTitle(firstUser.text, firstUser.attachments)
+                : LEGACY_BOT_SESSION_TITLE,
               messages: directMessages,
               createdAt: rawBot.createdAt,
               updatedAt: directMessages.at(-1)?.createdAt ?? rawBot.updatedAt,
@@ -506,6 +581,9 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
             if (!target) {
               return { deleted: false };
             }
+            for (const session of getBotSessions(target)) {
+              yield* removeSessionAttachments(session);
+            }
             yield* fs
               .remove(target.workspaceDir, { recursive: true })
               .pipe(Effect.mapError((cause) => new BotError({ message: String(cause) })));
@@ -615,7 +693,8 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
             return yield* new BotError({ message: `Bot not found: ${input.botId}` });
           }
           const sessions = getBotSessions(target);
-          if (!sessions.some((session) => session.id === input.sessionId)) {
+          const deletedSession = sessions.find((session) => session.id === input.sessionId);
+          if (!deletedSession) {
             return yield* new BotError({ message: `Bot session not found: ${input.sessionId}` });
           }
           const now = yield* nowIso();
@@ -637,6 +716,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           yield* persistBot(updated).pipe(
             Effect.mapError((cause) => new BotError({ message: String(cause) })),
           );
+          yield* removeSessionAttachments(deletedSession);
           yield* updateAndBroadcast((prev) =>
             prev.map((item) => (item.id === updated.id ? updated : item)),
           );
@@ -729,12 +809,17 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               const existingIdx = targetSession.messages.findIndex((m) => m.id === messageId);
               const dispatchId =
                 input.dispatchId ?? targetSession.messages[existingIdx]?.dispatchId;
+              const attachments =
+                input.attachments !== undefined
+                  ? input.attachments
+                  : targetSession.messages[existingIdx]?.attachments;
               const entry: BotChatMessage = {
                 ...(dispatchId === undefined ? {} : { dispatchId }),
                 id: messageId,
                 role: input.role,
                 sender: input.sender,
                 text: input.text,
+                ...(attachments && attachments.length > 0 ? { attachments } : {}),
                 createdAt: existingIdx >= 0 ? targetSession.messages[existingIdx]!.createdAt : now,
               };
               const nextMessages =
@@ -749,7 +834,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 (targetSession.title === DEFAULT_BOT_SESSION_TITLE ||
                   targetSession.title === LEGACY_BOT_SESSION_TITLE);
               const nextTitle = shouldAutoTitle
-                ? deriveBotSessionTitle(input.text)
+                ? deriveBotSessionTitle(input.text, attachments)
                 : targetSession.title;
 
               const nextSession: BotSession = {
@@ -863,10 +948,34 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               if (!activeSession) {
                 return yield* new BotError({ message: `Bot session not found: ${sessionId}` });
               }
+              const trimmedText = input.text.trim();
+              const incomingAttachments = input.attachments ?? [];
+              if (!trimmedText && incomingAttachments.length === 0) {
+                return yield* new BotError({
+                  message: "Message text or attachments are required.",
+                });
+              }
               const sender = input.sender ?? BOT_OWNER_SENDER;
               const mentionedBots = input.mentions?.length
                 ? yield* resolveMentions(input.mentions)
                 : [];
+              const claimed = yield* claimPendingAttachments({
+                threadId: botSessionAttachmentThreadId(sessionId),
+                attachments: incomingAttachments,
+              }).pipe(
+                Effect.provideService(ServerConfig, config),
+                Effect.provideService(FileSystem.FileSystem, fs),
+                (effect) =>
+                  Option.isSome(documentTextOption)
+                    ? Effect.provideService(
+                        effect,
+                        DocumentText.DocumentText,
+                        documentTextOption.value,
+                      )
+                    : effect,
+                Effect.mapError((cause) => new BotError({ message: cause.message })),
+              );
+              const attachments = claimed.attachments;
               const userMsgId = `msg_${yield* random.uuidV4()}`;
               yield* recordMessage({
                 botId: target.id,
@@ -874,8 +983,15 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 messageId: userMsgId,
                 role: "user",
                 sender,
-                text: input.text,
-              });
+                text: trimmedText,
+                ...(attachments.length > 0 ? { attachments } : {}),
+              }).pipe(
+                Effect.onError(() =>
+                  releaseClaimedAttachments(claimed.claimedPaths).pipe(
+                    Effect.provideService(FileSystem.FileSystem, fs),
+                  ),
+                ),
+              );
 
               const sessionHistory = botSessionConversationHistory(
                 target,
@@ -901,13 +1017,17 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 title: `${target.name} · ${activeSession.title}`,
                 messages: contextMessages,
               });
+              const effectiveRequestText =
+                trimmedText ||
+                `请查看并处理随附附件（${formatAttachmentNamesSummary(attachments)}）`;
 
               if (mentionedBots.length > 0) {
                 yield* collaboration.dispatch({
                   context,
-                  request: input.text,
+                  request: effectiveRequestText,
                   botIds: mentionedBots,
                   origin: "mention",
+                  ...(attachments.length > 0 ? { attachments } : {}),
                   sender,
                   key: userMsgId,
                 });
@@ -939,7 +1059,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                   messageId: replyMessageId,
                   role: "bot",
                   sender: target.name,
-                  text: `已收到指令：「${input.text}」。\n• ${knowledgeHint}`,
+                  text: `已收到指令：「${effectiveRequestText}」。\n• ${knowledgeHint}`,
                 });
                 return { bot: updated };
               }
@@ -962,9 +1082,10 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 bot: refreshedTarget,
                 sessionId,
                 ...(refreshedSession ? { session: refreshedSession } : {}),
-                userText: input.text,
+                userText: effectiveRequestText,
                 sender,
                 replyMessageId,
+                ...(attachments.length > 0 ? { attachments } : {}),
                 context,
               });
 

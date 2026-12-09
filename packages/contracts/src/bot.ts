@@ -12,6 +12,7 @@ import {
   ProjectId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { ChatAttachment, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "./chatAttachment.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 export const BotTriggerKind = Schema.Literals(["manual", "cron", "im_mention", "webhook"]);
@@ -103,6 +104,7 @@ export const BotChatMessage = Schema.Struct({
   role: Schema.Literals(["user", "bot", "system"]),
   sender: TrimmedNonEmptyString,
   text: Schema.String,
+  attachments: Schema.optional(Schema.Array(ChatAttachment)),
   createdAt: IsoDateTime,
   dispatchId: Schema.optional(TrimmedNonEmptyString),
 });
@@ -227,7 +229,10 @@ export type BotUndoMemoryInput = typeof BotUndoMemoryInput.Type;
 export const BotSendMessageInput = Schema.Struct({
   botId: BotId,
   sessionId: Schema.optional(BotSessionId),
-  text: TrimmedNonEmptyString,
+  text: Schema.String,
+  attachments: Schema.optional(
+    Schema.Array(ChatAttachment).check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS)),
+  ),
   sender: Schema.optional(TrimmedNonEmptyString),
   mentions: Schema.optional(Schema.Array(BotMentionReference).check(Schema.isMaxLength(8))),
 });

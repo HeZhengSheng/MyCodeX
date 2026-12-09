@@ -303,3 +303,49 @@ it.effect.each([
       }
     }),
 );
+
+it.effect.each([
+  {
+    kind: "openaiCompatible",
+    reply: { choices: [{ message: { content: "Seen image" } }] },
+    expectedContent: [
+      { type: "text", text: "Describe this image" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,iVBORw==" } },
+    ],
+  },
+  {
+    kind: "anthropic",
+    reply: { content: [{ type: "text", text: "Seen image" }] },
+    expectedContent: [
+      {
+        type: "image",
+        source: { type: "base64", media_type: "image/png", data: "iVBORw==" },
+      },
+      { type: "text", text: "Describe this image" },
+    ],
+  },
+] as const)("$kind sends multimodal image blocks when images are provided", (api) =>
+  Effect.gen(function* () {
+    let requestBody: unknown;
+    const upstream = vi.fn<typeof fetch>(async (_url, init) => {
+      requestBody = JSON.parse(String(init?.body ?? "{}"));
+      return Response.json(api.reply);
+    });
+    const generators = yield* TextGenerators.TextGenerators.pipe(
+      Effect.provide(layer({ kind: api.kind, apiKey: "secret-key" })),
+    );
+    const reply = yield* generators
+      .generatePrompt({
+        id: ID,
+        model: "vision-model",
+        prompt: "Describe this image",
+        images: [{ mimeType: "image/png", base64Data: "iVBORw==" }],
+      })
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+
+    expect(reply).toBe("Seen image");
+    expect((requestBody as { messages: Array<{ content: unknown }> }).messages[0]?.content).toEqual(
+      api.expectedContent,
+    );
+  }),
+);

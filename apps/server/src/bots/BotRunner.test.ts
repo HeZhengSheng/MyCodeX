@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  ChatAttachmentId,
   MessageId,
   NodeId,
   ProjectId,
@@ -31,6 +32,8 @@ import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
+import { createPendingAttachmentId } from "../attachmentStore.ts";
+import type { TextGeneratorImageInput } from "../textGeneration/textGeneratorDrivers.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1349,6 +1352,118 @@ it.effect("auto-compacts long direct chat history when exceeding the context bud
       assert.isTrue(prompts.some((p) => p.includes("新增待压缩对话")));
       assert.include(prompts.at(-1)!, "压缩摘要：已确认早期 4 轮核心结论。");
       assert.include(prompts.at(-1)!, "MSG_10_");
+    }).pipe(Effect.provide(appLayer));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("passes both image base64 payloads and text file contents to TextGenerators", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-runner-attach-" });
+    const textGenId = ProviderInstanceId.make("tg-vision");
+    const calls: Array<{
+      readonly prompt: string;
+      readonly images?: ReadonlyArray<TextGeneratorImageInput>;
+    }> = [];
+
+    const serverConfigLayer = ServerConfig.layerTest(baseDir, baseDir).pipe(
+      Layer.provide(NodeServices.layer),
+    );
+    const botServiceLayer = BotService.layer.pipe(
+      Layer.provideMerge(serverConfigLayer),
+      Layer.provideMerge(NodeCrypto.layer),
+      Layer.provideMerge(NodeServices.layer),
+    );
+    const settingsLayer = ServerSettings.layerTest({
+      textGenerators: {
+        [textGenId]: {
+          enabled: true,
+          kind: "openaiCompatible",
+          baseUrl: "https://example.invalid/v1",
+          apiKey: SecretReference.make({
+            provider: SecretProviderId.make("env"),
+            reference: "TEST_KEY_VISION",
+          }),
+        },
+      },
+    });
+    const textGeneratorsLayer = Layer.mock(TextGenerators.TextGenerators)({
+      generatePrompt: (input) =>
+        Effect.sync(() => {
+          calls.push({
+            prompt: input.prompt,
+            ...(input.images ? { images: input.images } : {}),
+          });
+          return "已读取图片与 CSV 文件内容。";
+        }),
+    });
+    const providerLayer = Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+      listInstances: Effect.succeed([]),
+      getInstance: () => Effect.undefined,
+    });
+
+    const appLayer = BotRunner.layer.pipe(
+      Layer.provideMerge(BotToolRelay.layer.pipe(Layer.provide(botServiceLayer))),
+      Layer.provideMerge(botServiceLayer),
+      Layer.provideMerge(providerLayer),
+      Layer.provideMerge(textGeneratorsLayer),
+      Layer.provideMerge(settingsLayer),
+      Layer.provideMerge(McpProviderSessions.layer),
+      Layer.provideMerge(NodeServices.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      yield* BotRunner;
+      const config = yield* ServerConfig.ServerConfig;
+      const bots = yield* BotService;
+      yield* fs.makeDirectory(config.attachmentsDir, { recursive: true });
+
+      const created = yield* bots.upsert({
+        name: "视觉与文档 Bot",
+        soul: "协助分析截图和数据文件。",
+        primaryModel: `${textGenId}::gpt-4o`,
+        imChannels: [],
+      });
+      const sessionId = created.bot.sessions![0]!.id;
+
+      const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+      const csvBytes = new TextEncoder().encode("region,revenue\neast,9800\n");
+      const pendingImageId = ChatAttachmentId.make(createPendingAttachmentId());
+      const pendingFileId = ChatAttachmentId.make(createPendingAttachmentId(".csv"));
+      yield* fs.writeFile(`${config.attachmentsDir}/${pendingImageId}.png`, pngBytes);
+      yield* fs.writeFile(`${config.attachmentsDir}/${pendingFileId}.csv`, csvBytes);
+
+      yield* bots.sendMessage({
+        botId: created.bot.id,
+        sessionId,
+        text: "帮我看看这张图和表格",
+        attachments: [
+          {
+            type: "image",
+            id: pendingImageId,
+            name: "screen.png",
+            mimeType: "image/png",
+            sizeBytes: pngBytes.byteLength,
+          },
+          {
+            type: "file",
+            id: pendingFileId,
+            name: "sales.csv",
+            mimeType: "text/csv",
+            sizeBytes: csvBytes.byteLength,
+          },
+        ],
+      });
+
+      assert.strictEqual(calls.length, 1);
+      assert.include(calls[0]!.prompt, "region,revenue");
+      assert.include(calls[0]!.prompt, "screen.png");
+      assert.strictEqual(calls[0]!.images?.length, 1);
+      assert.strictEqual(calls[0]!.images![0]!.mimeType, "image/png");
+      assert.strictEqual(
+        calls[0]!.images![0]!.base64Data,
+        Buffer.from(pngBytes).toString("base64"),
+      );
     }).pipe(Effect.provide(appLayer));
   }).pipe(Effect.provide(NodeServices.layer)),
 );

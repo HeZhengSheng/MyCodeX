@@ -5,6 +5,7 @@ import {
   type BotSessionProviderState,
   type ChatAttachment,
   EnvironmentId,
+  isProviderSendTurnSupportedImageMimeType,
   MessageId,
   type ModelSelection,
   NodeId,
@@ -48,6 +49,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
+import type { TextGeneratorImageInput } from "../textGeneration/textGeneratorDrivers.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import {
@@ -392,11 +394,17 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
 
       const loadTextGeneratorAttachments = Effect.fn("BotRunner.loadTextGeneratorAttachments")(
         function* (attachments: ReadonlyArray<ChatAttachment> | undefined) {
-          if (!attachments?.length) return "";
+          if (!attachments?.length) {
+            return { textContext: "", images: [] as ReadonlyArray<TextGeneratorImageInput> };
+          }
           const sections: string[] = [];
+          const images: TextGeneratorImageInput[] = [];
           let totalChars = 0;
+          let totalImageBytes = 0;
           const MAX_ATTACHMENT_CHARS = 24_000;
           const MAX_TOTAL_ATTACHMENT_CHARS = 48_000;
+          const MAX_INLINE_IMAGES = 8;
+          const MAX_TOTAL_IMAGE_BYTES = 20 * 1024 * 1024;
           for (const attachment of attachments.slice(0, 12)) {
             const filePath = resolveAttachmentPath({
               attachmentsDir: serverConfig.attachmentsDir,
@@ -405,20 +413,44 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             if (!filePath) continue;
             const exists = yield* fs.exists(filePath).pipe(Effect.orElseSucceed(() => false));
             if (!exists) continue;
+            if (
+              attachment.type === "image" &&
+              isProviderSendTurnSupportedImageMimeType(attachment.mimeType) &&
+              images.length < MAX_INLINE_IMAGES &&
+              totalImageBytes + attachment.sizeBytes <= MAX_TOTAL_IMAGE_BYTES
+            ) {
+              const bytes = yield* fs.readFile(filePath).pipe(Effect.orElseSucceed(() => null));
+              if (bytes && bytes.byteLength > 0) {
+                images.push({
+                  mimeType: attachment.mimeType.toLowerCase(),
+                  base64Data: Buffer.from(bytes).toString("base64"),
+                });
+                totalImageBytes += bytes.byteLength;
+                sections.push(
+                  `### 图片附件：${attachment.name}\n（类型：${attachment.mimeType}，已随本轮图片输入提供）`,
+                );
+                continue;
+              }
+            }
             const extractedPath = Option.isSome(documentTextOption)
               ? yield* documentTextOption.value
                   .ensure(filePath)
                   .pipe(Effect.orElseSucceed(() => undefined))
-              : undefined;
-            const readablePath =
-              extractedPath ??
-              (attachment.type === "file" &&
-              (attachment.mimeType.startsWith("text/") ||
-                /\.(?:txt|md|markdown|json|csv|tsv|xml|yaml|yml|log|sql|ts|tsx|js|jsx|py|sh|html|css)$/iu.test(
+              : yield* DocumentText.resolveExtractedTextPath(filePath).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fs),
+                  Effect.orElseSucceed(() => undefined),
+                );
+            const mimeLower = attachment.mimeType.toLowerCase();
+            const isReadableTextFile =
+              attachment.type === "file" &&
+              (mimeLower.startsWith("text/") ||
+                mimeLower === "application/json" ||
+                mimeLower === "application/xml" ||
+                mimeLower === "image/svg+xml" ||
+                /\.(?:txt|md|markdown|json|csv|tsv|xml|yaml|yml|toml|ini|env|log|sql|ts|tsx|js|jsx|mjs|cjs|py|rb|go|rs|java|kt|c|cc|cpp|h|hpp|sh|bash|zsh|ps1|html|htm|css|scss|less|svg)$/iu.test(
                   attachment.name,
-                ))
-                ? filePath
-                : undefined);
+                ));
+            const readablePath = extractedPath ?? (isReadableTextFile ? filePath : undefined);
             if (!readablePath) {
               sections.push(
                 `### 附件：${attachment.name}\n（文件类型：${attachment.mimeType}，路径：${filePath}）`,
@@ -437,7 +469,10 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             sections.push(`### 附件：${attachment.name}\n\`\`\`\n${clipped}\n\`\`\``);
             totalChars += clipped.length;
           }
-          return sections.length === 0 ? "" : `## 随附文件资料\n${sections.join("\n\n")}`;
+          return {
+            textContext: sections.length === 0 ? "" : `## 随附文件资料\n${sections.join("\n\n")}`,
+            images,
+          };
         },
       );
 
@@ -969,7 +1004,8 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
               yield* encodeUnknownJson(tools.definitions).pipe(Effect.orElseSucceed(() => "[]")),
             ].join("\n")
           : "";
-        const attachmentContext = yield* loadTextGeneratorAttachments(input.attachments);
+        const { textContext: attachmentContext, images: attachmentImages } =
+          yield* loadTextGeneratorAttachments(input.attachments);
         const results: string[] = [];
         for (let step = 0; step <= 6; step++) {
           const text = yield* textGenerators
@@ -979,6 +1015,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
               prompt: [input.fullPrompt, attachmentContext, toolPrompt, ...results]
                 .filter(Boolean)
                 .join("\n\n"),
+              ...(attachmentImages.length > 0 ? { images: attachmentImages } : {}),
             })
             .pipe(Effect.mapError((err) => err.detail));
           const call = tools === undefined ? null : decodeToolCall(text.trim());

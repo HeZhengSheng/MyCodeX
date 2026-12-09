@@ -24,6 +24,7 @@ import { SECRET_REDACTED } from "../settingsSecrets.ts";
 import {
   TEXT_GENERATOR_DRIVERS,
   type TextGeneratorConnection,
+  type TextGeneratorImageInput,
   TextGeneratorRequestError,
 } from "./textGeneratorDrivers.ts";
 
@@ -42,6 +43,7 @@ export class TextGenerators extends Context.Service<
       readonly id: ProviderInstanceId;
       readonly model: string;
       readonly prompt: string;
+      readonly images?: ReadonlyArray<TextGeneratorImageInput>;
     }) => Effect.Effect<string, TextGenerationError>;
   }
 >()("t3/textGeneration/TextGenerators") {}
@@ -195,6 +197,7 @@ export const make = Effect.gen(function* () {
     readonly id: ProviderInstanceId;
     readonly model: string;
     readonly prompt: string;
+    readonly images?: ReadonlyArray<TextGeneratorImageInput>;
   }) {
     const config = yield* readConfig(input.id).pipe(
       Effect.mapError(
@@ -221,7 +224,9 @@ export const make = Effect.gen(function* () {
     }
     const driver = TEXT_GENERATOR_DRIVERS[config.kind];
     return yield* connect(config).pipe(
-      Effect.flatMap((connection) => driver.generate(connection, input.model, input.prompt)),
+      Effect.flatMap((connection) =>
+        driver.generate(connection, input.model, input.prompt, input.images),
+      ),
       Effect.provideService(HttpClient.HttpClient, http),
       Effect.mapError(
         (error) =>

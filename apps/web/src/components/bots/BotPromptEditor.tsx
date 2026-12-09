@@ -1,6 +1,6 @@
 import type { BotId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { useId, useRef, useState } from "react";
+import { type ComponentProps, useId, useRef, useState } from "react";
 
 import { collapseExpandedComposerCursor, detectComposerTrigger } from "../../composer-logic";
 import {
@@ -23,6 +23,7 @@ export function BotPromptEditor(props: {
   readonly value: string;
   readonly onChange: (value: string) => void;
   readonly onSend: () => void;
+  readonly onPaste?: ComponentProps<typeof ComposerPromptEditorTiptap>["onPaste"];
   readonly disabled: boolean;
   readonly embedded?: boolean;
 }) {
@@ -94,7 +95,7 @@ export function BotPromptEditor(props: {
           contextRecords={EMPTY_COMPOSER_CONTEXT_RECORDS}
           skills={[]}
           disabled={props.disabled}
-          placeholder={gt("输入消息，使用 @ 提及 Bot")}
+          placeholder={gt("输入消息、粘贴或拖拽图片与文件，使用 @ 提及 Bot")}
           ariaLabel={gt("Bot 消息")}
           suggestionListId={selected ? listId : undefined}
           activeSuggestionId={
@@ -108,7 +109,7 @@ export function BotPromptEditor(props: {
             setCursor({ collapsed, expanded });
             setDismissed(false);
           }}
-          onPaste={() => {}}
+          onPaste={props.onPaste ?? (() => {})}
           onCommandKeyDown={(key, event) => {
             if (event.isComposing) return false;
             if (selected && (key === "ArrowDown" || key === "ArrowUp")) {
