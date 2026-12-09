@@ -58,6 +58,14 @@ export const BotDispatchSource = Schema.Union([
 ]);
 export type BotDispatchSource = typeof BotDispatchSource.Type;
 
+export function botCollaborationKey(source: BotDispatchSource): string {
+  return JSON.stringify(
+    source.kind === "project"
+      ? [source.kind, source.projectId, source.threadId]
+      : [source.kind, source.botId, source.sessionId ?? null],
+  );
+}
+
 export const BotDispatchRequest = Schema.Struct({
   id: TrimmedNonEmptyString,
   source: BotDispatchSource,
@@ -67,6 +75,12 @@ export const BotDispatchRequest = Schema.Struct({
   origin: Schema.optional(BotDispatchOrigin),
   replyMessageId: Schema.optional(TrimmedNonEmptyString),
   summary: Schema.String,
+  request: Schema.optional(Schema.String),
+  attachments: Schema.optional(Schema.Array(ChatAttachment)),
+  sourceTitle: Schema.optional(Schema.String),
+  sourceName: Schema.optional(Schema.String),
+  archivedAt: Schema.optional(IsoDateTime),
+  updatedAt: Schema.optional(IsoDateTime),
   status: Schema.Literals([
     "running",
     "paused",
@@ -87,6 +101,8 @@ export type BotDispatchRequest = typeof BotDispatchRequest.Type;
 export const BotContextPack = Schema.Struct({
   source: BotDispatchSource,
   title: Schema.String,
+  sourceTitle: Schema.optional(Schema.String),
+  sourceName: Schema.optional(Schema.String),
   projectDirectory: Schema.optional(Schema.String),
   olderSummary: Schema.String,
   recentMessages: Schema.Array(Schema.Struct({ role: Schema.String, text: Schema.String })),
@@ -138,6 +154,7 @@ export const BotSession = Schema.Struct({
   compactedSummary: Schema.optional(Schema.String),
   compactedUpToMessageId: Schema.optional(TrimmedNonEmptyString),
   providerState: Schema.optional(BotSessionProviderState),
+  archivedAt: Schema.optional(IsoDateTime),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -256,6 +273,16 @@ export const BotRenameSessionInput = Schema.Struct({
   title: TrimmedNonEmptyString,
 });
 export type BotRenameSessionInput = typeof BotRenameSessionInput.Type;
+
+export const BotSetConversationArchivedInput = Schema.Struct({
+  botId: BotId,
+  conversation: Schema.Union([
+    Schema.Struct({ kind: Schema.Literal("direct"), sessionId: BotSessionId }),
+    Schema.Struct({ kind: Schema.Literal("collaboration"), dispatchId: BotDispatchRequest.fields.id }),
+  ]),
+  archived: Schema.Boolean,
+});
+export type BotSetConversationArchivedInput = typeof BotSetConversationArchivedInput.Type;
 
 export const BotDeleteSessionInput = Schema.Struct({
   botId: BotId,

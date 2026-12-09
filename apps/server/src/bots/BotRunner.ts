@@ -236,11 +236,15 @@ const loadBotWorkspaceContext = Effect.fn("BotRunner.loadBotWorkspaceContext")(f
   } satisfies BotWorkspaceContext;
 });
 
+function buildPersonaResponseInstruction(botName: string): string {
+  return `请严格以「${botName}」在 SOUL.md 中定义的人格特征、说话口吻、表达习惯与职责边界直接作答，体现鲜明的角色辨识度，避免退化为千篇一律的通用 AI 助手腔调；基于知识库资料与已挂载的工具准确回应（使用清晰易读的中文 Markdown；若缺乏必要信息或工具未挂载，请以你的角色口吻如实说明，切勿编造结果）。`;
+}
+
 function buildWorkspaceContextBlock(bot: BotRecord, wsCtx: BotWorkspaceContext): string[] {
   return [
     `你是数字员工「${bot.name}」，运行在 MX Code 纯本地工作区（${bot.workspaceDir}，不绑定任何 Git 仓库）。`,
     "",
-    "## 角色职责（SOUL.md）",
+    "## 角色身份、人格与职责（SOUL.md）",
     cleanSoulText(wsCtx.soul),
     "",
     "## 长期记忆（MEMORY.md）",
@@ -272,7 +276,7 @@ function buildDispatchPrompt(input: {
     `## 本轮用户指令（来自 ${sender}）`,
     userText,
     "",
-    "请直接基于以上职责、知识库资料与已挂载的工具准确作答（使用清晰简洁的中文 Markdown；如果缺乏必要信息或工具未挂载，请如实说明，切勿编造结果）。",
+    buildPersonaResponseInstruction(bot.name),
   ].join("\n");
 }
 
@@ -307,23 +311,24 @@ function buildDirectFullPrompt(input: {
     `## 本轮用户指令（来自 ${sender}）`,
     userText,
     "",
-    "请直接基于以上职责、知识库资料与已挂载的工具准确作答（使用清晰简洁的中文 Markdown；如果缺乏必要信息或工具未挂载，请如实说明，切勿编造结果）。",
+    buildPersonaResponseInstruction(bot.name),
   ].join("\n");
 }
 
 function buildDirectResumePrompt(input: {
+  readonly botName: string;
   readonly userText: string;
   readonly sender: string;
   readonly wsCtx: BotWorkspaceContext;
   readonly contextChanged: boolean;
   readonly newExternalReplies: ReadonlyArray<SessionHistoryEntry>;
 }): string {
-  const { userText, sender, wsCtx, contextChanged, newExternalReplies } = input;
+  const { botName, userText, sender, wsCtx, contextChanged, newExternalReplies } = input;
   return [
     ...(contextChanged
       ? [
           "## 配置与知识库已更新（以以下最新内容为准）",
-          "### 角色职责（SOUL.md）",
+          "### 角色身份、人格与职责（SOUL.md）",
           cleanSoulText(wsCtx.soul),
           "",
           "### 长期记忆（MEMORY.md）",
@@ -343,6 +348,8 @@ function buildDirectResumePrompt(input: {
       : []),
     `## 本轮用户指令（来自 ${sender}）`,
     userText,
+    "",
+    `（请继续保持「${botName}」在 SOUL.md 中设定的人格特征、说话口吻与习惯用语作答，勿退化为通用助手腔调。）`,
   ].join("\n");
 }
 
@@ -1174,6 +1181,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             historyEntries,
           });
           const resumePrompt = buildDirectResumePrompt({
+            botName: bot.name,
             userText,
             sender,
             wsCtx,

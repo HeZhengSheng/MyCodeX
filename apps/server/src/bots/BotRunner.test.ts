@@ -1190,6 +1190,7 @@ it.effect(
         assert.strictEqual(resumeCount, 0);
         assert.strictEqual(capturedTurns[0]?.runOrdinal, 1);
         assert.include(capturedTurns[0]!.text, "初始职责 V1");
+        assert.include(capturedTurns[0]!.text, "请严格以「分析师」在 SOUL.md 中定义的人格特征");
 
         // Turn 2 in session 1 resumes the same native thread without re-sending SOUL.md.
         yield* bots.sendMessage({
@@ -1203,6 +1204,7 @@ it.effect(
         assert.strictEqual(capturedTurns[1]?.runOrdinal, 2);
         assert.strictEqual(capturedTurns[1]?.nativeThreadHasTurns, true);
         assert.notInclude(capturedTurns[1]!.text, "初始职责 V1");
+        assert.include(capturedTurns[1]!.text, "请继续保持「分析师」在 SOUL.md 中设定的人格特征");
 
         // Updating SOUL.md triggers an incremental sync on Turn 3 while still resuming the thread.
         yield* bots.upsert({

@@ -1,4 +1,5 @@
 import {
+  botCollaborationKey,
   BotDispatchRequest,
   BotError,
   type BotContextPack,
@@ -52,6 +53,8 @@ export interface BotDispatchExecution {
 export function makeBotContextPack(input: {
   readonly source: BotContextPack["source"];
   readonly title: string;
+  readonly sourceTitle?: string;
+  readonly sourceName?: string;
   readonly projectDirectory?: string;
   readonly messages: ReadonlyArray<{ readonly role: string; readonly text: string }>;
 }): BotContextPack {
@@ -67,6 +70,8 @@ export function makeBotContextPack(input: {
   return {
     source: input.source,
     title: input.title,
+    ...(input.sourceTitle === undefined ? {} : { sourceTitle: input.sourceTitle }),
+    ...(input.sourceName === undefined ? {} : { sourceName: input.sourceName }),
     ...(input.projectDirectory === undefined ? {} : { projectDirectory: input.projectDirectory }),
     olderSummary: [
       ...(older.length > excerpts.length
@@ -148,6 +153,31 @@ export const makeBotDispatch = Effect.fn("BotService.makeDispatch")(function* (s
     Effect.mapError((cause) => new BotError({ message: String(cause) })),
   );
 
+  const setArchived = Effect.fn("BotService.setCollaborationArchived")(
+    function* (botId: BotId, dispatchId: string, archived: boolean) {
+      const card = cards.get(dispatchId);
+      if (!card || card.botId !== botId) {
+        return yield* new BotError({ message: "Collaboration conversation not found." });
+      }
+      const key = botCollaborationKey(card.source);
+      const group = [...cards.values()].filter(
+        (entry) => entry.botId === botId && botCollaborationKey(entry.source) === key,
+      );
+      if (group.at(-1)?.id !== dispatchId) {
+        return yield* new BotError({ message: "This conversation has a newer request." });
+      }
+      if (archived && group.some((entry) =>
+        entry.status === "running" || entry.status === "paused" || entry.status === "needs_confirmation"
+      )) {
+        return yield* new BotError({ message: "This conversation still has an active request." });
+      }
+      if (Boolean(card.archivedAt) === archived) return;
+      const { archivedAt: _archivedAt, ...active } = card;
+      yield* publish(archived ? { ...active, archivedAt: yield* services.now() } : active);
+    },
+    lock.withPermit,
+  );
+
   const publishStreamingText = Effect.fn("BotService.publishDispatchStream")(function* (
     dispatchId: string,
     text: string,
@@ -208,6 +238,10 @@ export const makeBotDispatch = Effect.fn("BotService.makeDispatch")(function* (s
           mode: input.mode ?? "ask",
           origin: input.origin ?? "tool",
           summary: input.request.slice(0, 300),
+          request: input.request,
+          sourceTitle: input.context.sourceTitle ?? input.context.title,
+          ...(input.context.sourceName === undefined ? {} : { sourceName: input.context.sourceName }),
+          ...(input.attachments?.length ? { attachments: input.attachments } : {}),
           status:
             error !== undefined
               ? "failed"
@@ -286,7 +320,11 @@ export const makeBotDispatch = Effect.fn("BotService.makeDispatch")(function* (s
               result: error.message.slice(0, 2_000),
             }),
           ),
-          Effect.tap((result) => lock.withPermit(publish(result))),
+          Effect.tap((result) =>
+            Effect.flatMap(services.now(), (updatedAt) =>
+              lock.withPermit(publish({ ...result, updatedAt })),
+            ),
+          ),
           Effect.exit,
           Effect.flatMap((exit) => Deferred.done(done, exit)),
           Effect.ensuring(
@@ -310,5 +348,5 @@ export const makeBotDispatch = Effect.fn("BotService.makeDispatch")(function* (s
       { concurrency: "unbounded" },
     );
   });
-  return { dispatch, action, list: () => [...cards.values()] };
+  return { dispatch, action, setArchived, list: () => [...cards.values()] };
 });
