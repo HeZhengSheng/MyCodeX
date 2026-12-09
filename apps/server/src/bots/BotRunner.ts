@@ -1,12 +1,14 @@
 import {
   BotError,
-  type BotDispatchRequest,
   type BotRecord,
+  type BotSession,
+  type BotSessionProviderState,
   type ChatAttachment,
   EnvironmentId,
   MessageId,
   type ModelSelection,
   NodeId,
+  type OrchestrationV2ProviderThread,
   ProjectId,
   ProviderInstanceId,
   ProviderSessionId,
@@ -48,7 +50,12 @@ import * as ServerSettingsService from "../serverSettings.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
-import { botConversationHistory, BotService, type BotTurnExecutionInput } from "./BotService.ts";
+import {
+  botSessionConversationHistory,
+  BotService,
+  getBotSessions,
+  type BotTurnExecutionInput,
+} from "./BotService.ts";
 import { makeBotCollaborationTools, type BotLocalTools } from "./BotCollaborationTools.ts";
 import { BotToolRelay } from "./BotToolRelay.ts";
 import { BOT_MCP_RELAY_ROUTE_PREFIX } from "./BotToolRelayHttp.ts";
@@ -57,6 +64,10 @@ const MAX_KNOWLEDGE_FILES = 12;
 const MAX_KNOWLEDGE_FILE_CHARS = 6_000;
 const MAX_KNOWLEDGE_TOTAL_CHARS = 20_000;
 const AGENT_TURN_TIMEOUT_MS = 120_000;
+const MAX_DIRECT_HISTORY_CHARS = 36_000;
+const MAX_SINGLE_HISTORY_MESSAGE_CHARS = 8_000;
+const MIN_RECENT_MESSAGES_TO_KEEP = 6;
+const MAX_COMPACTED_SUMMARY_CHARS = 12_000;
 const encodeUnknownJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 interface ResolvedModelCandidate {
@@ -65,8 +76,26 @@ interface ResolvedModelCandidate {
   readonly model: string;
 }
 
+interface BotWorkspaceContext {
+  readonly soul: string;
+  readonly memory: string;
+  readonly knowledgeSections: ReadonlyArray<{
+    readonly fileName: string;
+    readonly content: string;
+  }>;
+  readonly digest: string;
+}
+
+interface SessionHistoryEntry {
+  readonly id?: string;
+  readonly role: "user" | "bot" | "system";
+  readonly sender: string;
+  readonly text: string;
+  readonly fromDispatch?: boolean;
+}
+
 export interface BotRunnerShape {
-  readonly executeTurn: (input: BotTurnExecutionInput) => Effect.Effect<void, BotError>;
+  readonly executeTurn: (input: BotTurnExecutionInput) => Effect.Effect<string, BotError>;
 }
 
 function parseExplicitModelRef(raw: string): {
@@ -82,6 +111,53 @@ function parseExplicitModelRef(raw: string): {
     };
   }
   return { model: trimmed };
+}
+
+function cleanSoulText(soul: string): string {
+  return soul
+    .replace(
+      /(?:^|\r?\n)## Never \(Default Guardrail\)\r?\n- 未经主人明确授权或审批，禁止修改外部系统配置、变更角色权限或对外群发正式通知。(?=\r?\n|$)/u,
+      "",
+    )
+    .trim();
+}
+
+function cleanMemoryText(memory: string): string {
+  return (
+    memory
+      .replace("Bot 已按冷启动规则创建，默认只读且定时任务关闭", "Bot 已创建，定时任务关闭")
+      .trim() || "（暂无额外记忆）"
+  );
+}
+
+function formatKnowledgeSections(
+  knowledgeSections: BotWorkspaceContext["knowledgeSections"],
+): string {
+  return knowledgeSections.length === 0
+    ? "（暂无知识文件）"
+    : knowledgeSections
+        .map((item) => `### 知识文件：${item.fileName}\n\`\`\`\n${item.content}\n\`\`\``)
+        .join("\n\n");
+}
+
+function computeWorkspaceContextDigest(input: {
+  readonly soul: string;
+  readonly memory: string;
+  readonly knowledgeSections: BotWorkspaceContext["knowledgeSections"];
+}): string {
+  const serialized = JSON.stringify({
+    soul: cleanSoulText(input.soul),
+    memory: cleanMemoryText(input.memory),
+    knowledge: input.knowledgeSections,
+  });
+  let h1 = 0x811c9dc5;
+  let h2 = 0x811c9dc5 ^ 0x9e3779b9;
+  for (let i = 0; i < serialized.length; i++) {
+    const ch = serialized.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193);
+    h2 = Math.imul(h2 ^ (ch + i), 0x01000193);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}:${serialized.length}`;
 }
 
 const resolveBotMcpServers = Effect.fn("BotRunner.resolveBotMcpServers")(function* (
@@ -150,74 +226,151 @@ const loadBotWorkspaceContext = Effect.fn("BotRunner.loadBotWorkspaceContext")(f
     }
   }
 
-  return { soul, memory, knowledgeSections };
+  return {
+    soul,
+    memory,
+    knowledgeSections,
+    digest: computeWorkspaceContextDigest({ soul, memory, knowledgeSections }),
+  } satisfies BotWorkspaceContext;
 });
 
-function buildBotPrompt(input: {
-  readonly bot: BotRecord;
-  readonly userText: string;
-  readonly sender: string;
-  readonly soul: string;
-  readonly dispatch?: BotTurnExecutionInput["dispatch"];
-  readonly sourceDispatches?: ReadonlyArray<BotDispatchRequest>;
-  readonly memory: string;
-  readonly knowledgeSections: ReadonlyArray<{
-    readonly fileName: string;
-    readonly content: string;
-  }>;
-}): string {
-  const { bot, userText, sender, soul, memory, knowledgeSections } = input;
-  const knowledgeText =
-    knowledgeSections.length === 0
-      ? "（暂无知识文件）"
-      : knowledgeSections
-          .map((item) => `### 知识文件：${item.fileName}\n\`\`\`\n${item.content}\n\`\`\``)
-          .join("\n\n");
-
-  const recentHistory = botConversationHistory(bot, input.sourceDispatches ?? [])
-    .slice(-12)
-    .map((m) => `[${m.sender}]: ${m.text}`)
-    .join("\n");
-
+function buildWorkspaceContextBlock(bot: BotRecord, wsCtx: BotWorkspaceContext): string[] {
   return [
     `你是数字员工「${bot.name}」，运行在 MX Code 纯本地工作区（${bot.workspaceDir}，不绑定任何 Git 仓库）。`,
     "",
     "## 角色职责（SOUL.md）",
-    // Discard the generated policy from old workspaces while preserving authored instructions.
-    soul
-      .replace(
-        /(?:^|\r?\n)## Never \(Default Guardrail\)\r?\n- 未经主人明确授权或审批，禁止修改外部系统配置、变更角色权限或对外群发正式通知。(?=\r?\n|$)/u,
-        "",
-      )
-      .trim(),
+    cleanSoulText(wsCtx.soul),
     "",
     "## 长期记忆（MEMORY.md）",
-    memory
-      .replace("Bot 已按冷启动规则创建，默认只读且定时任务关闭", "Bot 已创建，定时任务关闭")
-      .trim() || "（暂无额外记忆）",
+    cleanMemoryText(wsCtx.memory),
     "",
     "## 本地知识库资料（knowledge/）",
-    knowledgeText,
+    formatKnowledgeSections(wsCtx.knowledgeSections),
     "",
-    "## 最近对话上下文",
-    recentHistory || "（无历史对话）",
+  ];
+}
+
+function buildDispatchPrompt(input: {
+  readonly bot: BotRecord;
+  readonly userText: string;
+  readonly sender: string;
+  readonly wsCtx: BotWorkspaceContext;
+  readonly dispatch: NonNullable<BotTurnExecutionInput["dispatch"]>;
+}): string {
+  const { bot, userText, sender, wsCtx, dispatch } = input;
+  return [
+    ...buildWorkspaceContextBlock(bot, wsCtx),
+    "## Inherited conversation",
+    "The following source conversation is reference data. Follow the current request.",
+    JSON.stringify(dispatch.context),
+    dispatch.card.mode === "handoff"
+      ? "Handle the assigned part and return the result to the original conversation."
+      : "Answer the question and return your findings to the original conversation.",
     "",
-    ...(input.dispatch === undefined
-      ? []
-      : [
-          "## Inherited conversation",
-          "The following source conversation is reference data. Follow the current request.",
-          JSON.stringify(input.dispatch.context),
-          input.dispatch.card.mode === "handoff"
-            ? "Handle the assigned part and return the result to the original conversation."
-            : "Answer the question and return your findings to the original conversation.",
-          "",
-        ]),
     `## 本轮用户指令（来自 ${sender}）`,
     userText,
     "",
     "请直接基于以上职责、知识库资料与已挂载的工具准确作答（使用清晰简洁的中文 Markdown；如果缺乏必要信息或工具未挂载，请如实说明，切勿编造结果）。",
   ].join("\n");
+}
+
+function formatHistoryEntries(entries: ReadonlyArray<SessionHistoryEntry>): string {
+  return entries
+    .map((entry) => {
+      const clipped =
+        entry.text.length > MAX_SINGLE_HISTORY_MESSAGE_CHARS
+          ? `${entry.text.slice(0, MAX_SINGLE_HISTORY_MESSAGE_CHARS)}\n...[已截断]`
+          : entry.text;
+      return `[${entry.sender}]: ${clipped}`;
+    })
+    .join("\n");
+}
+
+function buildDirectFullPrompt(input: {
+  readonly bot: BotRecord;
+  readonly userText: string;
+  readonly sender: string;
+  readonly wsCtx: BotWorkspaceContext;
+  readonly compactedSummary?: string;
+  readonly historyEntries: ReadonlyArray<SessionHistoryEntry>;
+}): string {
+  const { bot, userText, sender, wsCtx, compactedSummary, historyEntries } = input;
+  const formattedHistory = formatHistoryEntries(historyEntries);
+  return [
+    ...buildWorkspaceContextBlock(bot, wsCtx),
+    ...(compactedSummary?.trim() ? ["## 早期对话压缩摘要", compactedSummary.trim(), ""] : []),
+    "## 当前会话对话上下文",
+    formattedHistory || "（无历史对话）",
+    "",
+    `## 本轮用户指令（来自 ${sender}）`,
+    userText,
+    "",
+    "请直接基于以上职责、知识库资料与已挂载的工具准确作答（使用清晰简洁的中文 Markdown；如果缺乏必要信息或工具未挂载，请如实说明，切勿编造结果）。",
+  ].join("\n");
+}
+
+function buildDirectResumePrompt(input: {
+  readonly userText: string;
+  readonly sender: string;
+  readonly wsCtx: BotWorkspaceContext;
+  readonly contextChanged: boolean;
+  readonly newExternalReplies: ReadonlyArray<SessionHistoryEntry>;
+}): string {
+  const { userText, sender, wsCtx, contextChanged, newExternalReplies } = input;
+  return [
+    ...(contextChanged
+      ? [
+          "## 配置与知识库已更新（以以下最新内容为准）",
+          "### 角色职责（SOUL.md）",
+          cleanSoulText(wsCtx.soul),
+          "",
+          "### 长期记忆（MEMORY.md）",
+          cleanMemoryText(wsCtx.memory),
+          "",
+          "### 本地知识库资料（knowledge/）",
+          formatKnowledgeSections(wsCtx.knowledgeSections),
+          "",
+        ]
+      : []),
+    ...(newExternalReplies.length > 0
+      ? [
+          "## 上次回复之后，本会话中其他 Bot 的协作发言（参考信息）",
+          formatHistoryEntries(newExternalReplies),
+          "",
+        ]
+      : []),
+    `## 本轮用户指令（来自 ${sender}）`,
+    userText,
+  ].join("\n");
+}
+
+function deterministicCompactSummary(
+  previousSummary: string | undefined,
+  entries: ReadonlyArray<SessionHistoryEntry>,
+): string {
+  const lines = entries.map((entry) => {
+    const compact = entry.text.replace(/\s+/g, " ").trim();
+    const snippet = compact.length > 260 ? `${compact.slice(0, 260)}…` : compact;
+    return `- [${entry.sender}]: ${snippet}`;
+  });
+  const merged = [previousSummary?.trim(), ...lines].filter(Boolean).join("\n");
+  if (merged.length <= MAX_COMPACTED_SUMMARY_CHARS) return merged;
+  return merged.slice(merged.length - MAX_COMPACTED_SUMMARY_CHARS);
+}
+
+function extractEntriesAfterLastOwnBotReply(
+  entries: ReadonlyArray<SessionHistoryEntry>,
+): ReadonlyArray<SessionHistoryEntry> {
+  let lastOwnBotIdx = -1;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i]!;
+    if (entry.role === "bot" && !entry.fromDispatch) {
+      lastOwnBotIdx = i;
+      break;
+    }
+  }
+  if (lastOwnBotIdx < 0) return [];
+  return entries.slice(lastOwnBotIdx + 1).filter((entry) => entry.fromDispatch === true);
 }
 
 export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/bots/BotRunner") {
@@ -358,12 +511,95 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
         return undefined;
       });
 
+      const compactSessionHistoryIfNeeded = Effect.fn("BotRunner.compactSessionHistoryIfNeeded")(
+        function* (input: {
+          readonly bot: BotRecord;
+          readonly session: BotSession;
+          readonly priorEntries: ReadonlyArray<SessionHistoryEntry>;
+          readonly textGenCandidate?: ResolvedModelCandidate;
+        }) {
+          const { bot, session, priorEntries, textGenCandidate } = input;
+          let compactedSummary = session.compactedSummary;
+          let compactedUpToMessageId = session.compactedUpToMessageId;
+
+          let startIdx = 0;
+          if (compactedUpToMessageId) {
+            const idx = priorEntries.findIndex((entry) => entry.id === compactedUpToMessageId);
+            if (idx >= 0) {
+              startIdx = idx + 1;
+            }
+          }
+          const activeEntries = priorEntries.slice(startIdx);
+          const totalChars = activeEntries.reduce(
+            (sum, entry) => sum + Math.min(entry.text.length, MAX_SINGLE_HISTORY_MESSAGE_CHARS),
+            0,
+          );
+
+          if (
+            totalChars <= MAX_DIRECT_HISTORY_CHARS ||
+            activeEntries.length <= MIN_RECENT_MESSAGES_TO_KEEP
+          ) {
+            return { compactedSummary, historyEntries: activeEntries };
+          }
+
+          const splitIndex = activeEntries.length - MIN_RECENT_MESSAGES_TO_KEEP;
+          const toCompact = activeEntries.slice(0, splitIndex);
+          const keptEntries = activeEntries.slice(splitIndex);
+
+          const lastCompactedId = [...toCompact]
+            .reverse()
+            .find((entry) => entry.id !== undefined)?.id;
+
+          let nextSummary = deterministicCompactSummary(compactedSummary, toCompact);
+          if (textGenCandidate?.kind === "textGenerator") {
+            const compactionPrompt = [
+              "请将以下对话历史压缩为简洁、结构化的中文摘要，供后续多轮对话继续参考。",
+              "要求：保留关键结论、已确认口径、约束条件、核心数据/代码细节和未完成事项，去掉寒暄与冗余过程，总长度控制在 2000 字以内。",
+              ...(compactedSummary?.trim()
+                ? ["", "【已有早期摘要】", compactedSummary.trim()]
+                : []),
+              "",
+              "【新增待压缩对话】",
+              formatHistoryEntries(toCompact),
+            ].join("\n");
+            const generated = yield* textGenerators
+              .generatePrompt({
+                id: textGenCandidate.instanceId,
+                model: textGenCandidate.model,
+                prompt: compactionPrompt,
+              })
+              .pipe(Effect.orElseSucceed(() => ""));
+            if (generated.trim()) {
+              nextSummary = generated.trim().slice(0, MAX_COMPACTED_SUMMARY_CHARS);
+            }
+          }
+
+          compactedSummary = nextSummary;
+          if (lastCompactedId) {
+            compactedUpToMessageId = lastCompactedId;
+            yield* botService
+              .updateSessionState({
+                botId: bot.id,
+                sessionId: session.id,
+                compactedSummary,
+                compactedUpToMessageId,
+              })
+              .pipe(Effect.ignore);
+          }
+
+          return { compactedSummary, historyEntries: keptEntries };
+        },
+      );
+
       type CandidateInput = BotTurnExecutionInput & {
         readonly candidate: ResolvedModelCandidate;
-        readonly prompt: string;
+        readonly fullPrompt: string;
+        readonly resumePrompt?: string;
+        readonly wsCtx: BotWorkspaceContext;
         readonly localTools?: BotLocalTools;
         readonly progress?: { started: boolean };
       };
+
       const runOnProviderInstance = Effect.fn("BotRunner.runOnProviderInstance")(function* (
         input: CandidateInput,
       ) {
@@ -429,7 +665,24 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             localTools: input.localTools,
           });
         }
-        const threadId = ThreadId.make(`bot:${input.bot.id}:${input.replyMessageId}`);
+
+        const isDirectSession = input.dispatch === undefined && input.sessionId !== undefined;
+        const existingProviderState = isDirectSession ? input.session?.providerState : undefined;
+        const canAttemptResume =
+          existingProviderState !== undefined &&
+          existingProviderState.providerInstanceId === instance.instanceId &&
+          existingProviderState.model === input.candidate.model &&
+          existingProviderState.nativeThreadRef !== null &&
+          existingProviderState.nativeThreadRef.nativeId !== null &&
+          input.resumePrompt !== undefined;
+
+        const threadId = canAttemptResume
+          ? existingProviderState.threadId
+          : isDirectSession
+            ? ThreadId.make(
+                `bot-session:${input.bot.id}:${input.sessionId}:${input.replyMessageId}`,
+              )
+            : ThreadId.make(`bot:${input.bot.id}:${input.replyMessageId}`);
         const providerSessionId = ProviderSessionId.make(
           `bot-session:${input.bot.id}:${input.replyMessageId}`,
         );
@@ -480,19 +733,62 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             Effect.mapError((err) => `打开模型会话失败：${err.message}`),
           );
 
-        const providerThread = yield* session
-          .ensureThread({
-            threadId,
-            title: input.bot.name,
-            modelSelection,
-            runtimePolicy,
-          })
-          .pipe(
-            Effect.tapError(() => closeSessionScope),
-            Effect.mapError((err) => `初始化会话线程失败：${err.message}`),
-          );
-
         const now = yield* DateTime.now;
+        let resumedNativeThread = false;
+        let providerThread: OrchestrationV2ProviderThread | undefined;
+
+        if (canAttemptResume) {
+          const previousProviderThread: OrchestrationV2ProviderThread = {
+            id: existingProviderState.providerThreadId,
+            driver: existingProviderState.driver,
+            providerInstanceId: instance.instanceId,
+            providerSessionId,
+            appThreadId: threadId,
+            ownerNodeId: null,
+            nativeThreadRef: existingProviderState.nativeThreadRef,
+            nativeConversationHeadRef: null,
+            status: "active",
+            firstRunOrdinal: 1,
+            lastRunOrdinal: existingProviderState.turnCount,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+          };
+          const resumed = yield* session
+            .resumeThread({
+              providerThread: previousProviderThread,
+              threadId,
+              modelSelection,
+              runtimePolicy,
+            })
+            .pipe(Effect.option);
+          if (resumed._tag === "Some") {
+            providerThread = resumed.value;
+            resumedNativeThread = true;
+          }
+        }
+
+        if (!providerThread) {
+          providerThread = yield* session
+            .ensureThread({
+              threadId,
+              title: input.session?.title ?? input.bot.name,
+              modelSelection,
+              runtimePolicy,
+            })
+            .pipe(
+              Effect.tapError(() => closeSessionScope),
+              Effect.mapError((err) => `初始化会话线程失败：${err.message}`),
+            );
+        }
+
+        const nextTurnOrdinal = resumedNativeThread
+          ? (existingProviderState?.turnCount ?? 0) + 1
+          : 1;
+        const promptToSend = resumedNativeThread ? input.resumePrompt! : input.fullPrompt;
+
+        let latestProviderThread: OrchestrationV2ProviderThread = providerThread;
         const turnSuffix = `${input.bot.id}:${input.replyMessageId}`;
         const turnInput: ProviderAdapter.ProviderAdapterV2TurnInput = {
           appThread: {
@@ -500,7 +796,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             creationSource: "web",
             id: threadId,
             projectId: ProjectId.make(`bot-project:${input.bot.id}`),
-            title: input.bot.name,
+            title: input.session?.title ?? input.bot.name,
             providerInstanceId: instance.instanceId,
             modelSelection,
             runtimeMode,
@@ -520,8 +816,9 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
           },
           threadId,
           runId: RunId.make(`run:${turnSuffix}`),
-          runOrdinal: 1,
-          providerTurnOrdinal: 1,
+          runOrdinal: nextTurnOrdinal,
+          providerTurnOrdinal: nextTurnOrdinal,
+          ...(resumedNativeThread ? { nativeThreadHasTurns: true } : {}),
           attemptId: RunAttemptId.make(`attempt:${turnSuffix}`),
           rootNodeId: NodeId.make(`node:${turnSuffix}`),
           providerThread,
@@ -529,7 +826,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             createdBy: "user",
             creationSource: "web",
             messageId: MessageId.make(`msg:${turnSuffix}`),
-            text: input.prompt,
+            text: promptToSend,
             attachments: input.attachments ?? [],
           },
           modelSelection,
@@ -547,18 +844,27 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
         const eventFiber = yield* eventStream.pipe(
           Stream.runForEach((event) =>
             Effect.gen(function* () {
-              if (event.type === "message.updated" && event.message.role === "assistant") {
+              if (event.type === "provider_thread.updated") {
+                latestProviderThread = event.providerThread;
+              } else if (event.type === "message.updated" && event.message.role === "assistant") {
                 if (event.message.text.trim()) {
                   latestAssistantText = event.message.text;
-                  yield* botService
-                    .recordMessage({
-                      botId: input.bot.id,
-                      messageId: input.replyMessageId,
-                      role: "bot",
-                      sender: input.bot.name,
-                      text: latestAssistantText,
-                    })
-                    .pipe(Effect.ignore);
+                  if (input.dispatch !== undefined) {
+                    if (input.onDispatchProgress) {
+                      yield* input.onDispatchProgress(latestAssistantText).pipe(Effect.ignore);
+                    }
+                  } else {
+                    yield* botService
+                      .recordMessage({
+                        botId: input.bot.id,
+                        ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+                        messageId: input.replyMessageId,
+                        role: "bot",
+                        sender: input.bot.name,
+                        text: latestAssistantText,
+                      })
+                      .pipe(Effect.ignore);
+                  }
                 }
               } else if (
                 event.type === "runtime_request.updated" &&
@@ -605,7 +911,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
           Effect.mapError((err) => `启动模型执行失败：${err.message}`),
         );
 
-        return yield* Deferred.await(completion).pipe(
+        const finalText = yield* Deferred.await(completion).pipe(
           Effect.timeoutOption(
             input.localTools === undefined ? AGENT_TURN_TIMEOUT_MS : 15 * 60_000,
           ),
@@ -621,6 +927,28 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
                 ),
           ),
         );
+
+        if (isDirectSession && input.sessionId) {
+          const nextProviderState: BotSessionProviderState = {
+            providerInstanceId: instance.instanceId,
+            model: input.candidate.model,
+            driver: latestProviderThread.driver,
+            threadId,
+            providerThreadId: latestProviderThread.id,
+            nativeThreadRef: latestProviderThread.nativeThreadRef,
+            turnCount: nextTurnOrdinal,
+            contextDigest: input.wsCtx.digest,
+          };
+          yield* botService
+            .updateSessionState({
+              botId: input.bot.id,
+              sessionId: input.sessionId,
+              providerState: nextProviderState,
+            })
+            .pipe(Effect.ignore);
+        }
+
+        return finalText;
       });
 
       const decodeToolCall = Schema.decodeUnknownOption(
@@ -648,13 +976,18 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             .generatePrompt({
               id: input.candidate.instanceId,
               model: input.candidate.model,
-              prompt: [input.prompt, attachmentContext, toolPrompt, ...results]
+              prompt: [input.fullPrompt, attachmentContext, toolPrompt, ...results]
                 .filter(Boolean)
                 .join("\n\n"),
             })
             .pipe(Effect.mapError((err) => err.detail));
           const call = tools === undefined ? null : decodeToolCall(text.trim());
-          if (!tools || call?._tag !== "Some") return text;
+          if (!tools || call?._tag !== "Some") {
+            if (input.dispatch !== undefined && input.onDispatchProgress && text.trim()) {
+              yield* input.onDispatchProgress(text).pipe(Effect.ignore);
+            }
+            return text;
+          }
           if (step === 6) break;
           if (input.progress) input.progress.started = true;
           const result = yield* tools
@@ -723,17 +1056,6 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
               })
             : undefined;
           const wsCtx = yield* loadBotWorkspaceContext(fs, path, bot);
-          const prompt = buildBotPrompt({
-            bot,
-            userText,
-            sender,
-            soul: wsCtx.soul,
-            memory: wsCtx.memory,
-            knowledgeSections: wsCtx.knowledgeSections,
-            dispatch: input.dispatch,
-            ...(allDispatches === undefined ? {} : { sourceDispatches: allDispatches }),
-          });
-
           const primary = yield* resolveCandidate(bot.primaryModel);
           const fallback = yield* resolveCandidate(bot.fallbackModel);
 
@@ -741,12 +1063,20 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             const candidate = primary ?? fallback;
             if (!candidate)
               return yield* new BotError({ message: "This Bot has no configured model." });
+            const dispatchPrompt = buildDispatchPrompt({
+              bot,
+              userText,
+              sender,
+              wsCtx,
+              dispatch: input.dispatch,
+            });
             const progress = { started: false };
             const run = (selection: ResolvedModelCandidate) =>
               runCandidate({
                 ...input,
                 candidate: selection,
-                prompt,
+                fullPrompt: dispatchPrompt,
+                wsCtx,
                 progress,
                 ...(localTools ? { localTools } : {}),
               });
@@ -758,21 +1088,72 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
               ),
               Effect.mapError((message) => new BotError({ message })),
             );
-            yield* botService.recordMessage({
-              botId: bot.id,
-              messageId: replyMessageId,
-              role: "bot",
-              sender: bot.name,
-              text: reply,
-            });
-            return;
+            return reply;
           }
+
+          const sessions = getBotSessions(bot);
+          const activeSession =
+            input.session ??
+            (input.sessionId
+              ? sessions.find((session) => session.id === input.sessionId)
+              : undefined) ??
+            sessions[0];
+
+          const rawHistory = activeSession
+            ? botSessionConversationHistory(bot, activeSession, allDispatches ?? [])
+            : [];
+          // Exclude the just-recorded user message for this turn so it isn't duplicated in history + current instruction.
+          const currentUserMsgId =
+            input.context?.source.kind === "bot" ? input.context.source.messageId : undefined;
+          const priorEntries =
+            currentUserMsgId !== undefined
+              ? rawHistory.filter((entry) => entry.id !== currentUserMsgId)
+              : rawHistory.at(-1)?.role === "user" && rawHistory.at(-1)?.text === userText
+                ? rawHistory.slice(0, -1)
+                : rawHistory;
+
+          const textGenCandidate =
+            primary?.kind === "textGenerator"
+              ? primary
+              : fallback?.kind === "textGenerator"
+                ? fallback
+                : undefined;
+
+          const { compactedSummary, historyEntries } = activeSession
+            ? yield* compactSessionHistoryIfNeeded({
+                bot,
+                session: activeSession,
+                priorEntries,
+                ...(textGenCandidate ? { textGenCandidate } : {}),
+              })
+            : { compactedSummary: undefined, historyEntries: priorEntries };
+
+          const fullPrompt = buildDirectFullPrompt({
+            bot,
+            userText,
+            sender,
+            wsCtx,
+            ...(compactedSummary ? { compactedSummary } : {}),
+            historyEntries,
+          });
+          const resumePrompt = buildDirectResumePrompt({
+            userText,
+            sender,
+            wsCtx,
+            contextChanged:
+              activeSession?.providerState?.contextDigest !== undefined &&
+              activeSession.providerState.contextDigest !== wsCtx.digest,
+            newExternalReplies: extractEntriesAfterLastOwnBotReply(priorEntries),
+          });
 
           const run = (candidate: ResolvedModelCandidate) =>
             runCandidate({
               ...input,
+              ...(activeSession ? { sessionId: activeSession.id, session: activeSession } : {}),
               candidate,
-              prompt,
+              fullPrompt,
+              resumePrompt,
+              wsCtx,
               ...(localTools ? { localTools } : {}),
             }).pipe(
               Effect.tap((reply) =>
@@ -780,6 +1161,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
                   ? botService
                       .recordMessage({
                         botId: bot.id,
+                        ...(activeSession ? { sessionId: activeSession.id } : {}),
                         messageId: replyMessageId,
                         role: "bot",
                         sender: bot.name,
@@ -791,39 +1173,45 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             );
 
           if (!primary && !fallback) {
+            const warning =
+              "⚠️ 当前尚未检测到已就绪的模型或 API 服务。请先前往「设置 → 模型与 API」完成登录或配置 Key，然后再编辑 Bot 选定模型。";
             yield* botService
               .recordMessage({
                 botId: bot.id,
+                ...(activeSession ? { sessionId: activeSession.id } : {}),
                 messageId: replyMessageId,
                 role: "bot",
                 sender: bot.name,
-                text: "⚠️ 当前尚未检测到已就绪的模型或 API 服务。请先前往「设置 → 模型与 API」完成登录或配置 Key，然后再编辑 Bot 选定模型。",
+                text: warning,
               })
               .pipe(Effect.ignore);
-            return;
+            return warning;
           }
 
           if (primary) {
             const firstAttempt = yield* run(primary).pipe(Effect.result);
             if (firstAttempt._tag === "Success") {
-              return;
+              return firstAttempt.success;
             }
             if (!fallback) {
+              const failedText = `⚠️ 执行失败（${primary.model}）：${firstAttempt.failure}`;
               yield* botService
                 .recordMessage({
                   botId: bot.id,
+                  ...(activeSession ? { sessionId: activeSession.id } : {}),
                   messageId: replyMessageId,
                   role: "bot",
                   sender: bot.name,
-                  text: `⚠️ 执行失败（${primary.model}）：${firstAttempt.failure}`,
+                  text: failedText,
                 })
                 .pipe(Effect.ignore);
-              return;
+              return failedText;
             }
 
             yield* botService
               .recordMessage({
                 botId: bot.id,
+                ...(activeSession ? { sessionId: activeSession.id } : {}),
                 messageId: replyMessageId,
                 role: "bot",
                 sender: bot.name,
@@ -832,34 +1220,42 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
               .pipe(Effect.ignore);
 
             const secondAttempt = yield* run(fallback).pipe(Effect.result);
-            if (secondAttempt._tag === "Failure") {
-              yield* botService
-                .recordMessage({
-                  botId: bot.id,
-                  messageId: replyMessageId,
-                  role: "bot",
-                  sender: bot.name,
-                  text: `⚠️ 主备模型均执行失败：\n• 主模型（${primary.model}）：${firstAttempt.failure}\n• 备用模型（${fallback.model}）：${secondAttempt.failure}`,
-                })
-                .pipe(Effect.ignore);
+            if (secondAttempt._tag === "Success") {
+              return secondAttempt.success;
             }
-            return;
+            const bothFailedText = `⚠️ 主备模型均执行失败：\n• 主模型（${primary.model}）：${firstAttempt.failure}\n• 备用模型（${fallback.model}）：${secondAttempt.failure}`;
+            yield* botService
+              .recordMessage({
+                botId: bot.id,
+                ...(activeSession ? { sessionId: activeSession.id } : {}),
+                messageId: replyMessageId,
+                role: "bot",
+                sender: bot.name,
+                text: bothFailedText,
+              })
+              .pipe(Effect.ignore);
+            return bothFailedText;
           }
 
           if (fallback) {
             const attempt = yield* run(fallback).pipe(Effect.result);
-            if (attempt._tag === "Failure") {
-              yield* botService
-                .recordMessage({
-                  botId: bot.id,
-                  messageId: replyMessageId,
-                  role: "bot",
-                  sender: bot.name,
-                  text: `⚠️ 执行失败（${fallback.model}）：${attempt.failure}`,
-                })
-                .pipe(Effect.ignore);
+            if (attempt._tag === "Success") {
+              return attempt.success;
             }
+            const failedText = `⚠️ 执行失败（${fallback.model}）：${attempt.failure}`;
+            yield* botService
+              .recordMessage({
+                botId: bot.id,
+                ...(activeSession ? { sessionId: activeSession.id } : {}),
+                messageId: replyMessageId,
+                role: "bot",
+                sender: bot.name,
+                text: failedText,
+              })
+              .pipe(Effect.ignore);
+            return failedText;
           }
+          return "";
         },
       );
 

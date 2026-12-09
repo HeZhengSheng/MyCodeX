@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { BotDispatchRequest, BotRecord, EnvironmentId } from "@t3tools/contracts";
+import type {
+  BotDispatchRequest,
+  BotRecord,
+  BotSessionId,
+  EnvironmentId,
+} from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
@@ -17,13 +22,19 @@ export function BotDispatchCards(props: {
   readonly sourceKind: BotDispatchRequest["source"]["kind"];
   readonly messageId: string;
   readonly sourceId: string;
+  readonly sessionId?: BotSessionId | undefined;
 }) {
   const { bots, dispatches } = useBotDirectory(props.environmentId);
   const cards = (dispatches ?? []).filter(
     (entry) =>
       entry.source.kind === props.sourceKind &&
       entry.source.messageId === props.messageId &&
-      (entry.source.kind === "bot" ? entry.source.botId : entry.source.threadId) === props.sourceId,
+      (entry.source.kind === "bot"
+        ? entry.source.botId === props.sourceId &&
+          (props.sessionId === undefined ||
+            entry.source.sessionId === undefined ||
+            entry.source.sessionId === props.sessionId)
+        : entry.source.threadId === props.sourceId),
   );
   if (cards.length === 0) return null;
   const hasDirectMention = cards.some((card) => card.origin === "mention");
@@ -61,8 +72,11 @@ function BotDispatchCard({
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(isDirectMention);
   const liveReplyText =
-    card.status === "running" && card.replyMessageId
-      ? target?.messages.find((msg) => msg.id === card.replyMessageId)?.text
+    card.status === "running"
+      ? (card.streamingText ??
+        (card.replyMessageId
+          ? target?.messages.find((msg) => msg.id === card.replyMessageId)?.text
+          : undefined))
       : undefined;
   const displayResult = card.result ?? (liveReplyText?.trim() ? liveReplyText : undefined);
   const label = {

@@ -71,7 +71,13 @@ export function SidebarBotsSection({
           dispatchesByBot
             .get(bot.id)
             ?.toSorted((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)) ?? [];
-        const message = bot.messages.findLast((entry) => entry.text.trim().length > 0);
+        const allSessionMessages = bot.sessions?.length
+          ? bot.sessions.flatMap((session) => session.messages)
+          : bot.messages;
+        const message = allSessionMessages
+          .filter((entry) => entry.dispatchId === undefined && entry.text.trim().length > 0)
+          .toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+          .at(-1);
         const summary = (message?.text ?? bot.soul.trim().split("\n")[0] ?? "")
           .replace(/^[#>]+\s*|[\x60*_~]/g, "")
           .replace(/\s+/g, " ")

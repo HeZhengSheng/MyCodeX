@@ -14,11 +14,13 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import {
   type BotAddKnowledgeInput,
   type BotChatMessage,
+  type BotContextPack,
+  type BotCreateSessionInput,
   type BotDeleteInput,
   type BotDeleteResult,
+  type BotDeleteSessionInput,
   type BotDispatchActionInput,
   type BotDispatchRequest,
-  type BotContextPack,
   BotError,
   BotId,
   type BotListResult,
@@ -27,7 +29,12 @@ import {
   BotMemoryId,
   type BotMutationResult,
   BotRecord,
+  type BotRenameSessionInput,
   type BotSendMessageInput,
+  type BotSession,
+  BotSessionId,
+  type BotSessionMutationResult,
+  type BotSessionProviderState,
   type BotSetPausedInput,
   type BotUndoMemoryInput,
   type BotUpsertInput,
@@ -44,22 +51,56 @@ import {
 } from "./BotDispatch.ts";
 
 export const BOT_OWNER_SENDER = "我 (主人)";
+const DEFAULT_BOT_SESSION_TITLE = "新对话";
+const LEGACY_BOT_SESSION_TITLE = "默认对话";
 
 const DEFAULT_AVATAR_COLOR = "#0f766e";
+const MAX_DERIVED_TITLE_CHARS = 28;
+
 export interface BotTurnExecutionInput {
   readonly bot: BotRecord;
+  readonly sessionId?: BotSessionId;
+  readonly session?: BotSession;
   readonly userText: string;
   readonly sender: string;
   readonly replyMessageId: string;
   readonly attachments?: ReadonlyArray<ChatAttachment>;
   readonly dispatch?: BotDispatchExecution;
   readonly context?: BotContextPack;
+  readonly onDispatchProgress?: (text: string) => Effect.Effect<void>;
 }
 
-export function botConversationHistory(
+function deriveBotSessionTitle(text: string): string {
+  const cleaned = text.replace(/\s+/g, " ").trim();
+  if (!cleaned) return DEFAULT_BOT_SESSION_TITLE;
+  return cleaned.length > MAX_DERIVED_TITLE_CHARS
+    ? `${cleaned.slice(0, MAX_DERIVED_TITLE_CHARS)}…`
+    : cleaned;
+}
+
+export function getBotSessions(bot: BotRecord): ReadonlyArray<BotSession> {
+  if (bot.sessions && bot.sessions.length > 0) {
+    return bot.sessions;
+  }
+  const directMessages = bot.messages.filter((message) => message.dispatchId === undefined);
+  const firstUser = directMessages.find((message) => message.role === "user");
+  return [
+    {
+      id: BotSessionId.make(`sess_default_${bot.id}`),
+      title: firstUser ? deriveBotSessionTitle(firstUser.text) : LEGACY_BOT_SESSION_TITLE,
+      messages: directMessages,
+      createdAt: bot.createdAt,
+      updatedAt: directMessages.at(-1)?.createdAt ?? bot.updatedAt,
+    },
+  ];
+}
+
+export function botSessionConversationHistory(
   bot: BotRecord,
+  session: BotSession,
   dispatches: ReadonlyArray<BotDispatchRequest>,
 ): Array<{
+  readonly id?: string;
   readonly role: "user" | "bot" | "system";
   readonly sender: string;
   readonly text: string;
@@ -70,6 +111,7 @@ export function botConversationHistory(
     if (
       card.source.kind === "bot" &&
       card.source.botId === bot.id &&
+      (card.source.sessionId === undefined || card.source.sessionId === session.id) &&
       card.origin === "mention" &&
       card.status === "completed" &&
       card.result?.trim()
@@ -80,14 +122,16 @@ export function botConversationHistory(
     }
   }
   const result: Array<{
+    readonly id?: string;
     readonly role: "user" | "bot" | "system";
     readonly sender: string;
     readonly text: string;
     readonly fromDispatch?: boolean;
   }> = [];
-  for (const message of bot.messages) {
+  for (const message of session.messages) {
     if (message.dispatchId !== undefined || message.text.startsWith("⏳ ")) continue;
     result.push({
+      id: message.id,
       role: message.role,
       sender: message.role === "user" ? message.sender : bot.name,
       text: message.text,
@@ -106,7 +150,9 @@ export function botConversationHistory(
   return result;
 }
 
-export type BotTurnExecutor = (input: BotTurnExecutionInput) => Effect.Effect<void, BotError>;
+export type BotTurnExecutor = (
+  input: BotTurnExecutionInput,
+) => Effect.Effect<string | void, BotError>;
 
 export interface BotServiceShape {
   readonly list: Effect.Effect<BotListResult, BotError>;
@@ -116,6 +162,22 @@ export interface BotServiceShape {
   readonly remove: (input: BotDeleteInput) => Effect.Effect<BotDeleteResult, BotError>;
   readonly undoMemory: (input: BotUndoMemoryInput) => Effect.Effect<BotMutationResult, BotError>;
   readonly sendMessage: (input: BotSendMessageInput) => Effect.Effect<BotMutationResult, BotError>;
+  readonly createSession: (
+    input: BotCreateSessionInput,
+  ) => Effect.Effect<BotSessionMutationResult, BotError>;
+  readonly renameSession: (
+    input: BotRenameSessionInput,
+  ) => Effect.Effect<BotMutationResult, BotError>;
+  readonly deleteSession: (
+    input: BotDeleteSessionInput,
+  ) => Effect.Effect<BotMutationResult, BotError>;
+  readonly updateSessionState: (input: {
+    readonly botId: BotId;
+    readonly sessionId: BotSessionId;
+    readonly providerState?: BotSessionProviderState | null;
+    readonly compactedSummary?: string | null;
+    readonly compactedUpToMessageId?: string | null;
+  }) => Effect.Effect<BotRecord, BotError>;
   readonly dispatch: (
     input: DispatchBotsInput,
   ) => Effect.Effect<ReadonlyArray<BotDispatchRequest>, BotError>;
@@ -130,6 +192,7 @@ export interface BotServiceShape {
   ) => Effect.Effect<BotMutationResult, BotError>;
   readonly recordMessage: (input: {
     readonly botId: BotId;
+    readonly sessionId?: BotSessionId;
     readonly messageId?: string;
     readonly role: "user" | "bot";
     readonly sender: string;
@@ -137,6 +200,25 @@ export interface BotServiceShape {
     readonly dispatchId?: string;
   }) => Effect.Effect<BotRecord, BotError>;
   readonly registerTurnExecutor: (executor: BotTurnExecutor) => Effect.Effect<void>;
+}
+
+function sortSessionsByRecent(sessions: ReadonlyArray<BotSession>): BotSession[] {
+  return [...sessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+function withSyncedSessions(
+  bot: BotRecord,
+  sessions: ReadonlyArray<BotSession>,
+  updatedAt: IsoDateTime,
+): BotRecord {
+  const ordered = sortSessionsByRecent(sessions);
+  const primaryMessages = ordered[0]?.messages ?? [];
+  return {
+    ...bot,
+    sessions: ordered,
+    messages: primaryMessages,
+    updatedAt,
+  };
 }
 
 export class BotService extends Context.Service<BotService, BotServiceShape>()(
@@ -159,6 +241,10 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
       const decodeBotRecord = Schema.decodeUnknownEffect(Schema.fromJsonString(BotRecord));
       const encodeBotRecord = Schema.encodeEffect(Schema.fromJsonString(BotRecord));
       const newMentionToken = random.uuidV4().pipe(Effect.map((uuid) => `bmn_${uuid}`));
+      const newSessionId = random
+        .uuidV4()
+        .pipe(Effect.map((uuid) => BotSessionId.make(`sess_${uuid}`)));
+
       const writeBotJson = Effect.fn("BotService.writeBotJson")(
         function* (file: string, bot: BotRecord) {
           const json = yield* encodeBotRecord(bot);
@@ -167,6 +253,59 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         },
         Effect.mapError((cause) => new BotError({ message: String(cause) })),
       );
+
+      const normalizeLoadedBot = Effect.fn("BotService.normalizeLoadedBot")(function* (
+        rawBot: BotRecord,
+      ) {
+        let changed = false;
+        let mentionToken = rawBot.mentionToken;
+        if (!mentionToken) {
+          mentionToken = yield* newMentionToken;
+          changed = true;
+        }
+
+        let sessions: BotSession[];
+        if (!rawBot.sessions || rawBot.sessions.length === 0) {
+          const directMessages = rawBot.messages.filter(
+            (message) => message.dispatchId === undefined,
+          );
+          const firstUser = directMessages.find((message) => message.role === "user");
+          const sessionId = yield* newSessionId;
+          sessions = [
+            {
+              id: sessionId,
+              title: firstUser ? deriveBotSessionTitle(firstUser.text) : LEGACY_BOT_SESSION_TITLE,
+              messages: directMessages,
+              createdAt: rawBot.createdAt,
+              updatedAt: directMessages.at(-1)?.createdAt ?? rawBot.updatedAt,
+            },
+          ];
+          changed = true;
+        } else {
+          sessions = rawBot.sessions.map((session) => {
+            const cleaned = session.messages.filter((message) => message.dispatchId === undefined);
+            if (cleaned.length !== session.messages.length) {
+              changed = true;
+              return { ...session, messages: cleaned };
+            }
+            return session;
+          });
+        }
+
+        const ordered = sortSessionsByRecent(sessions);
+        const primaryMessages = ordered[0]?.messages ?? [];
+        if (rawBot.messages.some((message) => message.dispatchId !== undefined)) {
+          changed = true;
+        }
+
+        const normalized: BotRecord = {
+          ...rawBot,
+          mentionToken,
+          sessions: ordered,
+          messages: primaryMessages,
+        };
+        return { bot: normalized, changed };
+      });
 
       const loadAllFromDisk = Effect.fn("BotService.loadAllFromDisk")(function* () {
         const entries = yield* fs
@@ -181,11 +320,8 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           if (!raw) continue;
           const decoded = yield* decodeBotRecord(raw).pipe(Effect.option);
           if (decoded._tag === "Some") {
-            const bot = {
-              ...decoded.value,
-              mentionToken: decoded.value.mentionToken ?? (yield* newMentionToken),
-            };
-            if (!decoded.value.mentionToken) yield* writeBotJson(jsonPath, bot);
+            const { bot, changed } = yield* normalizeLoadedBot(decoded.value);
+            if (changed) yield* writeBotJson(jsonPath, bot);
             bots.push(bot);
           }
         }
@@ -197,7 +333,18 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
       const stateRef = yield* SubscriptionRef.make<ReadonlyArray<BotRecord>>(initialBots);
       const changesPubSub = yield* PubSub.sliding<void>(1);
       const stateLock = Semaphore.makeUnsafe(1);
+      const sessionLocks = new Map<string, Semaphore.Semaphore>();
       let registeredExecutor: BotTurnExecutor | null = null;
+
+      const getSessionLock = (botId: BotId, sessionId: BotSessionId) => {
+        const key = `${botId}:${sessionId}`;
+        let lock = sessionLocks.get(key);
+        if (!lock) {
+          lock = Semaphore.makeUnsafe(1);
+          sessionLocks.set(key, lock);
+        }
+        return lock;
+      };
 
       const persistBot = Effect.fn("BotService.persistBot")(function* (bot: BotRecord) {
         const dir = bot.workspaceDir;
@@ -270,7 +417,28 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               undoable: false,
             };
 
+        const initialSessions: ReadonlyArray<BotSession> = existing
+          ? getBotSessions(existing)
+          : [
+              {
+                id: yield* newSessionId,
+                title: DEFAULT_BOT_SESSION_TITLE,
+                messages: [
+                  {
+                    id: `msg_${yield* random.uuidV4()}`,
+                    role: "bot",
+                    sender: input.name,
+                    text: `你好！我是 ${input.name}。`,
+                    createdAt: now,
+                  },
+                ],
+                createdAt: now,
+                updatedAt: now,
+              },
+            ];
+
         const avatar = input.avatar ?? existing?.avatar;
+        const orderedSessions = sortSessionsByRecent(initialSessions);
         const bot: BotRecord = {
           id,
           mentionToken: existing?.mentionToken ?? (yield* newMentionToken),
@@ -293,15 +461,8 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
             },
           ],
           memories: existing ? existing.memories : seedMemory ? [seedMemory] : [],
-          messages: existing?.messages ?? [
-            {
-              id: `msg_${yield* random.uuidV4()}`,
-              role: "bot",
-              sender: input.name,
-              text: `你好！我是 ${input.name}。`,
-              createdAt: now,
-            },
-          ],
+          messages: orderedSessions[0]?.messages ?? [],
+          sessions: orderedSessions,
           createdAt: existing?.createdAt ?? now,
           updatedAt: now,
         };
@@ -348,6 +509,9 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
             yield* fs
               .remove(target.workspaceDir, { recursive: true })
               .pipe(Effect.mapError((cause) => new BotError({ message: String(cause) })));
+            for (const key of sessionLocks.keys()) {
+              if (key.startsWith(`${input.id}:`)) sessionLocks.delete(key);
+            }
             yield* updateAndBroadcast((prev) => prev.filter((item) => item.id !== input.id));
             return { deleted: true };
           }),
@@ -388,6 +552,158 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         stateLock.withPermit,
       );
 
+      const createSession: BotServiceShape["createSession"] = Effect.fn("BotService.createSession")(
+        function* (input) {
+          const current = yield* SubscriptionRef.get(stateRef);
+          const target = current.find((b) => b.id === input.botId);
+          if (!target) {
+            return yield* new BotError({ message: `Bot not found: ${input.botId}` });
+          }
+          const now = yield* nowIso();
+          const sessionId = yield* newSessionId;
+          const nextSession: BotSession = {
+            id: sessionId,
+            title: input.title ?? DEFAULT_BOT_SESSION_TITLE,
+            messages: [],
+            createdAt: now,
+            updatedAt: now,
+          };
+          const updated = withSyncedSessions(target, [nextSession, ...getBotSessions(target)], now);
+          yield* persistBot(updated).pipe(
+            Effect.mapError((cause) => new BotError({ message: String(cause) })),
+          );
+          yield* updateAndBroadcast((prev) =>
+            prev.map((item) => (item.id === updated.id ? updated : item)),
+          );
+          return { bot: updated, sessionId };
+        },
+        stateLock.withPermit,
+      );
+
+      const renameSession: BotServiceShape["renameSession"] = Effect.fn("BotService.renameSession")(
+        function* (input) {
+          const current = yield* SubscriptionRef.get(stateRef);
+          const target = current.find((b) => b.id === input.botId);
+          if (!target) {
+            return yield* new BotError({ message: `Bot not found: ${input.botId}` });
+          }
+          const sessions = getBotSessions(target);
+          if (!sessions.some((session) => session.id === input.sessionId)) {
+            return yield* new BotError({ message: `Bot session not found: ${input.sessionId}` });
+          }
+          const now = yield* nowIso();
+          const nextSessions = sessions.map((session) =>
+            session.id === input.sessionId ? { ...session, title: input.title } : session,
+          );
+          const updated = withSyncedSessions(target, nextSessions, now);
+          yield* persistBot(updated).pipe(
+            Effect.mapError((cause) => new BotError({ message: String(cause) })),
+          );
+          yield* updateAndBroadcast((prev) =>
+            prev.map((item) => (item.id === updated.id ? updated : item)),
+          );
+          return { bot: updated };
+        },
+        stateLock.withPermit,
+      );
+
+      const deleteSession: BotServiceShape["deleteSession"] = Effect.fn("BotService.deleteSession")(
+        function* (input) {
+          const current = yield* SubscriptionRef.get(stateRef);
+          const target = current.find((b) => b.id === input.botId);
+          if (!target) {
+            return yield* new BotError({ message: `Bot not found: ${input.botId}` });
+          }
+          const sessions = getBotSessions(target);
+          if (!sessions.some((session) => session.id === input.sessionId)) {
+            return yield* new BotError({ message: `Bot session not found: ${input.sessionId}` });
+          }
+          const now = yield* nowIso();
+          const remaining = sessions.filter((session) => session.id !== input.sessionId);
+          sessionLocks.delete(`${input.botId}:${input.sessionId}`);
+          const nextSessions: BotSession[] =
+            remaining.length > 0
+              ? [...remaining]
+              : [
+                  {
+                    id: yield* newSessionId,
+                    title: DEFAULT_BOT_SESSION_TITLE,
+                    messages: [],
+                    createdAt: now,
+                    updatedAt: now,
+                  },
+                ];
+          const updated = withSyncedSessions(target, nextSessions, now);
+          yield* persistBot(updated).pipe(
+            Effect.mapError((cause) => new BotError({ message: String(cause) })),
+          );
+          yield* updateAndBroadcast((prev) =>
+            prev.map((item) => (item.id === updated.id ? updated : item)),
+          );
+          return { bot: updated };
+        },
+        stateLock.withPermit,
+      );
+
+      const updateSessionState: BotServiceShape["updateSessionState"] = Effect.fn(
+        "BotService.updateSessionState",
+      )(function* (input) {
+        const current = yield* SubscriptionRef.get(stateRef);
+        const target = current.find((b) => b.id === input.botId);
+        if (!target) {
+          return yield* new BotError({ message: `Bot not found: ${input.botId}` });
+        }
+        const sessions = getBotSessions(target);
+        if (!sessions.some((session) => session.id === input.sessionId)) {
+          return yield* new BotError({ message: `Bot session not found: ${input.sessionId}` });
+        }
+        const now = yield* nowIso();
+        const nextSessions = sessions.map((session): BotSession => {
+          if (session.id !== input.sessionId) return session;
+          const nextProviderState =
+            input.providerState === null
+              ? undefined
+              : input.providerState !== undefined
+                ? input.providerState
+                : session.providerState;
+          const nextCompactedSummary =
+            input.compactedSummary === null
+              ? undefined
+              : input.compactedSummary !== undefined
+                ? input.compactedSummary
+                : session.compactedSummary;
+          const nextCompactedUpToMessageId =
+            input.compactedUpToMessageId === null
+              ? undefined
+              : input.compactedUpToMessageId !== undefined
+                ? input.compactedUpToMessageId
+                : session.compactedUpToMessageId;
+
+          return {
+            id: session.id,
+            title: session.title,
+            messages: session.messages,
+            ...(nextCompactedSummary === undefined
+              ? {}
+              : { compactedSummary: nextCompactedSummary }),
+            ...(nextCompactedUpToMessageId === undefined
+              ? {}
+              : { compactedUpToMessageId: nextCompactedUpToMessageId }),
+            ...(nextProviderState === undefined ? {} : { providerState: nextProviderState }),
+            createdAt: session.createdAt,
+            updatedAt: session.updatedAt,
+          };
+        });
+        const updated = withSyncedSessions(target, nextSessions, now);
+        yield* persistBot(updated).pipe(
+          Effect.mapError((cause) => new BotError({ message: String(cause) })),
+        );
+        yield* updateAndBroadcast((prev) =>
+          prev.map((item) => (item.id === updated.id ? updated : item)),
+        );
+        return updated;
+      }, stateLock.withPermit);
+
       const recordMessage: BotServiceShape["recordMessage"] = Effect.fn("BotService.recordMessage")(
         function* (input) {
           return yield* stateLock.withPermit(
@@ -397,27 +713,55 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               if (!target) {
                 return yield* new BotError({ message: `Bot not found: ${input.botId}` });
               }
+              const sessions = getBotSessions(target);
+              const targetSession =
+                (input.sessionId
+                  ? sessions.find((candidate) => candidate.id === input.sessionId)
+                  : undefined) ?? sessions[0];
+              if (!targetSession) {
+                return yield* new BotError({
+                  message: `Bot session not found: ${input.sessionId ?? "default"}`,
+                });
+              }
+
               const now = yield* nowIso();
               const messageId = input.messageId ?? `msg_${yield* random.uuidV4()}`;
-              const existingIdx = target.messages.findIndex((m) => m.id === messageId);
-              const dispatchId = input.dispatchId ?? target.messages[existingIdx]?.dispatchId;
+              const existingIdx = targetSession.messages.findIndex((m) => m.id === messageId);
+              const dispatchId =
+                input.dispatchId ?? targetSession.messages[existingIdx]?.dispatchId;
               const entry: BotChatMessage = {
                 ...(dispatchId === undefined ? {} : { dispatchId }),
                 id: messageId,
                 role: input.role,
                 sender: input.sender,
                 text: input.text,
-                createdAt: existingIdx >= 0 ? target.messages[existingIdx]!.createdAt : now,
+                createdAt: existingIdx >= 0 ? targetSession.messages[existingIdx]!.createdAt : now,
               };
               const nextMessages =
                 existingIdx >= 0
-                  ? target.messages.map((m, idx) => (idx === existingIdx ? entry : m))
-                  : [...target.messages, entry];
-              const updated: BotRecord = {
-                ...target,
+                  ? targetSession.messages.map((m, idx) => (idx === existingIdx ? entry : m))
+                  : [...targetSession.messages, entry];
+
+              const hadUserMessage = targetSession.messages.some((m) => m.role === "user");
+              const shouldAutoTitle =
+                input.role === "user" &&
+                !hadUserMessage &&
+                (targetSession.title === DEFAULT_BOT_SESSION_TITLE ||
+                  targetSession.title === LEGACY_BOT_SESSION_TITLE);
+              const nextTitle = shouldAutoTitle
+                ? deriveBotSessionTitle(input.text)
+                : targetSession.title;
+
+              const nextSession: BotSession = {
+                ...targetSession,
+                title: nextTitle,
                 messages: nextMessages,
                 updatedAt: now,
               };
+              const nextSessions = sessions.map((session) =>
+                session.id === targetSession.id ? nextSession : session,
+              );
+              const updated = withSyncedSessions(target, nextSessions, now);
               yield* persistBot(updated).pipe(
                 Effect.mapError((cause) => new BotError({ message: String(cause) })),
               );
@@ -465,122 +809,170 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           if (!registeredExecutor || !input.dispatch) {
             return yield* new BotError({ message: "The Bot runner is unavailable." });
           }
-          const dispatchId = input.dispatch.card.id;
-          yield* recordMessage({
-            botId: input.bot.id,
-            role: "user",
-            sender: input.sender,
-            text: input.userText,
-            dispatchId,
+          let streamedReply = "";
+          const onDispatchProgress = Effect.fn("BotService.onDispatchProgress")(function* (
+            text: string,
+          ) {
+            streamedReply = text;
+            if (input.onDispatchProgress) {
+              yield* input.onDispatchProgress(text);
+            }
           });
-          yield* recordMessage({
-            botId: input.bot.id,
-            messageId: input.replyMessageId,
-            role: "bot",
-            sender: input.bot.name,
-            text: "",
-            dispatchId,
+          const returned = yield* registeredExecutor({
+            ...input,
+            onDispatchProgress,
           });
-          yield* registeredExecutor(input);
-          const { bots } = yield* list;
-          const reply = bots
-            .find((bot) => bot.id === input.bot.id)
-            ?.messages.find((message) => message.id === input.replyMessageId)?.text;
-          if (!reply?.trim()) return yield* new BotError({ message: "The Bot returned no reply." });
+          const reply = typeof returned === "string" && returned.trim() ? returned : streamedReply;
+          if (!reply.trim()) {
+            return yield* new BotError({ message: "The Bot returned no reply." });
+          }
           return reply;
         }),
       });
 
       const sendMessage: BotServiceShape["sendMessage"] = Effect.fn("BotService.sendMessage")(
         function* (input) {
-          const current = yield* SubscriptionRef.get(stateRef);
-          const target = current.find((b) => b.id === input.botId);
-          if (!target) {
+          const initial = yield* SubscriptionRef.get(stateRef);
+          const initialTarget = initial.find((b) => b.id === input.botId);
+          if (!initialTarget) {
             return yield* new BotError({ message: `Bot not found: ${input.botId}` });
           }
-          const sender = input.sender ?? BOT_OWNER_SENDER;
-          const mentionedBots = input.mentions?.length
-            ? yield* resolveMentions(input.mentions)
-            : [];
-          const userMsgId = `msg_${yield* random.uuidV4()}`;
-          yield* recordMessage({
-            botId: target.id,
-            messageId: userMsgId,
-            role: "user",
-            sender,
-            text: input.text,
-          });
-
-          const context = makeBotContextPack({
-            source: { kind: "bot", botId: target.id, messageId: userMsgId },
-            title: target.name,
-            messages: botConversationHistory(target, collaboration.list()).map((entry) => ({
-              role: entry.role === "bot" ? "assistant" : entry.role,
-              text: entry.fromDispatch ? `[${entry.sender}]: ${entry.text}` : entry.text,
-            })),
-          });
-
-          if (mentionedBots.length > 0) {
-            yield* collaboration.dispatch({
-              context,
-              request: input.text,
-              botIds: mentionedBots,
-              origin: "mention",
-              sender,
-              key: userMsgId,
+          const initialSessions = getBotSessions(initialTarget);
+          const targetSession =
+            (input.sessionId
+              ? initialSessions.find((session) => session.id === input.sessionId)
+              : undefined) ?? initialSessions[0];
+          if (!targetSession) {
+            return yield* new BotError({
+              message: `Bot session not found: ${input.sessionId ?? "default"}`,
             });
-            const finalList = yield* SubscriptionRef.get(stateRef);
-            const finalBot = finalList.find((b) => b.id === target.id) ?? target;
-            return { bot: finalBot };
           }
+          const sessionId = targetSession.id;
+          const sessionLock = getSessionLock(initialTarget.id, sessionId);
 
-          if (target.paused) {
-            const updated = yield* recordMessage({
-              botId: target.id,
-              role: "bot",
-              sender: target.name,
-              text: "当前 Bot 处于暂停状态，请先恢复后再执行任务。",
-            });
-            return { bot: updated };
-          }
+          return yield* sessionLock.withPermit(
+            Effect.gen(function* () {
+              const current = yield* SubscriptionRef.get(stateRef);
+              const target = current.find((b) => b.id === input.botId);
+              if (!target) {
+                return yield* new BotError({ message: `Bot not found: ${input.botId}` });
+              }
+              const activeSession = getBotSessions(target).find(
+                (session) => session.id === sessionId,
+              );
+              if (!activeSession) {
+                return yield* new BotError({ message: `Bot session not found: ${sessionId}` });
+              }
+              const sender = input.sender ?? BOT_OWNER_SENDER;
+              const mentionedBots = input.mentions?.length
+                ? yield* resolveMentions(input.mentions)
+                : [];
+              const userMsgId = `msg_${yield* random.uuidV4()}`;
+              yield* recordMessage({
+                botId: target.id,
+                sessionId,
+                messageId: userMsgId,
+                role: "user",
+                sender,
+                text: input.text,
+              });
 
-          const replyMessageId = `msg_${yield* random.uuidV4()}`;
-          if (!registeredExecutor) {
-            const knowledgeHint =
-              target.knowledgeFiles.length > 0
-                ? `已关联知识文档（${target.knowledgeFiles.join("、")}）`
-                : "当前未上传知识文档";
-            const updated = yield* recordMessage({
-              botId: target.id,
-              messageId: replyMessageId,
-              role: "bot",
-              sender: target.name,
-              text: `已收到指令：「${input.text}」。\n• ${knowledgeHint}`,
-            });
-            return { bot: updated };
-          }
+              const sessionHistory = botSessionConversationHistory(
+                target,
+                activeSession,
+                collaboration.list(),
+              );
+              const contextMessages = [
+                ...(activeSession.compactedSummary?.trim()
+                  ? [
+                      {
+                        role: "system",
+                        text: `Earlier conversation summary:\n${activeSession.compactedSummary.trim()}`,
+                      },
+                    ]
+                  : []),
+                ...sessionHistory.map((entry) => ({
+                  role: entry.role === "bot" ? "assistant" : entry.role,
+                  text: entry.fromDispatch ? `[${entry.sender}]: ${entry.text}` : entry.text,
+                })),
+              ];
+              const context = makeBotContextPack({
+                source: { kind: "bot", botId: target.id, sessionId, messageId: userMsgId },
+                title: `${target.name} · ${activeSession.title}`,
+                messages: contextMessages,
+              });
 
-          yield* recordMessage({
-            botId: target.id,
-            messageId: replyMessageId,
-            role: "bot",
-            sender: target.name,
-            text: "⏳ 正在结合知识库与模型进行推理...",
-          });
+              if (mentionedBots.length > 0) {
+                yield* collaboration.dispatch({
+                  context,
+                  request: input.text,
+                  botIds: mentionedBots,
+                  origin: "mention",
+                  sender,
+                  key: userMsgId,
+                });
+                const finalList = yield* SubscriptionRef.get(stateRef);
+                const finalBot = finalList.find((b) => b.id === target.id) ?? target;
+                return { bot: finalBot };
+              }
 
-          const refreshedList = yield* SubscriptionRef.get(stateRef);
-          const refreshedTarget = refreshedList.find((b) => b.id === target.id) ?? target;
-          yield* registeredExecutor({
-            bot: refreshedTarget,
-            userText: input.text,
-            sender,
-            replyMessageId,
-            context,
-          });
+              if (target.paused) {
+                const updated = yield* recordMessage({
+                  botId: target.id,
+                  sessionId,
+                  role: "bot",
+                  sender: target.name,
+                  text: "当前 Bot 处于暂停状态，请先恢复后再执行任务。",
+                });
+                return { bot: updated };
+              }
 
-          const finalList = yield* SubscriptionRef.get(stateRef);
-          const finalBot = finalList.find((b) => b.id === target.id) ?? refreshedTarget;
-          return { bot: finalBot };
+              const replyMessageId = `msg_${yield* random.uuidV4()}`;
+              if (!registeredExecutor) {
+                const knowledgeHint =
+                  target.knowledgeFiles.length > 0
+                    ? `已关联知识文档（${target.knowledgeFiles.join("、")}）`
+                    : "当前未上传知识文档";
+                const updated = yield* recordMessage({
+                  botId: target.id,
+                  sessionId,
+                  messageId: replyMessageId,
+                  role: "bot",
+                  sender: target.name,
+                  text: `已收到指令：「${input.text}」。\n• ${knowledgeHint}`,
+                });
+                return { bot: updated };
+              }
+
+              yield* recordMessage({
+                botId: target.id,
+                sessionId,
+                messageId: replyMessageId,
+                role: "bot",
+                sender: target.name,
+                text: "⏳ 正在结合知识库与模型进行推理...",
+              });
+
+              const refreshedList = yield* SubscriptionRef.get(stateRef);
+              const refreshedTarget = refreshedList.find((b) => b.id === target.id) ?? target;
+              const refreshedSession = getBotSessions(refreshedTarget).find(
+                (session) => session.id === sessionId,
+              );
+              yield* registeredExecutor({
+                bot: refreshedTarget,
+                sessionId,
+                ...(refreshedSession ? { session: refreshedSession } : {}),
+                userText: input.text,
+                sender,
+                replyMessageId,
+                context,
+              });
+
+              const finalList = yield* SubscriptionRef.get(stateRef);
+              const finalBot = finalList.find((b) => b.id === target.id) ?? refreshedTarget;
+              return { bot: finalBot };
+            }),
+          );
         },
       );
 
@@ -630,6 +1022,10 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         remove,
         undoMemory,
         sendMessage,
+        createSession,
+        renameSession,
+        deleteSession,
+        updateSessionState,
         dispatch: collaboration.dispatch,
         resolveMentions,
         dispatchAction: collaboration.action,

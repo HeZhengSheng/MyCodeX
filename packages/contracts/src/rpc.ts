@@ -144,6 +144,8 @@ import {
   AttachmentUploadSigningKeyError,
 } from "./assets.ts";
 import {
+  BotCreateSessionInput,
+  BotDeleteSessionInput,
   BotDispatchActionInput,
   BotDeleteInput,
   BotDeleteResult,
@@ -152,7 +154,9 @@ import {
   BotListResult,
   BotMutationResult,
   BotAddKnowledgeInput,
+  BotRenameSessionInput,
   BotSendMessageInput,
+  BotSessionMutationResult,
   BotSetPausedInput,
   BotUndoMemoryInput,
   BotUpsertInput,
@@ -713,6 +717,9 @@ export const WS_METHODS = {
   botsDelete: "bots.delete",
   botsUndoMemory: "bots.undoMemory",
   botsSendMessage: "bots.sendMessage",
+  botsCreateSession: "bots.createSession",
+  botsRenameSession: "bots.renameSession",
+  botsDeleteSession: "bots.deleteSession",
   botsDispatchAction: "bots.dispatchAction",
   botsAddKnowledge: "bots.addKnowledge",
 
@@ -2613,6 +2620,24 @@ const WsBotsSendMessageRpc = Rpc.make(WS_METHODS.botsSendMessage, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsCreateSessionRpc = Rpc.make(WS_METHODS.botsCreateSession, {
+  payload: BotCreateSessionInput,
+  success: BotSessionMutationResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsRenameSessionRpc = Rpc.make(WS_METHODS.botsRenameSession, {
+  payload: BotRenameSessionInput,
+  success: BotMutationResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsDeleteSessionRpc = Rpc.make(WS_METHODS.botsDeleteSession, {
+  payload: BotDeleteSessionInput,
+  success: BotMutationResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsBotsDispatchActionRpc = Rpc.make(WS_METHODS.botsDispatchAction, {
   payload: BotDispatchActionInput,
   success: Schema.Struct({ accepted: Schema.Boolean }),
@@ -2970,6 +2995,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsDeleteRpc,
   WsBotsUndoMemoryRpc,
   WsBotsSendMessageRpc,
+  WsBotsCreateSessionRpc,
+  WsBotsRenameSessionRpc,
+  WsBotsDeleteSessionRpc,
   WsBotsDispatchActionRpc,
   WsBotsAddKnowledgeRpc,
   WsImGetChannelsRpc,

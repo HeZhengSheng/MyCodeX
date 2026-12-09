@@ -1000,3 +1000,355 @@ it.effect(
       }).pipe(Effect.provide(appLayer));
     }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect(
+  "reuses native provider threads across turns in the same session, syncs updated workspace context, and isolates @Bot dispatches",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-runner-reuse-" });
+      const instanceId = ProviderInstanceId.make("antigravity-test");
+      const serverConfigLayer = ServerConfig.layerTest(baseDir, baseDir).pipe(
+        Layer.provide(NodeServices.layer),
+      );
+      const botServiceLayer = BotService.layer.pipe(
+        Layer.provideMerge(serverConfigLayer),
+        Layer.provideMerge(NodeCrypto.layer),
+        Layer.provideMerge(NodeServices.layer),
+      );
+      const settingsLayer = ServerSettings.layerTest({});
+      const textGeneratorsLayer = Layer.mock(TextGenerators.TextGenerators)({});
+
+      const driver = ProviderDriverKind.make("antigravity");
+      let ensureCount = 0;
+      let resumeCount = 0;
+      const capturedTurns: Array<{
+        readonly threadId: string;
+        readonly runOrdinal: number;
+        readonly nativeThreadHasTurns: boolean | undefined;
+        readonly text: string;
+      }> = [];
+
+      const mockAdapter = {
+        instanceId,
+        driver,
+        openSession: (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) =>
+          Effect.gen(function* () {
+            const now = yield* DateTime.now;
+            const pubsub = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const makeProviderThread = (nativeRef: string) => ({
+              id: ProviderThreadId.make(`pt-${nativeRef}`),
+              driver,
+              providerInstanceId: instanceId,
+              providerSessionId: input.providerSessionId,
+              appThreadId: input.threadId,
+              ownerNodeId: null,
+              nativeThreadRef: {
+                driver,
+                nativeId: nativeRef,
+                strength: "strong" as const,
+              },
+              nativeConversationHeadRef: null,
+              status: "active" as const,
+              firstRunOrdinal: 1,
+              lastRunOrdinal: 1,
+              handoffIds: [],
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+            });
+            return {
+              instanceId,
+              driver,
+              providerSessionId: input.providerSessionId,
+              providerSession: {
+                id: input.providerSessionId,
+                driver,
+                providerInstanceId: instanceId,
+                status: "ready" as const,
+                capabilities: { turns: { supportsNativeResume: true } } as never,
+                createdAt: now,
+                updatedAt: now,
+              } as never,
+              events: Stream.fromPubSub(pubsub),
+              ensureThread: () =>
+                Effect.sync(() => {
+                  ensureCount += 1;
+                  return makeProviderThread(`native-${ensureCount}`);
+                }),
+              resumeThread: (resumeInput) =>
+                Effect.sync(() => {
+                  resumeCount += 1;
+                  return makeProviderThread(
+                    resumeInput.providerThread.nativeThreadRef?.nativeId ?? "resumed",
+                  );
+                }),
+              startTurn: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+                Effect.gen(function* () {
+                  capturedTurns.push({
+                    threadId: turn.threadId,
+                    runOrdinal: turn.runOrdinal,
+                    nativeThreadHasTurns: turn.nativeThreadHasTurns,
+                    text: turn.message.text,
+                  });
+                  const turnNow = yield* DateTime.now;
+                  yield* PubSub.publish(pubsub, {
+                    type: "message.updated",
+                    driver,
+                    message: {
+                      id: turn.message.messageId,
+                      threadId: turn.threadId,
+                      role: "assistant",
+                      text: `Reply #${capturedTurns.length}`,
+                      attachments: [],
+                      createdBy: "assistant",
+                      creationSource: "provider",
+                      createdAt: turnNow,
+                      updatedAt: turnNow,
+                      providerTurnId: ProviderTurnId.make(`pturn-${capturedTurns.length}`),
+                      runId: turn.runId,
+                      runOrdinal: turn.runOrdinal,
+                      providerThreadId: turn.providerThread.id,
+                      rawId: null,
+                      scheduledTaskId: null,
+                      senderThreadId: null,
+                    } as never,
+                  });
+                  yield* PubSub.publish(pubsub, {
+                    type: "turn.terminal",
+                    driver,
+                    providerThreadId: turn.providerThread.id,
+                    providerTurnId: ProviderTurnId.make(`pturn-${capturedTurns.length}`),
+                    runOrdinal: turn.runOrdinal as never,
+                    status: "completed",
+                    failure: null,
+                    threadDisposition: "reusable",
+                  });
+                }),
+              steerTurn: () => Effect.void,
+              interruptTurn: () => Effect.void,
+              respondToRuntimeRequest: () => Effect.void,
+              readThreadSnapshot: () => Effect.die("unused"),
+              rollbackThread: () => Effect.die("unused"),
+              forkThread: () => Effect.die("unused"),
+            } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+          }),
+        getCapabilities: () => Effect.succeed({} as never),
+        planSelectionTransition: () => Effect.succeed({} as never),
+      } as unknown as ProviderAdapter.ProviderAdapterV2["Service"];
+
+      const mockInstance = {
+        instanceId,
+        driver,
+        enabled: true,
+        orchestrationAdapter: mockAdapter,
+        snapshot: {
+          getSnapshot: Effect.succeed({
+            installed: true,
+            auth: { status: "authenticated" },
+            models: [{ slug: "gemini-4-neon", name: "Gemini 4 Neon" }],
+          }),
+        },
+      } as unknown as ProviderInstance;
+
+      const providerLayer = Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+        listInstances: Effect.succeed([mockInstance]),
+        getInstance: (id) => Effect.succeed(id === instanceId ? mockInstance : undefined),
+      });
+
+      const appLayer = BotRunner.layer.pipe(
+        Layer.provideMerge(BotToolRelay.layer.pipe(Layer.provide(botServiceLayer))),
+        Layer.provideMerge(botServiceLayer),
+        Layer.provideMerge(providerLayer),
+        Layer.provideMerge(textGeneratorsLayer),
+        Layer.provideMerge(settingsLayer),
+        Layer.provideMerge(McpProviderSessions.layer),
+        Layer.provideMerge(NodeServices.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        yield* BotRunner;
+        const bots = yield* BotService;
+        const created = yield* bots.upsert({
+          name: "分析师",
+          soul: "初始职责 V1",
+          primaryModel: `${instanceId}::gemini-4-neon`,
+          imChannels: [],
+        });
+        const session1Id = created.bot.sessions![0]!.id;
+
+        // Turn 1 in session 1 creates a new native thread with full workspace context.
+        yield* bots.sendMessage({
+          botId: created.bot.id,
+          sessionId: session1Id,
+          text: "私聊秘密前提：客户代号 ALPHA-99",
+        });
+        assert.strictEqual(ensureCount, 1);
+        assert.strictEqual(resumeCount, 0);
+        assert.strictEqual(capturedTurns[0]?.runOrdinal, 1);
+        assert.include(capturedTurns[0]!.text, "初始职责 V1");
+
+        // Turn 2 in session 1 resumes the same native thread without re-sending SOUL.md.
+        yield* bots.sendMessage({
+          botId: created.bot.id,
+          sessionId: session1Id,
+          text: "继续分析第二个指标",
+        });
+        assert.strictEqual(ensureCount, 1);
+        assert.strictEqual(resumeCount, 1);
+        assert.strictEqual(capturedTurns[1]?.threadId, capturedTurns[0]?.threadId);
+        assert.strictEqual(capturedTurns[1]?.runOrdinal, 2);
+        assert.strictEqual(capturedTurns[1]?.nativeThreadHasTurns, true);
+        assert.notInclude(capturedTurns[1]!.text, "初始职责 V1");
+
+        // Updating SOUL.md triggers an incremental sync on Turn 3 while still resuming the thread.
+        yield* bots.upsert({
+          id: created.bot.id,
+          name: "分析师",
+          soul: "更新职责 V2",
+          primaryModel: `${instanceId}::gemini-4-neon`,
+          imChannels: [],
+        });
+        yield* bots.sendMessage({
+          botId: created.bot.id,
+          sessionId: session1Id,
+          text: "按新规则复核",
+        });
+        assert.strictEqual(resumeCount, 2);
+        assert.include(capturedTurns[2]!.text, "更新职责 V2");
+
+        // @Bot dispatch from a project must NOT include private direct-chat history and must NOT add messages to sessions.
+        const beforeDispatchCount = (yield* bots.list).bots
+          .find((b) => b.id === created.bot.id)!
+          .sessions!.reduce((acc, s) => acc + s.messages.length, 0);
+        const dispatchCards = yield* bots.dispatch({
+          context: makeBotContextPack({
+            source: {
+              kind: "project",
+              projectId: ProjectId.make("proj_iso"),
+              threadId: ThreadId.make("thread_iso"),
+              messageId: MessageId.make("msg_iso"),
+            },
+            title: "项目排查",
+            messages: [{ role: "user", text: "项目内上下文" }],
+          }),
+          request: "帮我查一下报表字段",
+          botIds: [created.bot.id],
+          origin: "mention",
+          sender: BOT_OWNER_SENDER,
+          key: "iso-check",
+        });
+        assert.strictEqual(dispatchCards[0]?.status, "completed");
+        assert.strictEqual(dispatchCards[0]?.result, "Reply #4");
+        assert.notInclude(capturedTurns[3]!.text, "ALPHA-99");
+        assert.include(capturedTurns[3]!.text, "项目内上下文");
+
+        const afterDispatchCount = (yield* bots.list).bots
+          .find((b) => b.id === created.bot.id)!
+          .sessions!.reduce((acc, s) => acc + s.messages.length, 0);
+        assert.strictEqual(afterDispatchCount, beforeDispatchCount);
+
+        // Creating a second session starts a fresh native thread isolated from session 1.
+        const second = yield* bots.createSession({ botId: created.bot.id });
+        yield* bots.sendMessage({
+          botId: created.bot.id,
+          sessionId: second.sessionId,
+          text: "新会话首个问题",
+        });
+        assert.strictEqual(ensureCount, 3); // 1 (session1) + 1 (dispatch) + 1 (session2)
+        assert.notStrictEqual(capturedTurns[4]?.threadId, capturedTurns[0]?.threadId);
+        assert.notInclude(capturedTurns[4]!.text, "ALPHA-99");
+      }).pipe(Effect.provide(appLayer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("auto-compacts long direct chat history when exceeding the context budget", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-runner-compact-" });
+    const textGenId = ProviderInstanceId.make("tg-compact");
+    const prompts: string[] = [];
+
+    const serverConfigLayer = ServerConfig.layerTest(baseDir, baseDir).pipe(
+      Layer.provide(NodeServices.layer),
+    );
+    const botServiceLayer = BotService.layer.pipe(
+      Layer.provideMerge(serverConfigLayer),
+      Layer.provideMerge(NodeCrypto.layer),
+      Layer.provideMerge(NodeServices.layer),
+    );
+    const settingsLayer = ServerSettings.layerTest({
+      textGenerators: {
+        [textGenId]: {
+          enabled: true,
+          kind: "openaiCompatible",
+          baseUrl: "https://example.invalid/v1",
+          apiKey: SecretReference.make({
+            provider: SecretProviderId.make("env"),
+            reference: "TEST_KEY_COMPACT",
+          }),
+        },
+      },
+    });
+    const textGeneratorsLayer = Layer.mock(TextGenerators.TextGenerators)({
+      generatePrompt: (input) =>
+        Effect.sync(() => {
+          prompts.push(input.prompt);
+          if (input.prompt.includes("新增待压缩对话")) {
+            return "压缩摘要：已确认早期 4 轮核心结论。";
+          }
+          return "收到，已基于压缩摘要继续作答。";
+        }),
+    });
+    const providerLayer = Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+      listInstances: Effect.succeed([]),
+      getInstance: () => Effect.undefined,
+    });
+
+    const appLayer = BotRunner.layer.pipe(
+      Layer.provideMerge(BotToolRelay.layer.pipe(Layer.provide(botServiceLayer))),
+      Layer.provideMerge(botServiceLayer),
+      Layer.provideMerge(providerLayer),
+      Layer.provideMerge(textGeneratorsLayer),
+      Layer.provideMerge(settingsLayer),
+      Layer.provideMerge(McpProviderSessions.layer),
+      Layer.provideMerge(NodeServices.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      yield* BotRunner;
+      const bots = yield* BotService;
+      const created = yield* bots.upsert({
+        name: "长对话助手",
+        soul: "处理长会话。",
+        primaryModel: `${textGenId}::gpt-4o`,
+        imChannels: [],
+      });
+      const sessionId = created.bot.sessions![0]!.id;
+
+      // Seed 10 large messages (> 36,000 chars total) into the session.
+      for (let i = 1; i <= 10; i++) {
+        yield* bots.recordMessage({
+          botId: created.bot.id,
+          sessionId,
+          role: i % 2 === 1 ? "user" : "bot",
+          sender: i % 2 === 1 ? BOT_OWNER_SENDER : "长对话助手",
+          text: `MSG_${i}_` + "长文本内容".repeat(1_200),
+        });
+      }
+
+      const res = yield* bots.sendMessage({
+        botId: created.bot.id,
+        sessionId,
+        text: "请总结刚才的进展",
+      });
+
+      const updatedSession = res.bot.sessions!.find((s) => s.id === sessionId)!;
+      assert.strictEqual(updatedSession.compactedSummary, "压缩摘要：已确认早期 4 轮核心结论。");
+      assert.isDefined(updatedSession.compactedUpToMessageId);
+      assert.isTrue(prompts.some((p) => p.includes("新增待压缩对话")));
+      assert.include(prompts.at(-1)!, "压缩摘要：已确认早期 4 轮核心结论。");
+      assert.include(prompts.at(-1)!, "MSG_10_");
+    }).pipe(Effect.provide(appLayer));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

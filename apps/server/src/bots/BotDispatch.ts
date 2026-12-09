@@ -136,15 +136,28 @@ export const makeBotDispatch = Effect.fn("BotService.makeDispatch")(function* (s
 
   const publish = Effect.fn("BotService.publishDispatch")(
     function* (card: BotDispatchRequest) {
-      const next = new Map(cards).set(card.id, card);
-      const json = yield* writeDispatches([...next.values()]);
+      const { streamingText: _streamingText, ...persistedCard } = card;
+      const next = new Map(cards).set(persistedCard.id, persistedCard);
+      const persisted = [...next.values()].map(({ streamingText: _s, ...rest }) => rest);
+      const json = yield* writeDispatches(persisted);
       yield* fs.writeFileString(`${file}.tmp`, json);
       yield* fs.rename(`${file}.tmp`, file);
-      cards.set(card.id, card);
+      cards.set(persistedCard.id, persistedCard);
       yield* services.notify;
     },
     Effect.mapError((cause) => new BotError({ message: String(cause) })),
   );
+
+  const publishStreamingText = Effect.fn("BotService.publishDispatchStream")(function* (
+    dispatchId: string,
+    text: string,
+  ) {
+    const existing = cards.get(dispatchId);
+    if (!existing || existing.status !== "running") return;
+    if (existing.streamingText === text) return;
+    cards.set(dispatchId, { ...existing, streamingText: text });
+    yield* services.notify;
+  });
 
   const action = Effect.fn("BotService.dispatchAction")(function* (input: BotDispatchActionInput) {
     const pending = live.get(input.id);
@@ -260,8 +273,10 @@ export const makeBotDispatch = Effect.fn("BotService.makeDispatch")(function* (s
             replyMessageId,
             ...(input.attachments?.length ? { attachments: input.attachments } : {}),
             dispatch: { card: current, context: input.context, confirmedDepth, budget },
+            onDispatchProgress: (text) => publishStreamingText(current.id, text),
           });
-          return { ...current, status: "completed" as const, result: result.slice(0, 24_000) };
+          const { streamingText: _streamingText, ...settled } = current;
+          return { ...settled, status: "completed" as const, result: result.slice(0, 24_000) };
         });
         yield* run.pipe(
           Effect.catch((error) =>

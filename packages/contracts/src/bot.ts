@@ -3,12 +3,16 @@ import * as Schema from "effect/Schema";
 import {
   BotId,
   BotMemoryId,
+  BotSessionId,
   IsoDateTime,
   MessageId,
+  NonNegativeInt,
+  ProviderThreadId,
   ThreadId,
   ProjectId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 export const BotTriggerKind = Schema.Literals(["manual", "cron", "im_mention", "webhook"]);
 export type BotTriggerKind = typeof BotTriggerKind.Type;
@@ -38,7 +42,12 @@ export const BotDispatchOrigin = Schema.Literals(["mention", "tool"]);
 export type BotDispatchOrigin = typeof BotDispatchOrigin.Type;
 
 export const BotDispatchSource = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("bot"), botId: BotId, messageId: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal("bot"),
+    botId: BotId,
+    sessionId: Schema.optional(BotSessionId),
+    messageId: Schema.String,
+  }),
   Schema.Struct({
     kind: Schema.Literal("project"),
     projectId: ProjectId,
@@ -65,6 +74,7 @@ export const BotDispatchRequest = Schema.Struct({
     "failed",
     "cancelled",
   ]),
+  streamingText: Schema.optional(Schema.String),
   result: Schema.optional(Schema.String),
   parentId: Schema.optional(TrimmedNonEmptyString),
   depth: Schema.Number,
@@ -98,6 +108,39 @@ export const BotChatMessage = Schema.Struct({
 });
 export type BotChatMessage = typeof BotChatMessage.Type;
 
+export const BotNativeThreadRef = Schema.Struct({
+  driver: ProviderDriverKind,
+  nativeId: Schema.NullOr(TrimmedNonEmptyString),
+  strength: Schema.Literals(["none", "strong", "weak"]),
+  fingerprint: Schema.optional(TrimmedNonEmptyString),
+  ordinal: Schema.optional(NonNegativeInt),
+});
+export type BotNativeThreadRef = typeof BotNativeThreadRef.Type;
+
+export const BotSessionProviderState = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  model: TrimmedNonEmptyString,
+  driver: ProviderDriverKind,
+  threadId: ThreadId,
+  providerThreadId: ProviderThreadId,
+  nativeThreadRef: Schema.NullOr(BotNativeThreadRef),
+  turnCount: Schema.Number,
+  contextDigest: Schema.String,
+});
+export type BotSessionProviderState = typeof BotSessionProviderState.Type;
+
+export const BotSession = Schema.Struct({
+  id: BotSessionId,
+  title: TrimmedNonEmptyString,
+  messages: Schema.Array(BotChatMessage),
+  compactedSummary: Schema.optional(Schema.String),
+  compactedUpToMessageId: Schema.optional(TrimmedNonEmptyString),
+  providerState: Schema.optional(BotSessionProviderState),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type BotSession = typeof BotSession.Type;
+
 export const BotMentionReference = Schema.Struct({
   botId: BotId,
   token: TrimmedNonEmptyString.check(Schema.isPattern(/^bmn_[0-9a-f-]{36}$/)),
@@ -127,6 +170,7 @@ export const BotRecord = Schema.Struct({
   triggers: Schema.Array(BotTriggerSummary),
   memories: Schema.Array(BotMemoryEntry),
   messages: Schema.Array(BotChatMessage),
+  sessions: Schema.optional(Schema.Array(BotSession)),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -182,11 +226,37 @@ export type BotUndoMemoryInput = typeof BotUndoMemoryInput.Type;
 
 export const BotSendMessageInput = Schema.Struct({
   botId: BotId,
+  sessionId: Schema.optional(BotSessionId),
   text: TrimmedNonEmptyString,
   sender: Schema.optional(TrimmedNonEmptyString),
   mentions: Schema.optional(Schema.Array(BotMentionReference).check(Schema.isMaxLength(8))),
 });
 export type BotSendMessageInput = typeof BotSendMessageInput.Type;
+
+export const BotCreateSessionInput = Schema.Struct({
+  botId: BotId,
+  title: Schema.optional(TrimmedNonEmptyString),
+});
+export type BotCreateSessionInput = typeof BotCreateSessionInput.Type;
+
+export const BotSessionMutationResult = Schema.Struct({
+  bot: BotRecord,
+  sessionId: BotSessionId,
+});
+export type BotSessionMutationResult = typeof BotSessionMutationResult.Type;
+
+export const BotRenameSessionInput = Schema.Struct({
+  botId: BotId,
+  sessionId: BotSessionId,
+  title: TrimmedNonEmptyString,
+});
+export type BotRenameSessionInput = typeof BotRenameSessionInput.Type;
+
+export const BotDeleteSessionInput = Schema.Struct({
+  botId: BotId,
+  sessionId: BotSessionId,
+});
+export type BotDeleteSessionInput = typeof BotDeleteSessionInput.Type;
 
 export const BotAddKnowledgeInput = Schema.Struct({
   botId: BotId,

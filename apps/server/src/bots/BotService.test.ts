@@ -140,13 +140,22 @@ it.effect(
               seenFollowUpHistory =
                 input.context?.recentMessages.map((message) => message.text) ?? [];
             }
+            const reply = `${input.bot.name} result`;
+            if (input.dispatch) {
+              if (input.onDispatchProgress) {
+                yield* input.onDispatchProgress(reply);
+              }
+              return reply;
+            }
             yield* service.recordMessage({
               botId: input.bot.id,
+              ...(input.sessionId ? { sessionId: input.sessionId } : {}),
               messageId: input.replyMessageId,
               role: "bot",
               sender: input.bot.name,
-              text: `${input.bot.name} result`,
+              text: reply,
             });
+            return reply;
           }),
         );
 
@@ -175,11 +184,24 @@ it.effect(
         const { bot } = yield* Fiber.join(sending);
         assert.strictEqual(sourceTurns, 0);
         assert.strictEqual(bot.messages.at(-1)?.text, "Check the constraint");
-        const { dispatches } = yield* service.list;
+        const { dispatches, bots: latestBots } = yield* service.list;
         const completed = dispatches?.filter((card) => card.status === "completed") ?? [];
         assert.strictEqual(completed.length, 2);
         assert.isTrue(
           completed.every((card) => card.origin === "mention" && !!card.replyMessageId),
+        );
+        // Dispatched replies must NOT pollute the target bots' direct chat sessions.
+        const latestB = latestBots.find((candidate) => candidate.id === b.id)!;
+        const latestC = latestBots.find((candidate) => candidate.id === c.id)!;
+        assert.isFalse(
+          latestB.sessions!.some((s) =>
+            s.messages.some((m) => m.text.includes("Check the constraint") || m.dispatchId),
+          ),
+        );
+        assert.isFalse(
+          latestC.sessions!.some((s) =>
+            s.messages.some((m) => m.text.includes("Check the constraint") || m.dispatchId),
+          ),
         );
 
         // Follow-up normal message to Source (a) carries the earlier @Bot replies in context.
@@ -192,6 +214,129 @@ it.effect(
         assert.strictEqual(followUp.bot.messages.at(-1)?.text, "Source result");
         assert.include(seenFollowUpHistory, "[Paused reviewer]: Paused reviewer result");
         assert.include(seenFollowUpHistory, "[Active reviewer]: Active reviewer result");
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "manages multiple isolated sessions per bot and migrates legacy bot.json without dispatch messages",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-sessions-test-" });
+      const legacyBotDir = path.join(baseDir, "bots", "bot_legacy");
+      yield* fs.makeDirectory(legacyBotDir, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(legacyBotDir, "bot.json"),
+        JSON.stringify({
+          id: "bot_legacy",
+          name: "Legacy Bot",
+          avatarColor: "#0f766e",
+          soul: "Legacy soul",
+          primaryModel: "mock",
+          paused: false,
+          workspaceDir: legacyBotDir,
+          knowledgeFiles: [],
+          imChannels: [],
+          triggers: [],
+          memories: [],
+          messages: [
+            {
+              id: "msg_legacy_1",
+              role: "user",
+              sender: "Owner",
+              text: "Legacy direct question",
+              createdAt: "2026-12-01T00:00:00.000Z",
+            },
+            {
+              id: "msg_legacy_dispatch",
+              role: "bot",
+              sender: "Legacy Bot",
+              text: "Old dispatch noise",
+              createdAt: "2026-12-01T00:01:00.000Z",
+              dispatchId: "disp_old",
+            },
+          ],
+          createdAt: "2026-12-01T00:00:00.000Z",
+          updatedAt: "2026-12-01T00:01:00.000Z",
+        }),
+      );
+
+      const layer = BotService.layer.pipe(
+        Layer.provide(
+          ServerConfig.layerTest(baseDir, baseDir).pipe(Layer.provide(NodeServices.layer)),
+        ),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(NodeServices.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* BotService;
+        const { bots } = yield* service.list;
+        const migrated = bots.find((b) => b.id === "bot_legacy")!;
+        assert.strictEqual(migrated.sessions?.length, 1);
+        assert.strictEqual(migrated.sessions![0]!.title, "Legacy direct question");
+        assert.strictEqual(migrated.sessions![0]!.messages.length, 1);
+        assert.strictEqual(migrated.sessions![0]!.messages[0]!.text, "Legacy direct question");
+
+        const seenBySession = new Map<string, ReadonlyArray<string>>();
+        yield* service.registerTurnExecutor((input) =>
+          Effect.gen(function* () {
+            seenBySession.set(
+              input.sessionId!,
+              input.context?.recentMessages.map((m) => m.text) ?? [],
+            );
+            const reply = `reply:${input.userText}`;
+            yield* service.recordMessage({
+              botId: input.bot.id,
+              ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+              messageId: input.replyMessageId,
+              role: "bot",
+              sender: input.bot.name,
+              text: reply,
+            });
+            return reply;
+          }),
+        );
+
+        const createdSession = yield* service.createSession({ botId: migrated.id });
+        const secondSessionId = createdSession.sessionId;
+        assert.strictEqual(createdSession.bot.sessions?.length, 2);
+
+        const sentSecond = yield* service.sendMessage({
+          botId: migrated.id,
+          sessionId: secondSessionId,
+          text: "Brand new topic in session two",
+        });
+        const secondSession = sentSecond.bot.sessions!.find((s) => s.id === secondSessionId)!;
+        assert.strictEqual(secondSession.title, "Brand new topic in session t…");
+        assert.notInclude(seenBySession.get(secondSessionId) ?? [], "Legacy direct question");
+
+        const renamed = yield* service.renameSession({
+          botId: migrated.id,
+          sessionId: secondSessionId,
+          title: "Custom Title",
+        });
+        assert.strictEqual(
+          renamed.bot.sessions!.find((s) => s.id === secondSessionId)?.title,
+          "Custom Title",
+        );
+
+        const afterDeleteFirst = yield* service.deleteSession({
+          botId: migrated.id,
+          sessionId: migrated.sessions![0]!.id,
+        });
+        assert.strictEqual(afterDeleteFirst.bot.sessions?.length, 1);
+
+        // Deleting the last remaining session automatically creates a fresh empty session.
+        const afterDeleteLast = yield* service.deleteSession({
+          botId: migrated.id,
+          sessionId: secondSessionId,
+        });
+        assert.strictEqual(afterDeleteLast.bot.sessions?.length, 1);
+        assert.notStrictEqual(afterDeleteLast.bot.sessions![0]!.id, secondSessionId);
+        assert.strictEqual(afterDeleteLast.bot.sessions![0]!.messages.length, 0);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(NodeServices.layer)),
 );

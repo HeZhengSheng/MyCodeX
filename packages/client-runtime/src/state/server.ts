@@ -2085,6 +2085,18 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:bot:send-message",
       tag: WS_METHODS.botsSendMessage,
     }),
+    createBotSession: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:create-session",
+      tag: WS_METHODS.botsCreateSession,
+    }),
+    renameBotSession: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:rename-session",
+      tag: WS_METHODS.botsRenameSession,
+    }),
+    deleteBotSession: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:delete-session",
+      tag: WS_METHODS.botsDeleteSession,
+    }),
     actOnBotDispatch: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:bot:dispatch-action",
       tag: WS_METHODS.botsDispatchAction,

@@ -181,13 +181,7 @@ it.effect(
               });
               assert.strictEqual(children[0]?.status, "completed");
             }
-            yield* service.recordMessage({
-              botId: input.bot.id,
-              messageId: input.replyMessageId,
-              role: "bot",
-              sender: input.bot.name,
-              text: `done:${input.bot.name}`,
-            });
+            return `done:${input.bot.name}`;
           }),
         );
 

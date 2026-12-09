@@ -54,20 +54,9 @@ it("expands direct @Bot mention cards by default at full width, allows collapsin
   const botId = BotId.make("bot_daisy");
   const now = IsoDateTime.make("2026-12-09T09:00:00.000Z");
 
-  // 1. Streaming state: live text from target.messages renders expanded immediately.
+  // 1. Streaming state: live text from card.streamingText renders expanded immediately without polluting target.messages.
   mockDirectory.mockReturnValue({
-    bots: [
-      makeBot(botId, "Daisy", [
-        {
-          id: "reply_live_1",
-          role: "bot",
-          sender: "Daisy",
-          text: "正在分析 132 条历史问题...",
-          createdAt: now,
-          dispatchId: "disp_direct_1",
-        },
-      ]),
-    ],
+    bots: [makeBot(botId, "Daisy")],
     dispatches: [
       {
         id: "disp_direct_1",
@@ -79,6 +68,7 @@ it("expands direct @Bot mention cards by default at full width, allows collapsin
         replyMessageId: "reply_live_1",
         summary: "@Daisy 梳理数据治理问题",
         status: "running",
+        streamingText: "正在分析 132 条历史问题...",
         depth: 1,
         callChain: [botId],
         createdAt: now,
