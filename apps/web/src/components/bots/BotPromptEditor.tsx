@@ -1,4 +1,4 @@
-import type { BotId, BotRecord } from "@t3tools/contracts";
+import type { BotId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useId, useRef, useState } from "react";
 
@@ -10,11 +10,16 @@ import {
 import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "../composerContextPresentation";
 import { ComposerCommandMenu, composerSuggestionOptionId } from "../chat/ComposerCommandMenu";
 import { useTheme } from "../../hooks/useTheme";
-import { formatBotMention, matchBotMentions } from "./botMentions";
+import {
+  BotMentionDirectoryContext,
+  type BotMentionCandidate,
+  formatBotMention,
+  matchBotMentions,
+} from "./botMentions";
 
 export function BotPromptEditor(props: {
   readonly botId: BotId;
-  readonly bots: ReadonlyArray<Pick<BotRecord, "id" | "name" | "paused" | "mentionToken">>;
+  readonly bots: ReadonlyArray<BotMentionCandidate>;
   readonly value: string;
   readonly onChange: (value: string) => void;
   readonly onSend: () => void;
@@ -65,6 +70,8 @@ export function BotPromptEditor(props: {
               mentionToken: bot.mentionToken,
               type: "bot",
               name: bot.name,
+              avatar: bot.avatar,
+              avatarColor: bot.avatarColor,
               label: `@${bot.name}`,
               description: bot.paused ? gt("已暂停") : gt("Bot"),
             }))}
@@ -79,47 +86,51 @@ export function BotPromptEditor(props: {
           />
         </div>
       )}
-      <ComposerPromptEditorTiptap
-        editorRef={editor}
-        value={props.value}
-        cursor={props.value === "" ? 0 : cursor.collapsed}
-        contextRecords={EMPTY_COMPOSER_CONTEXT_RECORDS}
-        skills={[]}
-        disabled={props.disabled}
-        placeholder={gt("输入消息，使用 @ 提及 Bot")}
-        ariaLabel={gt("Bot 消息")}
-        suggestionListId={selected ? listId : undefined}
-        activeSuggestionId={selected ? composerSuggestionOptionId(listId, selected.id) : undefined}
-        className={
-          props.embedded ? "min-h-11 px-3.5 pt-3 pb-1.5 text-sm" : "min-h-14 px-3 py-2 text-sm"
-        }
-        onChange={(value, collapsed, expanded) => {
-          props.onChange(value);
-          setCursor({ collapsed, expanded });
-          setDismissed(false);
-        }}
-        onPaste={() => {}}
-        onCommandKeyDown={(key, event) => {
-          if (event.isComposing) return false;
-          if (selected && (key === "ArrowDown" || key === "ArrowUp")) {
-            const index = matches.indexOf(selected);
-            const next =
-              matches[(index + (key === "ArrowUp" ? -1 : 1) + matches.length) % matches.length];
-            if (next) setHighlight(next.id);
-            return true;
+      <BotMentionDirectoryContext value={props.bots}>
+        <ComposerPromptEditorTiptap
+          editorRef={editor}
+          value={props.value}
+          cursor={props.value === "" ? 0 : cursor.collapsed}
+          contextRecords={EMPTY_COMPOSER_CONTEXT_RECORDS}
+          skills={[]}
+          disabled={props.disabled}
+          placeholder={gt("输入消息，使用 @ 提及 Bot")}
+          ariaLabel={gt("Bot 消息")}
+          suggestionListId={selected ? listId : undefined}
+          activeSuggestionId={
+            selected ? composerSuggestionOptionId(listId, selected.id) : undefined
           }
-          if (selected && key === "Escape") {
-            setDismissed(true);
-            return true;
+          className={
+            props.embedded ? "min-h-11 px-3.5 pt-3 pb-1.5 text-sm" : "min-h-14 px-3 py-2 text-sm"
           }
-          if (key === "Enter" && !event.shiftKey) {
-            if (selected) pick(selected);
-            else props.onSend();
-            return true;
-          }
-          return false;
-        }}
-      />
+          onChange={(value, collapsed, expanded) => {
+            props.onChange(value);
+            setCursor({ collapsed, expanded });
+            setDismissed(false);
+          }}
+          onPaste={() => {}}
+          onCommandKeyDown={(key, event) => {
+            if (event.isComposing) return false;
+            if (selected && (key === "ArrowDown" || key === "ArrowUp")) {
+              const index = matches.indexOf(selected);
+              const next =
+                matches[(index + (key === "ArrowUp" ? -1 : 1) + matches.length) % matches.length];
+              if (next) setHighlight(next.id);
+              return true;
+            }
+            if (selected && key === "Escape") {
+              setDismissed(true);
+              return true;
+            }
+            if (key === "Enter" && !event.shiftKey) {
+              if (selected) pick(selected);
+              else props.onSend();
+              return true;
+            }
+            return false;
+          }}
+        />
+      </BotMentionDirectoryContext>
     </div>
   );
 }

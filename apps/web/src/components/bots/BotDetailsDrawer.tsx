@@ -7,6 +7,7 @@ import {
   CopyIcon,
   FileTextIcon,
   FolderOpenIcon,
+  MessagesSquareIcon,
   PlusIcon,
   Settings2Icon,
   UploadIcon,
@@ -24,6 +25,7 @@ import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { BotAvatar } from "./BotAvatar";
 
 type DrawerTab = "overview" | "knowledge" | "memory";
 
@@ -35,6 +37,7 @@ export function BotDetailsDrawer({
   open,
   onClose,
   bot,
+  bots,
   dispatches,
   onAddKnowledge,
   onUndoMemory,
@@ -43,6 +46,7 @@ export function BotDetailsDrawer({
   readonly open: boolean;
   readonly onClose: () => void;
   readonly bot: BotRecord;
+  readonly bots?: readonly BotRecord[];
   readonly dispatches: readonly BotDispatchRequest[];
   readonly onAddKnowledge: (fileName: string, content: string) => Promise<boolean>;
   readonly onUndoMemory: (memoryId: BotMemoryId) => Promise<void>;
@@ -163,8 +167,12 @@ export function BotDetailsDrawer({
     <RightPanelSheet animationDurationMs={effectiveDurationMs} open={open} onClose={onClose}>
       <div className="flex h-full min-h-0 flex-col bg-card text-foreground">
         <div className="flex h-11 shrink-0 items-center justify-between border-b border-border/70 px-4">
-          <h2 className="text-xs font-semibold text-foreground">
-            <T>Bot 详情</T>
+          <h2 className="flex min-w-0 items-center gap-2 text-xs font-semibold text-foreground">
+            <BotAvatar {...bot} size="compact" />
+            <span className="truncate">{bot.name}</span>
+            <span className="shrink-0">
+              · <T>详情</T>
+            </span>
           </h2>
           <Button size="icon-xs" variant="ghost" onClick={onClose} aria-label={gt("关闭详情")}>
             <XIcon className="size-3.5" />
@@ -326,21 +334,38 @@ export function BotDetailsDrawer({
                   <div className="space-y-1.5">
                     {recentDispatches.map((entry) => {
                       const statusMeta = dispatchStatusMeta(entry.status);
-                      const isOutgoing =
-                        entry.source.kind === "bot" && entry.source.botId === bot.id;
+                      const sourceBotId =
+                        entry.source.kind === "bot" ? entry.source.botId : undefined;
+                      const isOutgoing = sourceBotId === bot.id;
+                      const otherBotId = isOutgoing ? entry.botId : sourceBotId;
+                      const otherBot = bots?.find((candidate) => candidate.id === otherBotId);
                       const summaryText = entry.summary.trim() || gt("无摘要");
                       return (
                         <div
                           key={entry.id}
                           className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/70 px-2.5 py-1.5"
                         >
+                          {entry.source.kind === "project" ? (
+                            <span
+                              aria-hidden
+                              className="grid size-5 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground"
+                            >
+                              <MessagesSquareIcon className="size-3.5" />
+                            </span>
+                          ) : (
+                            <BotAvatar {...otherBot} size="compact" />
+                          )}
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5">
                               <span className="shrink-0 font-medium text-foreground">
                                 {entry.mode === "ask" ? <T>询问</T> : <T>转交</T>}
                               </span>
                               <span className="min-w-0 truncate text-muted-foreground">
-                                {isOutgoing ? `@${entry.botName} · ${summaryText}` : summaryText}
+                                {isOutgoing
+                                  ? `@${entry.botName} · ${summaryText}`
+                                  : otherBot
+                                    ? `@${otherBot.name} · ${summaryText}`
+                                    : summaryText}
                               </span>
                             </div>
                           </div>

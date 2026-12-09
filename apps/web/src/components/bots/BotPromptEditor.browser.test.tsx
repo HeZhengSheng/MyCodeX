@@ -13,6 +13,7 @@ it("inserts a structured Bot mention with Enter and sends it on the next Enter",
   const target = {
     id: BotId.make("bot_reviewer"),
     name: "Reviewer",
+    avatar: "mascot:A1",
     paused: false,
     mentionToken: "bmn_00000000-0000-0000-0000-000000000001",
   };
@@ -34,8 +35,12 @@ it("inserts a structured Bot mention with Enter and sends it on the next Enter",
   await screen.getByRole("textbox", { name: "Bot 消息" }).click();
   await userEvent.keyboard("@Rev");
   await expect.element(screen.getByText("@Reviewer", { exact: true })).toBeVisible();
+  expect(screen.getByRole("option").element().querySelector("img")).not.toBeNull();
   await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByText("@Reviewer", { exact: true })).toBeVisible();
+  expect(
+    screen.getByRole("textbox", { name: "Bot 消息" }).element().querySelector("img"),
+  ).not.toBeNull();
   expect(send).not.toHaveBeenCalled();
   await userEvent.keyboard("{Enter}");
   expect(send).toHaveBeenCalledWith(`${formatBotMention(target)} `);

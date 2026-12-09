@@ -17,7 +17,6 @@ import {
 } from "@t3tools/contracts";
 import {
   BlocksIcon,
-  BotIcon,
   FolderIcon,
   MessagesSquareIcon,
   PackageIcon,
@@ -38,16 +37,16 @@ import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ComposerBanner } from "./ComposerBanner";
 import { resolvePullRequestState } from "../pullRequest/pullRequestPresentation";
+import { BotAvatar, type BotAvatarIdentity } from "../bots/BotAvatar";
 
 export type ComposerCommandItem =
-  | {
+  | (BotAvatarIdentity & {
       id: string;
       type: "bot";
       mentionToken: string;
-      name: string;
       label: string;
       description: string;
-    }
+    })
   | {
       id: string;
       type: "path";
@@ -282,9 +281,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         props.onSelect(props.item);
       }}
     >
-      {props.item.type === "bot" ? (
-        <BotIcon className="size-4 shrink-0 text-secondary-label" aria-hidden />
-      ) : null}
+      {props.item.type === "bot" ? <BotAvatar {...props.item} size="compact" /> : null}
       {props.item.type === "path" ? (
         <PierreEntryIcon
           pathValue={props.item.path}

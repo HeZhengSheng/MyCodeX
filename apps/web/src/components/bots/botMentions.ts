@@ -14,9 +14,18 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
+import { createContext } from "react";
 
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { serverEnvironment } from "../../state/server";
+import type { BotAvatarIdentity } from "./BotAvatar";
+
+export type BotMentionCandidate = Pick<BotRecord, "id" | "paused" | "mentionToken"> &
+  BotAvatarIdentity;
+
+export const BotMentionDirectoryContext = createContext<ReadonlyArray<BotMentionCandidate> | null>(
+  null,
+);
 
 const EMPTY: BotListResult = { bots: [], dispatches: [] };
 const botsByEnvironment = environmentAtomList("web-composer-bots", (environmentId) =>
@@ -39,6 +48,10 @@ export function useBotDirectories(environmentIds: ReadonlyArray<EnvironmentId>) 
 }
 
 const mentionId = (token: string) => toKindScopedComposerContextId("bot", token);
+
+export function findMentionedBot(bots: ReadonlyArray<BotMentionCandidate>, contextId: string) {
+  return bots.find((bot) => bot.mentionToken && mentionId(bot.mentionToken) === contextId);
+}
 
 export function formatBotMention(bot: {
   readonly name: string;
@@ -79,7 +92,7 @@ export function botMentionsAsText(text: string): string {
 }
 
 export function matchBotMentions(
-  bots: ReadonlyArray<Pick<BotRecord, "id" | "name" | "paused" | "mentionToken">>,
+  bots: ReadonlyArray<BotMentionCandidate>,
   query: string,
   exclude?: BotId,
 ) {

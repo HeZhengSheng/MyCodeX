@@ -224,6 +224,8 @@ export function useComposerMenuItems({
               type: "bot" as const,
               mentionToken: bot.mentionToken,
               name: bot.name,
+              avatar: bot.avatar,
+              avatarColor: bot.avatarColor,
               label: `@${bot.name}`,
               description: bot.paused ? gt("已暂停") : gt("Bot"),
             }))

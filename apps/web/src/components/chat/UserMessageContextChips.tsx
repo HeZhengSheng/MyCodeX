@@ -574,7 +574,14 @@ export function UserMessageContextReferenceChip(props: {
     contextId: props.reference.contextId as ComposerContextId,
     label: props.reference.label,
   });
-  if (props.reference.kind === "bot") return <ComposerContextReferenceChip {...props.reference} />;
+  if (props.reference.kind === "bot") {
+    return (
+      <ComposerContextReferenceChip
+        {...props.reference}
+        environmentId={activeThreadEnvironmentId}
+      />
+    );
+  }
   return userMessageContextPresentationRegistry.render(props.reference.kind, props.record, {
     environmentId: activeThreadEnvironmentId,
     reference: props.reference,

@@ -1,8 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { BotDispatchRequest, EnvironmentId } from "@t3tools/contracts";
+import type { BotDispatchRequest, BotRecord, EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
-import { BotIcon } from "lucide-react";
 import { useState } from "react";
 
 import { serverEnvironment } from "../../state/server";
@@ -11,6 +10,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useBotDirectory } from "./botMentions";
+import { BotAvatar } from "./BotAvatar";
 
 export function BotDispatchCards(props: {
   readonly environmentId: EnvironmentId;
@@ -35,7 +35,7 @@ export function BotDispatchCards(props: {
             key={card.id}
             card={card}
             environmentId={props.environmentId}
-            targetExists={target !== undefined}
+            target={target}
           />
         );
       })}
@@ -46,11 +46,11 @@ export function BotDispatchCards(props: {
 function BotDispatchCard({
   card,
   environmentId,
-  targetExists,
+  target,
 }: {
   readonly card: BotDispatchRequest;
   readonly environmentId: EnvironmentId;
-  readonly targetExists: boolean;
+  readonly target: BotRecord | undefined;
 }) {
   const gt = useGT();
   const dispatchAction = useAtomCommand(serverEnvironment.actOnBotDispatch);
@@ -77,7 +77,7 @@ function BotDispatchCard({
   return (
     <section className="rounded-lg border bg-card px-3 py-2 text-sm">
       <div className="flex items-center gap-2">
-        <BotIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <BotAvatar {...target} size="compact" />
         <span className="min-w-0 flex-1 truncate font-medium">
           {card.mode === "ask" ? (
             <T>
@@ -92,7 +92,7 @@ function BotDispatchCard({
         <span className="shrink-0 text-xs text-muted-foreground" role="status">
           {label}
         </span>
-        {targetExists && (
+        {target && (
           <Link
             to="/bots/$botId"
             params={{ botId: card.botId }}

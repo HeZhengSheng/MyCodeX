@@ -226,6 +226,7 @@ export function BotWorkspacePanel({
                 className={`flex flex-col gap-1.5 ${isUser ? "items-end" : "items-start"}`}
               >
                 <div className="flex items-center gap-2 px-0.5 text-2xs text-muted-foreground">
+                  {msg.role === "bot" && <BotAvatar {...bot} size="compact" />}
                   <span className="font-medium text-foreground/80">{msg.sender}</span>
                   <span>{formatMessageTime(msg.createdAt)}</span>
                 </div>
@@ -294,6 +295,7 @@ export function BotWorkspacePanel({
         open={drawerOpen}
         onClose={() => setDrawerOpen(false)}
         bot={bot}
+        bots={bots}
         dispatches={dispatches ?? []}
         onAddKnowledge={handleAddKnowledge}
         onUndoMemory={handleUndoMem}

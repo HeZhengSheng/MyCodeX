@@ -1,5 +1,16 @@
 import type { BotRecord } from "@t3tools/contracts";
 import { BotIcon } from "lucide-react";
+import { cn } from "~/lib/utils";
+
+export type BotAvatarIdentity = Pick<BotRecord, "name" | "avatar"> & {
+  avatarColor?: string | undefined;
+};
+
+const avatarSizes = {
+  default: "size-8 rounded-lg text-xs",
+  compact: "size-5 rounded-md text-2xs",
+  inline: "size-[1em] rounded-[3px]",
+} as const;
 
 const mascotAssets = import.meta.glob("./bot-mascots/*.svg", {
   eager: true,
@@ -18,10 +29,11 @@ export function isCustomBotAvatar(avatar: string | undefined): avatar is string 
 }
 
 export function BotAvatar({
-  name,
+  name = "",
   avatar,
   avatarColor,
-}: Pick<BotRecord, "name" | "avatar"> & { avatarColor?: string | undefined }) {
+  size = "default",
+}: Partial<BotAvatarIdentity> & { size?: keyof typeof avatarSizes }) {
   const mascot = avatar?.startsWith("mascot:") ? avatar.slice(7) : null;
   const mascotUrl = mascot ? mascotAssets[`./bot-mascots/${mascot}.svg`] : undefined;
   const imageUrl =
@@ -30,7 +42,10 @@ export function BotAvatar({
   return (
     <span
       aria-hidden
-      className="grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg bg-sidebar-row-selected text-xs font-semibold text-sidebar-foreground"
+      className={cn(
+        "grid shrink-0 place-items-center overflow-hidden bg-sidebar-row-selected leading-none font-semibold text-sidebar-foreground select-none",
+        avatarSizes[size],
+      )}
       style={
         typeof imageUrl !== "string" && avatarColor
           ? { backgroundColor: avatarColor, color: "white" }
@@ -49,7 +64,7 @@ export function BotAvatar({
       ) : initial ? (
         initial
       ) : (
-        <BotIcon className="size-4" />
+        <BotIcon className={size === "default" ? "size-4" : "size-3.5"} />
       )}
     </span>
   );

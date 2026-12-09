@@ -11,7 +11,7 @@ import type {
 } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { videoMimeType } from "@t3tools/shared/video";
-import { BotIcon, MessageCircleIcon, MousePointerClickIcon } from "lucide-react";
+import { MessageCircleIcon, MousePointerClickIcon } from "lucide-react";
 import { createContext, type ReactElement, type ReactNode, use } from "react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
@@ -63,6 +63,8 @@ import {
   UnresolvedChip,
 } from "./contextChipParts";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { BotAvatar } from "./bots/BotAvatar";
+import { BotMentionDirectoryContext, findMentionedBot, useBotDirectory } from "./bots/botMentions";
 
 export interface ComposerImageContextAttachment extends Omit<ComposerImageAttachment, "file"> {
   readonly file: File | null;
@@ -632,12 +634,33 @@ export function ComposerContextReferenceChip(props: {
   kind: string;
   contextId: string;
   label: string;
+  environmentId?: EnvironmentId | null;
 }): ReactElement {
   const records = use(ComposerContextRecordsContext);
   if (props.kind === "bot") {
-    return <ContextChipShell kind="mention" icon={<BotIcon aria-hidden />} label={props.label} />;
+    return <BotMentionChip {...props} />;
   }
   return composerContextPresentationRegistry.render(props.kind, records.get(props.contextId), {
     label: props.label,
   });
+}
+
+function BotMentionChip(props: {
+  contextId: string;
+  label: string;
+  environmentId?: EnvironmentId | null;
+}) {
+  const { environmentId } = use(ComposerContextActionsContext);
+  const editorBots = use(BotMentionDirectoryContext);
+  const { bots } = useBotDirectory(
+    editorBots === null ? (props.environmentId ?? environmentId) : null,
+  );
+  const bot = findMentionedBot(editorBots ?? bots, props.contextId);
+  return (
+    <ContextChipShell
+      kind="mention"
+      icon={<BotAvatar {...bot} size="inline" />}
+      label={props.label}
+    />
+  );
 }
