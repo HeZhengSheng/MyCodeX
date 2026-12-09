@@ -1,8 +1,7 @@
 import {
-  BotSessionId,
+  type BotSessionId,
   type BotId,
   type BotMemoryId,
-  type BotRecord,
   type BotSession,
   type ChatFileAttachment,
   type EnvironmentId,
@@ -15,10 +14,13 @@ import {
   clampFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
-import { Link } from "@tanstack/react-router";
+import { useAtomValue } from "@effect/atom-react";
+import { Link, useNavigate } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
+  ArchiveIcon,
+  ArchiveRestoreIcon,
   BotIcon,
   CheckIcon,
   MessageSquarePlusIcon,
@@ -53,6 +55,7 @@ import {
 import { randomUUID } from "../../lib/utils";
 import { assetEnvironment } from "../../state/assets";
 import { useEnvironment, usePrimaryEnvironmentId } from "../../state/environments";
+import { useProjects } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { readPreparedConnection } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -87,7 +90,15 @@ import {
   formatBotAttachmentPreviewText,
 } from "./BotChatAttachments";
 import { BotDetailsDrawer } from "./BotDetailsDrawer";
-import { BotDispatchCards } from "./BotDispatchCards";
+import { BotDispatchCard, BotDispatchCards } from "./BotDispatchCards";
+import {
+  botCollaborationLabels,
+  botConversationArchived,
+  botConversationList,
+  botConversationSearch,
+  botDirectSessions,
+  type BotConversation,
+} from "./botConversations";
 import { BotPromptEditor } from "./BotPromptEditor";
 import { botMentionsAsText, selectedBotMentions, useBotDirectory } from "./botMentions";
 
@@ -111,22 +122,6 @@ function formatSessionTime(iso: string): string {
   return date.toLocaleDateString([], { month: "numeric", day: "numeric" });
 }
 
-function resolveSessions(bot: BotRecord, defaultTitle: string): ReadonlyArray<BotSession> {
-  if (bot.sessions && bot.sessions.length > 0) {
-    return bot.sessions;
-  }
-  const directMessages = bot.messages.filter((msg) => msg.dispatchId === undefined);
-  return [
-    {
-      id: BotSessionId.make(`sess_default_${bot.id}`),
-      title: defaultTitle,
-      messages: directMessages,
-      createdAt: bot.createdAt,
-      updatedAt: directMessages.at(-1)?.createdAt ?? bot.updatedAt,
-    },
-  ];
-}
-
 function focusRenameInput(input: HTMLInputElement | null) {
   if (!input) return;
   input.focus();
@@ -148,24 +143,32 @@ function extractClipboardFiles(clipboardData: DataTransfer): File[] {
 export function BotWorkspacePanel({
   botId,
   environmentId,
-  initialSessionId,
+  sessionId,
+  collaborationId,
 }: {
   readonly botId: BotId;
   readonly environmentId?: EnvironmentId | undefined;
-  readonly initialSessionId?: BotSessionId | undefined;
+  readonly sessionId?: BotSessionId | undefined;
+  readonly collaborationId?: string | undefined;
 }) {
   const gt = useGT();
+  const navigate = useNavigate();
   const messages = useMessages();
   const { resolvedTheme } = useTheme();
   const localEnvironmentId = usePrimaryEnvironmentId();
   const primaryEnvironmentId = environmentId ?? localEnvironmentId;
   const activeEnvironment = useEnvironment(primaryEnvironmentId);
   const { bots, dispatches } = useBotDirectory(primaryEnvironmentId);
+  const projects = useProjects();
+  const canArchive = useAtomValue(
+    serverEnvironment.setBotConversationArchived.permissionAtom(primaryEnvironmentId),
+  );
 
   const sendMessage = useAtomCommand(serverEnvironment.sendBotMessage);
   const createSession = useAtomCommand(serverEnvironment.createBotSession);
   const renameSession = useAtomCommand(serverEnvironment.renameBotSession);
   const deleteSession = useAtomCommand(serverEnvironment.deleteBotSession);
+  const setConversationArchived = useAtomCommand(serverEnvironment.setBotConversationArchived);
   const undoMemory = useAtomCommand(serverEnvironment.undoBotMemory);
   const addKnowledge = useAtomCommand(serverEnvironment.addBotKnowledge);
   const setPaused = useAtomCommand(serverEnvironment.setBotPaused);
@@ -179,9 +182,7 @@ export function BotWorkspacePanel({
     true,
     Schema.Boolean,
   );
-  const [selectedSessionId, setSelectedSessionId] = useState<BotSessionId | undefined>(
-    initialSessionId,
-  );
+  const [filter, setFilter] = useState<"all" | BotConversation["kind"]>("all");
   const [renamingSessionId, setRenamingSessionId] = useState<BotSessionId | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [sessionBusy, setSessionBusy] = useState(false);
@@ -222,8 +223,40 @@ export function BotWorkspacePanel({
 
   const bot = bots.find((b) => b.id === botId);
   const defaultSessionTitle = gt("默认对话");
-  const sessions = bot ? resolveSessions(bot, defaultSessionTitle) : [];
-  const activeSession = sessions.find((session) => session.id === selectedSessionId) ?? sessions[0];
+  const sessions = bot ? botDirectSessions(bot, defaultSessionTitle) : [];
+  const conversations = botConversationList(
+    sessions,
+    dispatches?.filter((dispatch) => dispatch.botId === botId) ?? [],
+  );
+  const activeConversations = conversations.filter((entry) => !botConversationArchived(entry));
+  const archivedConversations = conversations.filter(botConversationArchived);
+  const selectedConversation =
+    conversations.find((entry) =>
+      collaborationId
+        ? entry.kind === "collaboration" && entry.id === collaborationId
+        : entry.kind === "direct" && entry.id === sessionId,
+    ) ??
+    activeConversations.find((entry) => entry.kind === "direct") ??
+    activeConversations[0];
+  const activeSession =
+    selectedConversation?.kind === "direct" ? selectedConversation.session : undefined;
+  const collaboration =
+    selectedConversation?.kind === "collaboration" ? selectedConversation : undefined;
+  const projectNames = new Map(
+    projects
+      .filter((project) => project.environmentId === primaryEnvironmentId)
+      .map((project) => [project.id, project.title]),
+  );
+  const collaborationFallback = {
+    project: gt("项目"),
+    bot: gt("Bot"),
+    title: gt("协作会话"),
+  };
+  const collaborationLabels = collaboration
+    ? botCollaborationLabels(collaboration, bots, projectNames, collaborationFallback)
+    : undefined;
+  const source = collaboration?.latest.source;
+  const canCompose = Boolean(activeSession && !activeSession.archivedAt);
 
   const advertisedFileAttachmentBytes =
     activeEnvironment?.serverConfig?.environment.capabilities.fileAttachments?.maxUploadBytes ??
@@ -235,7 +268,7 @@ export function BotWorkspacePanel({
         ? null
         : clampFileAttachmentUploadBytes(advertisedFileAttachmentBytes);
 
-  if (!primaryEnvironmentId || !bot || !activeSession) {
+  if (!primaryEnvironmentId || !bot) {
     return (
       <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
         <WorkspacePageHeader
@@ -294,7 +327,7 @@ export function BotWorkspacePanel({
   };
 
   const handleAddFiles = async (incomingFiles: ReadonlyArray<File>) => {
-    if (incomingFiles.length === 0 || sending || bot.paused) return;
+    if (!canCompose || incomingFiles.length === 0 || sending || bot.paused) return;
     setSendError(null);
 
     let reservedCount =
@@ -511,6 +544,39 @@ export function BotWorkspacePanel({
     anchor.click();
   };
 
+  const selectConversation = (search: ReturnType<typeof botConversationSearch>) => {
+    setSendError(null);
+    void navigate({
+      to: "/bots/$botId",
+      params: { botId },
+      search: { environmentId: primaryEnvironmentId, ...search },
+    });
+  };
+
+  const handleArchiveConversation = async (entry: BotConversation) => {
+    if (sessionBusy) return;
+    const archived = !botConversationArchived(entry);
+    setSessionBusy(true);
+    setSendError(null);
+    const result = await setConversationArchived({
+      environmentId: primaryEnvironmentId,
+      input: {
+        botId,
+        conversation:
+          entry.kind === "direct"
+            ? { kind: "direct", sessionId: entry.id }
+            : { kind: "collaboration", dispatchId: entry.latest.id },
+        archived,
+      },
+    });
+    if (result._tag === "Success" && archived && entry === selectedConversation) {
+      selectConversation(
+        botConversationSearch(activeConversations.find((candidate) => candidate !== entry)),
+      );
+    }
+    setSessionBusy(false);
+  };
+
   const handleCreateSession = async () => {
     if (sessionBusy) return;
     setSessionBusy(true);
@@ -520,7 +586,8 @@ export function BotWorkspacePanel({
       input: { botId: bot.id },
     });
     if (result._tag === "Success") {
-      setSelectedSessionId(result.value.sessionId);
+      if (filter === "collaboration") setFilter("all");
+      selectConversation({ sessionId: result.value.sessionId });
       setRenamingSessionId(null);
     }
     setSessionBusy(false);
@@ -555,9 +622,12 @@ export function BotWorkspacePanel({
       input: { botId: bot.id, sessionId },
     });
     if (result._tag === "Success") {
-      if (selectedSessionId === sessionId) {
-        const remaining = result.value.bot.sessions ?? [];
-        setSelectedSessionId(remaining[0]?.id);
+      if (activeSession?.id === sessionId) {
+        selectConversation(
+          botConversationSearch(
+            activeConversations.find((entry) => entry.kind !== "direct" || entry.id !== sessionId),
+          ),
+        );
       }
       if (renamingSessionId === sessionId) {
         setRenamingSessionId(null);
@@ -567,6 +637,7 @@ export function BotWorkspacePanel({
   };
 
   const handleSend = async () => {
+    if (!activeSession || !canCompose) return;
     const text = botMentionsAsText(composerText).trim();
     const imagesSnapshot = stagedRef.current.images;
     const filesSnapshot = stagedRef.current.files;
@@ -653,14 +724,181 @@ export function BotWorkspacePanel({
     return result._tag === "Success";
   };
 
-  const visibleMessages = activeSession.messages.filter((msg) => msg.dispatchId === undefined);
+  const visibleMessages =
+    activeSession?.messages.filter((msg) => msg.dispatchId === undefined) ?? [];
   const detailCount = bot.knowledgeFiles.length + bot.memories.length;
   const hasAttachments = stagedImages.length > 0 || stagedFiles.length > 0;
   const canSend =
+    canCompose &&
     (composerText.trim().length > 0 || hasAttachments) &&
     !sending &&
     !bot.paused &&
     preparingImages.length === 0;
+
+  const matchesFilter = (entry: BotConversation) => filter === "all" || entry.kind === filter;
+  const filteredActive = activeConversations.filter(matchesFilter);
+  const filteredArchived = archivedConversations.filter(matchesFilter);
+
+  const renderConversation = (entry: BotConversation) => {
+    const isActive = entry === selectedConversation;
+    const archived = botConversationArchived(entry);
+    const archiveLabel = archived ? gt("取消归档") : gt("归档对话");
+    const archiveButton = canArchive && (
+      <Button
+        size="icon-xs"
+        variant="ghost"
+        aria-label={archiveLabel}
+        disabled={sessionBusy || (entry.kind === "direct" ? sending : entry.busy)}
+        onClick={() => void handleArchiveConversation(entry)}
+      >
+        {archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
+      </Button>
+    );
+    if (entry.kind === "collaboration") {
+      const { sourceName, title } = botCollaborationLabels(
+        entry,
+        bots,
+        projectNames,
+        collaborationFallback,
+      );
+      return (
+        <li
+          key={entry.id}
+          className={
+            "group flex items-center gap-1 rounded-lg border px-2.5 py-2 " +
+            (isActive
+              ? "border-border bg-background shadow-2xs"
+              : "border-transparent hover:bg-secondary/60")
+          }
+        >
+          <button
+            type="button"
+            aria-current={isActive ? "page" : undefined}
+            className="min-w-0 flex-1 text-left"
+            onClick={() => selectConversation(botConversationSearch(entry))}
+          >
+            <span className="flex items-center justify-between gap-1.5">
+              <span className="truncate text-xs font-medium text-foreground">{title}</span>
+              <span className="shrink-0 text-2xs text-muted-foreground">
+                {formatSessionTime(entry.updatedAt)}
+              </span>
+            </span>
+            <span className="block truncate text-2xs text-muted-foreground">{sourceName}</span>
+          </button>
+          <div className="flex shrink-0 items-center gap-0.5 pointer-fine:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
+            {archiveButton}
+          </div>
+        </li>
+      );
+    }
+    const { session } = entry;
+    const isRenaming = renamingSessionId === session.id;
+    const lastMessage = session.messages
+      .filter(
+        (m) =>
+          m.dispatchId === undefined &&
+          (m.text.trim().length > 0 || (m.attachments?.length ?? 0) > 0),
+      )
+      .at(-1);
+    const lastPreview = lastMessage?.text.trim()
+      ? lastMessage.text.replace(/\s+/g, " ")
+      : formatBotAttachmentPreviewText(lastMessage?.attachments, gt);
+    return (
+      <li key={session.id}>
+        <div
+          className={`group flex flex-col gap-0.5 rounded-lg border px-2.5 py-2 transition-colors ${
+            isActive
+              ? "border-border bg-background shadow-2xs"
+              : "border-transparent hover:bg-secondary/60"
+          }`}
+        >
+          {isRenaming ? (
+            <div className="flex items-center gap-1">
+              <input
+                ref={focusRenameInput}
+                type="text"
+                value={renameDraft}
+                aria-label={gt("重命名对话")}
+                onChange={(event) => setRenameDraft(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    void handleCommitRename();
+                  } else if (event.key === "Escape") {
+                    event.preventDefault();
+                    setRenamingSessionId(null);
+                  }
+                }}
+                onBlur={() => void handleCommitRename()}
+                className="min-w-0 flex-1 rounded border border-ring bg-background px-1.5 py-0.5 text-xs text-foreground outline-none"
+              />
+              <button
+                type="button"
+                aria-label={gt("保存名称")}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => void handleCommitRename()}
+                className="rounded p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+              >
+                <CheckIcon className="size-3" />
+              </button>
+              <button
+                type="button"
+                aria-label={gt("取消重命名")}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => setRenamingSessionId(null)}
+                className="rounded p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+              >
+                <XIcon className="size-3" />
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-current={isActive ? "page" : undefined}
+                onClick={() => selectConversation(botConversationSearch(entry))}
+                className="min-w-0 flex-1 text-left"
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="truncate text-xs font-medium text-foreground">
+                    {session.title}
+                  </span>
+                  <span className="shrink-0 text-2xs text-muted-foreground">
+                    {formatSessionTime(session.updatedAt)}
+                  </span>
+                </div>
+                <p className="mt-0.5 truncate text-2xs text-muted-foreground">
+                  {lastPreview ?? gt("暂无消息")}
+                </p>
+              </button>
+              <div className="flex shrink-0 items-center gap-0.5 pointer-fine:opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+                {archiveButton}
+                {!archived && (
+                  <button
+                    type="button"
+                    aria-label={gt("重命名对话")}
+                    onClick={() => handleStartRename(session)}
+                    className="rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                  >
+                    <PencilIcon className="size-3" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label={gt("删除对话")}
+                  disabled={sessionBusy || sending}
+                  onClick={() => void handleDeleteSession(session.id)}
+                  className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                >
+                  <Trash2Icon className="size-3" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </li>
+    );
+  };
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
@@ -752,7 +990,7 @@ export function BotWorkspacePanel({
                   <T>对话</T>
                 </span>
                 <Badge variant="secondary" size="sm">
-                  <span className="tabular-nums">{sessions.length}</span>
+                  <span className="tabular-nums">{activeConversations.length}</span>
                 </Badge>
               </div>
               <Button
@@ -766,129 +1004,58 @@ export function BotWorkspacePanel({
               </Button>
             </div>
 
+            <div className="flex items-center gap-0.5 px-2 pt-2">
+              <Button
+                size="xs"
+                variant={filter === "all" ? "secondary" : "ghost"}
+                aria-pressed={filter === "all"}
+                onClick={() => setFilter("all")}
+              >
+                <T>全部</T>
+              </Button>
+              <Button
+                size="xs"
+                variant={filter === "direct" ? "secondary" : "ghost"}
+                aria-pressed={filter === "direct"}
+                onClick={() => setFilter("direct")}
+              >
+                <T>直接</T>
+              </Button>
+              <Button
+                size="xs"
+                variant={filter === "collaboration" ? "secondary" : "ghost"}
+                aria-pressed={filter === "collaboration"}
+                onClick={() => setFilter("collaboration")}
+              >
+                <T>协作</T>
+              </Button>
+            </div>
             <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
-              {sessions.map((session) => {
-                const isActive = session.id === activeSession.id;
-                const isRenaming = renamingSessionId === session.id;
-                const lastMessage = session.messages
-                  .filter(
-                    (m) =>
-                      m.dispatchId === undefined &&
-                      (m.text.trim().length > 0 || (m.attachments?.length ?? 0) > 0),
-                  )
-                  .at(-1);
-                const lastPreview = lastMessage?.text.trim()
-                  ? lastMessage.text.replace(/\s+/g, " ")
-                  : formatBotAttachmentPreviewText(lastMessage?.attachments, gt);
-                return (
-                  <li key={session.id}>
-                    <div
-                      className={`group flex flex-col gap-0.5 rounded-lg border px-2.5 py-2 transition-colors ${
-                        isActive
-                          ? "border-border bg-background shadow-2xs"
-                          : "border-transparent hover:bg-secondary/60"
-                      }`}
-                    >
-                      {isRenaming ? (
-                        <div className="flex items-center gap-1">
-                          <input
-                            ref={focusRenameInput}
-                            type="text"
-                            value={renameDraft}
-                            aria-label={gt("重命名对话")}
-                            onChange={(event) => setRenameDraft(event.currentTarget.value)}
-                            onKeyDown={(event) => {
-                              if (event.key === "Enter") {
-                                event.preventDefault();
-                                void handleCommitRename();
-                              } else if (event.key === "Escape") {
-                                event.preventDefault();
-                                setRenamingSessionId(null);
-                              }
-                            }}
-                            onBlur={() => void handleCommitRename()}
-                            className="min-w-0 flex-1 rounded border border-ring bg-background px-1.5 py-0.5 text-xs text-foreground outline-none"
-                          />
-                          <button
-                            type="button"
-                            aria-label={gt("保存名称")}
-                            onMouseDown={(event) => event.preventDefault()}
-                            onClick={() => void handleCommitRename()}
-                            className="rounded p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
-                          >
-                            <CheckIcon className="size-3" />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={gt("取消重命名")}
-                            onMouseDown={(event) => event.preventDefault()}
-                            onClick={() => setRenamingSessionId(null)}
-                            className="rounded p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
-                          >
-                            <XIcon className="size-3" />
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedSessionId(session.id);
-                              setSendError(null);
-                            }}
-                            className="min-w-0 flex-1 text-left"
-                          >
-                            <div className="flex items-center justify-between gap-1.5">
-                              <span className="truncate text-xs font-medium text-foreground">
-                                {session.title}
-                              </span>
-                              <span className="shrink-0 text-2xs text-muted-foreground">
-                                {formatSessionTime(session.updatedAt)}
-                              </span>
-                            </div>
-                            <p className="mt-0.5 truncate text-2xs text-muted-foreground">
-                              {lastPreview ?? gt("暂无消息")}
-                            </p>
-                          </button>
-                          <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
-                            <button
-                              type="button"
-                              aria-label={gt("重命名对话")}
-                              onClick={() => handleStartRename(session)}
-                              className="rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground"
-                            >
-                              <PencilIcon className="size-3" />
-                            </button>
-                            <button
-                              type="button"
-                              aria-label={gt("删除对话")}
-                              disabled={sessionBusy}
-                              onClick={() => void handleDeleteSession(session.id)}
-                              className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                            >
-                              <Trash2Icon className="size-3" />
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
+              {filteredActive.map(renderConversation)}
             </ul>
+            {filteredArchived.length > 0 && (
+              <details className="shrink-0 border-t border-border/60 px-2 py-1">
+                <summary className="cursor-pointer rounded px-1 py-1 text-xs text-muted-foreground">
+                  {gt("已归档 ({count})", { count: filteredArchived.length })}
+                </summary>
+                <ul className="max-h-52 space-y-1 overflow-y-auto">
+                  {filteredArchived.map(renderConversation)}
+                </ul>
+              </details>
+            )}
           </aside>
         ) : null}
 
         <div
           className="relative flex min-w-0 flex-1 flex-col overflow-hidden"
           onDragEnter={(event) => {
-            if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+            if (!canCompose || !Array.from(event.dataTransfer.types).includes("Files")) return;
             event.preventDefault();
             dragDepthRef.current += 1;
             setIsDraggingFiles(true);
           }}
           onDragOver={(event) => {
-            if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+            if (!canCompose || !Array.from(event.dataTransfer.types).includes("Files")) return;
             event.preventDefault();
             event.dataTransfer.dropEffect = "copy";
           }}
@@ -902,7 +1069,7 @@ export function BotWorkspacePanel({
             const droppedFiles = Array.from(event.dataTransfer.files ?? []);
             dragDepthRef.current = 0;
             setIsDraggingFiles(false);
-            if (droppedFiles.length === 0) return;
+            if (!canCompose || droppedFiles.length === 0) return;
             event.preventDefault();
             void handleAddFiles(droppedFiles);
           }}
@@ -928,15 +1095,35 @@ export function BotWorkspacePanel({
                 <PanelLeftIcon className="size-3.5" />
               </Button>
               <span className="truncate text-xs font-medium text-foreground">
-                {activeSession.title}
+                {activeSession?.title ?? collaborationLabels?.title ?? gt("对话")}
               </span>
-              {activeSession.compactedSummary ? (
+              {activeSession?.compactedSummary ? (
                 <Badge variant="secondary" size="sm">
                   <T>已压缩早期上下文</T>
                 </Badge>
               ) : null}
             </div>
-            {!sessionsOpen ? (
+            {source?.kind === "project" ? (
+              <Link
+                to="/$environmentId/$threadId"
+                params={{ environmentId: primaryEnvironmentId, threadId: source.threadId }}
+                className="shrink-0 text-xs underline"
+              >
+                <T>前往原会话</T>
+              </Link>
+            ) : source?.kind === "bot" ? (
+              <Link
+                to="/bots/$botId"
+                params={{ botId: source.botId }}
+                search={{
+                  environmentId: primaryEnvironmentId,
+                  ...(source.sessionId ? { sessionId: source.sessionId } : {}),
+                }}
+                className="shrink-0 text-xs underline"
+              >
+                <T>前往原会话</T>
+              </Link>
+            ) : !sessionsOpen ? (
               <Button
                 size="xs"
                 variant="outline"
@@ -951,7 +1138,49 @@ export function BotWorkspacePanel({
 
           <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
             <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-5">
-              {visibleMessages.length === 0 ? (
+              {collaboration ? (
+                collaboration.dispatches.map((card) => (
+                  <div key={card.id} className="space-y-2">
+                    <div className="text-2xs text-muted-foreground">
+                      {collaborationLabels?.sourceName} · {formatSessionTime(card.createdAt)}
+                    </div>
+                    {card.attachments?.length ? (
+                      <BotMessageAttachments
+                        attachments={card.attachments}
+                        environmentId={primaryEnvironmentId}
+                        resolvedTheme={resolvedTheme}
+                        onExpandImage={setExpandedPreview}
+                        onPreviewFile={setPreviewFile}
+                        onDownloadFile={(file) => void handleDownloadFile(file)}
+                      />
+                    ) : null}
+                    <p className="rounded-lg border bg-card px-3 py-2 text-sm whitespace-pre-wrap wrap-break-word">
+                      {card.request ?? card.summary}
+                    </p>
+                    <BotDispatchCard
+                      card={card}
+                      target={bot}
+                      environmentId={primaryEnvironmentId}
+                      showConversation
+                    />
+                  </div>
+                ))
+              ) : !activeSession ? (
+                <div className="flex flex-col items-center justify-center gap-3 py-14">
+                  <p className="text-sm text-muted-foreground">
+                    <T>暂无活跃对话</T>
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={sessionBusy}
+                    onClick={() => void handleCreateSession()}
+                  >
+                    <MessageSquarePlusIcon />
+                    <T>新建对话</T>
+                  </Button>
+                </div>
+              ) : visibleMessages.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-14 text-center">
                   <BotAvatar name={bot.name} avatar={bot.avatar} avatarColor={bot.avatarColor} />
                   <p className="mt-3 text-sm font-medium text-foreground">{bot.name}</p>
@@ -1031,82 +1260,101 @@ export function BotWorkspacePanel({
             </div>
           </div>
 
-          <div className="shrink-0 px-4 pt-2 pb-4 sm:px-6">
-            <div className="mx-auto w-full max-w-(--chat-content-max-width)">
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                aria-label={gt("选择图片或文件附件")}
-                className="hidden"
-                onChange={(event) => {
-                  const files = Array.from(event.currentTarget.files ?? []);
-                  event.currentTarget.value = "";
-                  void handleAddFiles(files);
-                }}
-              />
-              <div className="rounded-2xl border border-border/80 bg-card shadow-composer transition-colors focus-within:border-ring/50 dark:shadow-none">
-                <BotComposerAttachmentStrip
-                  images={stagedImages}
-                  preparingImages={preparingImages}
-                  files={stagedFiles}
-                  environmentId={primaryEnvironmentId}
-                  resolvedTheme={resolvedTheme}
-                  disabled={sending || bot.paused}
-                  onExpandImage={setExpandedPreview}
-                  onPreviewFile={setPreviewFile}
-                  onRemoveImage={handleRemoveStagedImage}
-                  onRemoveFile={handleRemoveStagedFile}
+          {activeSession?.archivedAt && selectedConversation && (
+            <div className="flex shrink-0 items-center justify-center gap-2 border-t px-4 py-2 text-xs text-muted-foreground">
+              <span>
+                <T>已归档</T>
+              </span>
+              {canArchive && (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={sessionBusy}
+                  onClick={() => void handleArchiveConversation(selectedConversation)}
+                >
+                  <T>取消归档</T>
+                </Button>
+              )}
+            </div>
+          )}
+          {canCompose && (
+            <div className="shrink-0 px-4 pt-2 pb-4 sm:px-6">
+              <div className="mx-auto w-full max-w-(--chat-content-max-width)">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  aria-label={gt("选择图片或文件附件")}
+                  className="hidden"
+                  onChange={(event) => {
+                    const files = Array.from(event.currentTarget.files ?? []);
+                    event.currentTarget.value = "";
+                    void handleAddFiles(files);
+                  }}
                 />
-                <BotPromptEditor
-                  embedded
-                  botId={bot.id}
-                  bots={bots}
-                  value={composerText}
-                  onChange={setComposerText}
-                  onSend={() => void handleSend()}
-                  onPaste={handlePaste}
-                  disabled={sending || bot.paused}
-                />
-                <div className="flex items-center justify-between gap-2 px-3 pt-1 pb-2.5">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <SharedTooltipTrigger
-                      render={
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-xs"
-                          disabled={sending || bot.paused}
-                          aria-label={gt("添加文件或图片")}
-                          onPointerDown={(event) => event.preventDefault()}
-                          onClick={() => fileInputRef.current?.click()}
-                        />
-                      }
-                      label={<T>添加文件或图片</T>}
-                    >
-                      <PaperclipIcon className="size-3.5" />
-                    </SharedTooltipTrigger>
-                    <span className="truncate text-2xs text-muted-foreground">
-                      {bot.paused ? (
-                        <T>已暂停，恢复后可继续对话</T>
-                      ) : (
-                        <T>支持图片与文件 · 使用 @ 提及 Bot · Enter 发送</T>
-                      )}
-                    </span>
+                <div className="rounded-2xl border border-border/80 bg-card shadow-composer transition-colors focus-within:border-ring/50 dark:shadow-none">
+                  <BotComposerAttachmentStrip
+                    images={stagedImages}
+                    preparingImages={preparingImages}
+                    files={stagedFiles}
+                    environmentId={primaryEnvironmentId}
+                    resolvedTheme={resolvedTheme}
+                    disabled={sending || bot.paused}
+                    onExpandImage={setExpandedPreview}
+                    onPreviewFile={setPreviewFile}
+                    onRemoveImage={handleRemoveStagedImage}
+                    onRemoveFile={handleRemoveStagedFile}
+                  />
+                  <BotPromptEditor
+                    embedded
+                    botId={bot.id}
+                    bots={bots}
+                    value={composerText}
+                    onChange={setComposerText}
+                    onSend={() => void handleSend()}
+                    onPaste={handlePaste}
+                    disabled={sending || bot.paused}
+                  />
+                  <div className="flex items-center justify-between gap-2 px-3 pt-1 pb-2.5">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <SharedTooltipTrigger
+                        render={
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            disabled={sending || bot.paused}
+                            aria-label={gt("添加文件或图片")}
+                            onPointerDown={(event) => event.preventDefault()}
+                            onClick={() => fileInputRef.current?.click()}
+                          />
+                        }
+                        label={<T>添加文件或图片</T>}
+                      >
+                        <PaperclipIcon className="size-3.5" />
+                      </SharedTooltipTrigger>
+                      <span className="truncate text-2xs text-muted-foreground">
+                        {bot.paused ? (
+                          <T>已暂停，恢复后可继续对话</T>
+                        ) : (
+                          <T>支持图片与文件 · 使用 @ 提及 Bot · Enter 发送</T>
+                        )}
+                      </span>
+                    </div>
+                    <Button size="xs" onClick={() => void handleSend()} disabled={!canSend}>
+                      <SendHorizontalIcon className="size-3.5" />
+                      {sending ? <T>执行中…</T> : <T>发送</T>}
+                    </Button>
                   </div>
-                  <Button size="xs" onClick={() => void handleSend()} disabled={!canSend}>
-                    <SendHorizontalIcon className="size-3.5" />
-                    {sending ? <T>执行中…</T> : <T>发送</T>}
-                  </Button>
                 </div>
               </div>
-              {sendError ? (
-                <p role="alert" className="mt-2 px-1 text-xs text-destructive">
-                  {sendError}
-                </p>
-              ) : null}
             </div>
-          </div>
+          )}
+          {sendError && (
+            <p role="alert" className="px-4 pb-2 text-xs text-destructive">
+              {sendError}
+            </p>
+          )}
         </div>
       </div>
 

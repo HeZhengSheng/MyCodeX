@@ -55,14 +55,16 @@ export function BotDispatchCards(props: {
   );
 }
 
-function BotDispatchCard({
+export function BotDispatchCard({
   card,
   environmentId,
   target,
+  showConversation = false,
 }: {
   readonly card: BotDispatchRequest;
   readonly environmentId: EnvironmentId;
   readonly target: BotRecord | undefined;
+  readonly showConversation?: boolean;
 }) {
   const gt = useGT();
   const dispatchAction = useAtomCommand(serverEnvironment.actOnBotDispatch);
@@ -70,7 +72,7 @@ function BotDispatchCard({
   const isDirectMention = card.origin === "mention";
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [expanded, setExpanded] = useState(isDirectMention);
+  const [expanded, setExpanded] = useState(isDirectMention || showConversation);
   const liveReplyText =
     card.status === "running"
       ? (card.streamingText ??
@@ -114,7 +116,7 @@ function BotDispatchCard({
         <span className="shrink-0 text-xs text-muted-foreground" role="status">
           {label}
         </span>
-        {target && (
+        {target && !showConversation && (
           <Link
             to="/bots/$botId"
             params={{ botId: card.botId }}
@@ -125,7 +127,7 @@ function BotDispatchCard({
           </Link>
         )}
       </div>
-      {!isDirectMention && card.summary && (
+      {!showConversation && !isDirectMention && card.summary && (
         <Tooltip>
           <TooltipTrigger
             tabIndex={-1}

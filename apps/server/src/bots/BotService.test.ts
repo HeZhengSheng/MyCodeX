@@ -182,6 +182,15 @@ it.effect(
         if (ready._tag === "None") return yield* Effect.die("Expected collaboration state");
         const paused = ready.value.dispatches!.find((card) => card.botId === b.id)!;
         assert.strictEqual(paused.origin, "mention");
+        const collaboration = { kind: "collaboration", dispatchId: paused.id } as const;
+        const prematureArchive = yield* Effect.result(
+          service.setConversationArchived({
+            botId: b.id,
+            conversation: collaboration,
+            archived: true,
+          }),
+        );
+        assert.strictEqual(prematureArchive._tag, "Failure");
         yield* service.dispatchAction({ id: paused.id, action: "resume" });
         const { bot } = yield* Fiber.join(sending);
         assert.strictEqual(sourceTurns, 0);
@@ -206,6 +215,14 @@ it.effect(
           ),
         );
 
+        yield* service.setConversationArchived({
+          botId: b.id,
+          conversation: collaboration,
+          archived: true,
+        });
+        const archived = (yield* service.list).dispatches?.find(({ id }) => id === paused.id);
+        assert.isString(archived?.archivedAt);
+
         // Follow-up normal message to Source (a) carries the earlier @Bot replies in context.
         yield* service.setPaused({ id: a.id, paused: false });
         const followUp = yield* service.sendMessage({
@@ -216,6 +233,20 @@ it.effect(
         assert.strictEqual(followUp.bot.messages.at(-1)?.text, "Source result");
         assert.include(seenFollowUpHistory, "[Paused reviewer]: Paused reviewer result");
         assert.include(seenFollowUpHistory, "[Active reviewer]: Active reviewer result");
+
+        const request = "Follow up on the constraint. ".repeat(15);
+        yield* service.sendMessage({
+          botId: a.id,
+          mentions: [{ botId: b.id, token: b.mentionToken! }],
+          text: request,
+        });
+        const latest = (yield* service.list).dispatches
+          ?.filter((card) => card.botId === b.id)
+          .at(-1);
+        assert.notStrictEqual(latest?.id, paused.id);
+        assert.strictEqual(latest?.request, request.trim());
+        assert.strictEqual(latest?.archivedAt, undefined);
+        assert.deepInclude(latest?.source, { kind: "bot", botId: a.id });
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(NodeServices.layer)),
 );
@@ -330,6 +361,31 @@ it.effect(
           sessionId: migrated.sessions![0]!.id,
         });
         assert.strictEqual(afterDeleteFirst.bot.sessions?.length, 1);
+
+        const conversation = { kind: "direct", sessionId: secondSessionId } as const;
+        yield* service.setConversationArchived({
+          botId: migrated.id,
+          conversation,
+          archived: true,
+        });
+        const savedArchived = JSON.parse(
+          yield* fs.readFileString(path.join(migrated.workspaceDir, "bot.json")),
+        ) as { sessions: Array<{ id: string; archivedAt?: string }> };
+        assert.strictEqual(savedArchived.sessions.length, 1);
+        assert.strictEqual(savedArchived.sessions[0]?.id, secondSessionId);
+        assert.isString(savedArchived.sessions[0]?.archivedAt);
+        const blocked = yield* Effect.result(
+          service.sendMessage({ botId: migrated.id, sessionId: secondSessionId, text: "Archived" }),
+        );
+        assert.strictEqual(blocked._tag, "Failure");
+        yield* service.setConversationArchived({
+          botId: migrated.id,
+          conversation,
+          archived: false,
+        });
+        const restored = yield* service.sendMessage({ botId: migrated.id, text: "Restored" });
+        assert.strictEqual(restored.bot.sessions?.[0]?.id, secondSessionId);
+        assert.strictEqual(restored.bot.sessions?.[0]?.archivedAt, undefined);
 
         // Deleting the last remaining session automatically creates a fresh empty session.
         const afterDeleteLast = yield* service.deleteSession({

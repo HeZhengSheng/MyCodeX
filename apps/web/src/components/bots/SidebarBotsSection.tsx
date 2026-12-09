@@ -4,6 +4,7 @@ import { useGT } from "gt-react";
 import { PlusIcon, SearchIcon, SlidersHorizontalIcon, XIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
+import { useProjects } from "../../state/entities";
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../../state/environments";
 import { BotEditorDialog } from "../settings/BotEditorDialog";
 import { SidebarSectionHeader } from "../sidebar/SidebarSectionHeader";
@@ -20,6 +21,12 @@ import {
 } from "../ui/menu";
 import { SidebarInput, useSidebarMobile } from "../ui/sidebar";
 import { BotSidebarRow } from "./BotSidebarRow";
+import {
+  botConversationArchived,
+  botConversationList,
+  botConversationSearch,
+  botDirectSessions,
+} from "./botConversations";
 import { useBotDirectories } from "./botMentions";
 
 function focusBotSearch(input: HTMLInputElement | null) {
@@ -39,6 +46,8 @@ export function SidebarBotsSection({
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const identities = useEnvironmentIdentities();
+  const projects = useProjects();
+  const defaultSessionTitle = gt("默认对话");
   const [editorEnvironmentId, setEditorEnvironmentId] = useState<EnvironmentId | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -67,14 +76,15 @@ export function SidebarBotsSection({
         else dispatchesByBot.set(entry.botId, [entry]);
       }
       return bots.map((bot) => {
-        const entries =
-          dispatchesByBot
-            .get(bot.id)
-            ?.toSorted((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)) ?? [];
-        const allSessionMessages = bot.sessions?.length
-          ? bot.sessions.flatMap((session) => session.messages)
-          : bot.messages;
-        const message = allSessionMessages
+        const entries = dispatchesByBot.get(bot.id) ?? [];
+        const sessions = botDirectSessions(bot, defaultSessionTitle).filter(
+          (session) => !session.archivedAt,
+        );
+        const conversations = botConversationList(sessions, entries).filter(
+          (entry) => !botConversationArchived(entry),
+        );
+        const message = sessions
+          .flatMap((session) => session.messages)
           .filter((entry) => entry.dispatchId === undefined && entry.text.trim().length > 0)
           .toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
           .at(-1);
@@ -82,15 +92,8 @@ export function SidebarBotsSection({
           .replace(/^[#>]+\s*|[\x60*_~]/g, "")
           .replace(/\s+/g, " ")
           .trim();
-        const messageAt = message?.createdAt;
-        const dispatchAt = entries[0]?.createdAt;
-        const latestAt =
-          messageAt && dispatchAt
-            ? Date.parse(messageAt) > Date.parse(dispatchAt)
-              ? messageAt
-              : dispatchAt
-            : (messageAt ?? dispatchAt ?? bot.updatedAt);
-        return { bot, environmentId, entries, summary, latestAt };
+        const latestAt = conversations[0]?.updatedAt ?? bot.updatedAt;
+        return { bot, environmentId, entries, conversations, directory: bots, summary, latestAt };
       });
     })
     .filter(
@@ -198,27 +201,55 @@ export function SidebarBotsSection({
               {foldedQuery || hidePaused ? gt("No matching bots") : gt("No bots yet")}
             </li>
           ) : (
-            bots.map(({ bot, environmentId, entries, latestAt, summary }) => (
-              <BotSidebarRow
-                key={`${environmentId}:${bot.id}`}
-                bot={bot}
-                summary={summary}
-                latestAt={latestAt}
-                dispatches={entries}
-                active={
-                  pathname === `/bots/${bot.id}` &&
-                  (search.environmentId ?? primaryEnvironmentId) === environmentId
-                }
-                onOpen={() => {
-                  if (isMobile) setOpenMobile(false);
-                  void navigate({
-                    to: "/bots/$botId",
-                    params: { botId: bot.id },
-                    search: { environmentId },
-                  });
-                }}
-              />
-            ))
+            bots.map(
+              ({ bot, environmentId, entries, conversations, directory, latestAt, summary }) => (
+                <BotSidebarRow
+                  key={`${environmentId}:${bot.id}`}
+                  bot={bot}
+                  summary={summary}
+                  latestAt={latestAt}
+                  dispatches={entries}
+                  conversations={conversations}
+                  directory={directory}
+                  projects={
+                    new Map(
+                      projects
+                        .filter((project) => project.environmentId === environmentId)
+                        .map((project) => [project.id, project.title]),
+                    )
+                  }
+                  selectedId={
+                    pathname === "/bots/" + bot.id &&
+                    (search.environmentId ?? primaryEnvironmentId) === environmentId
+                      ? (search.collaborationId ??
+                        search.sessionId ??
+                        conversations.find((entry) => entry.kind === "direct")?.id ??
+                        conversations[0]?.id)
+                      : undefined
+                  }
+                  onOpenConversation={(entry) => {
+                    if (isMobile) setOpenMobile(false);
+                    void navigate({
+                      to: "/bots/$botId",
+                      params: { botId: bot.id },
+                      search: { environmentId, ...botConversationSearch(entry) },
+                    });
+                  }}
+                  active={
+                    pathname === `/bots/${bot.id}` &&
+                    (search.environmentId ?? primaryEnvironmentId) === environmentId
+                  }
+                  onOpen={() => {
+                    if (isMobile) setOpenMobile(false);
+                    void navigate({
+                      to: "/bots/$botId",
+                      params: { botId: bot.id },
+                      search: { environmentId },
+                    });
+                  }}
+                />
+              ),
+            )
           )}
         </ul>
       ) : null}

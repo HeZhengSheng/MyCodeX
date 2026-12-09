@@ -215,6 +215,7 @@ export const projectBotContext = Effect.fn("BotService.projectContext")(
           messageId: activePrompt.id,
         },
         title: thread.title,
+        sourceName: project.title,
         projectDirectory: thread.worktreePath ?? project.workspaceRoot,
         messages: history,
       }),

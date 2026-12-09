@@ -1,4 +1,4 @@
-import type { BotDispatchRequest, BotRecord } from "@t3tools/contracts";
+import type { BotDispatchRequest, BotRecord, ProjectId } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
 import { useState } from "react";
@@ -6,12 +6,18 @@ import { useState } from "react";
 import { cn } from "~/lib/utils";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { BotAvatar } from "./BotAvatar";
+import { botCollaborationLabels, type BotConversation } from "./botConversations";
 
 export function BotSidebarRow({
   bot,
   summary,
   latestAt,
   dispatches,
+  conversations,
+  directory,
+  projects,
+  selectedId,
+  onOpenConversation,
   active,
   onOpen,
 }: {
@@ -19,6 +25,11 @@ export function BotSidebarRow({
   summary: string;
   latestAt: string;
   dispatches: readonly BotDispatchRequest[];
+  conversations: readonly BotConversation[];
+  directory: readonly BotRecord[];
+  projects: ReadonlyMap<ProjectId, string>;
+  selectedId: string | undefined;
+  onOpenConversation: (entry: BotConversation) => void;
   active: boolean;
   onOpen: () => void;
 }) {
@@ -29,9 +40,6 @@ export function BotSidebarRow({
     running: gt("Running"),
     needs_confirmation: gt("Needs confirmation"),
     paused: gt("Paused"),
-    completed: gt("Completed"),
-    failed: gt("Failed"),
-    cancelled: gt("Cancelled"),
   };
   const needsConfirmation = dispatches.some((entry) => entry.status === "needs_confirmation");
   const running = dispatches.some((entry) => entry.status === "running");
@@ -84,10 +92,10 @@ export function BotSidebarRow({
             </span>
           </span>
         </button>
-        {dispatches.length > 0 ? (
+        {conversations.length > 0 ? (
           <button
             type="button"
-            aria-label={gt("Dispatches for {name}", { name: bot.name })}
+            aria-label={gt("对话列表 · {name}", { name: bot.name })}
             aria-expanded={expanded}
             onClick={() => setExpanded(!expanded)}
             className="mr-1 grid size-6 shrink-0 place-items-center rounded text-sidebar-muted-foreground hover:text-sidebar-foreground focus-visible:outline-ring"
@@ -96,26 +104,44 @@ export function BotSidebarRow({
           </button>
         ) : null}
       </div>
-      {expanded && dispatches.length > 0 ? (
+      {expanded && conversations.length > 0 ? (
         <ul className="ms-5 my-0.5 space-y-0.5 border-s border-sidebar-border ps-2">
-          {dispatches.map((entry) => (
-            <li key={entry.id} className="min-w-0 rounded-md px-2 py-1 text-xs">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span className="shrink-0 font-medium text-sidebar-foreground">
-                  {entry.mode === "ask" ? gt("Ask") : gt("Handoff")}
-                </span>
-                <span className="min-w-0 flex-1 truncate text-sidebar-muted-foreground">
-                  {entry.summary}
-                </span>
-                <span className="shrink-0 text-2xs text-sidebar-muted-foreground">
-                  {relativeTime(entry.createdAt)}
-                </span>
-              </div>
-              <div className="text-2xs text-sidebar-muted-foreground">
-                {statusLabels[entry.status]}
-              </div>
-            </li>
-          ))}
+          {conversations.map((entry) => {
+            const { title, sourceName } =
+              entry.kind === "direct"
+                ? { title: entry.session.title, sourceName: undefined }
+                : botCollaborationLabels(entry, directory, projects, {
+                    project: gt("项目"),
+                    bot: gt("Bot"),
+                    title: gt("协作会话"),
+                  });
+            const selected = entry.id === selectedId;
+            return (
+              <li key={entry.id}>
+                <button
+                  type="button"
+                  aria-current={selected ? "page" : undefined}
+                  className={cn(
+                    "flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs hover:bg-sidebar-row-hover focus-visible:outline-ring",
+                    selected && "bg-sidebar-row-active",
+                  )}
+                  onClick={() => onOpenConversation(entry)}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sidebar-foreground">{title}</span>
+                    {sourceName && (
+                      <span className="block truncate text-2xs text-sidebar-muted-foreground">
+                        {sourceName}
+                      </span>
+                    )}
+                  </span>
+                  <span className="shrink-0 text-2xs text-sidebar-muted-foreground">
+                    {relativeTime(entry.updatedAt)}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
         </ul>
       ) : null}
     </li>

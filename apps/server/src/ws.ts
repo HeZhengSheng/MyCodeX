@@ -2420,6 +2420,8 @@ export const layerWsRpc = (
         [WS_METHODS.botsSendMessage]: (input) => botService.sendMessage(input),
         [WS_METHODS.botsCreateSession]: (input) => botService.createSession(input),
         [WS_METHODS.botsRenameSession]: (input) => botService.renameSession(input),
+        [WS_METHODS.botsSetConversationArchived]: (input) =>
+          botService.setConversationArchived(input),
         [WS_METHODS.botsDeleteSession]: (input) => botService.deleteSession(input),
         [WS_METHODS.botsDispatchAction]: (input) => botService.dispatchAction(input),
         [WS_METHODS.botsAddKnowledge]: (input) => botService.addKnowledge(input),

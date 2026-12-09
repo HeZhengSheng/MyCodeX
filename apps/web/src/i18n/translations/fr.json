@@ -12793,7 +12793,6 @@
   "236b364b3edcad37": "该数字员工可能已被删除，或当前尚未连接本地运行环境。",
   "e21ee40272367c53": "例如：数据开发工程师 / BI 运维专员 / AI 培训老师",
   "c0ccf6f2c4163493": "模型：{model} · 工作区：{dir}",
-  "9f6f3c435fe96a86": "Dispatches for {name}",
   "ac402f38a831780b": "请输入 Bot 名称。",
   "dbf6d7e0bfe8e155": [
     "模型：",
@@ -12938,5 +12937,21 @@
   "b27186c65a1133c9": "5 h {remaining}%",
   "c41f6e6028398662": "{scope} hebdomadaire {remaining}%",
   "0a96d277c65f0cb2": "Hebdomadaire {remaining}%",
-  "a5e06add7aff4be2": "{provider} · Aucune utilisation 5 h ou hebdomadaire"
+  "a5e06add7aff4be2": "{provider} · Aucune utilisation 5 h ou hebdomadaire",
+  "bbc3135178efceac": "对话列表 · {name}",
+  "4905389b0385c4dc": "项目",
+  "b5aa10f937a77049": "协作会话",
+  "f7184fdd08729436": "默认对话",
+  "d7989a855ac3f942": "取消归档",
+  "799c5a49d5473ad2": "归档对话",
+  "71f392ded50f7d57": "已归档 ({count})",
+  "00f8d57dcb4ba4c5": "对话",
+  "9057112947833542": "对话",
+  "8cd0140597eabacd": "全部",
+  "41eee7fc0be2433c": "直接",
+  "7a8111e6e46fed50": "协作",
+  "62b8e0b8b68dbeef": "前往原会话",
+  "a1faf2673af7c670": "暂无活跃对话",
+  "a232715c74b7bacf": "已归档",
+  "a380ee4107365b9f": "取消归档"
 }

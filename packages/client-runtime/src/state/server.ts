@@ -2093,6 +2093,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:bot:rename-session",
       tag: WS_METHODS.botsRenameSession,
     }),
+    setBotConversationArchived: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:set-conversation-archived",
+      tag: WS_METHODS.botsSetConversationArchived,
+    }),
     deleteBotSession: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:bot:delete-session",
       tag: WS_METHODS.botsDeleteSession,
