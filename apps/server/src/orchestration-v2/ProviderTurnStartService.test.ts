@@ -7,6 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it, vi } from "vite-plus/test";
 import { it as effectIt } from "@effect/vitest";
 import {
+  BotId,
   CheckpointScopeId,
   CommandId,
   ContextHandoffId,
@@ -28,6 +29,8 @@ import {
   ProjectId,
   EnvironmentId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  type BotDispatchRequest,
+  type ChatAttachment,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
@@ -48,6 +51,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import { BotService } from "../bots/BotService.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -475,6 +479,7 @@ it.each([
 
 function makeLocalCommandHarness(input: {
   readonly text: string;
+  readonly botService?: BotService["Service"];
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -1444,6 +1449,7 @@ function makeLocalCommandHarness(input: {
         Layer.mock(RuntimePolicy.RuntimePolicyV2)({
           resolve: resolveRuntimePolicy,
         }),
+        ...(input.botService === undefined ? [] : [Layer.succeed(BotService, input.botService)]),
       ),
     ),
   );
@@ -3676,4 +3682,224 @@ effectIt.effect("rejects citation expansion before opening a provider session", 
     ]);
     expect(harness.projection().messages[0]?.text).toBe(text);
   }),
+);
+
+effectIt.effect(
+  "dispatches direct @Bot mentions without starting a provider turn and carries replies into the next turn",
+  () =>
+    Effect.gen(function* () {
+      const botId = BotId.make("bot-daisy");
+      const attachment: ChatAttachment = {
+        type: "file",
+        id: "att-xlsx-1" as never,
+        name: "数据治理-问题反馈.xlsx",
+        mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        sizeBytes: 33_000,
+      };
+      const dispatchedCalls: Array<{
+        readonly botIds: ReadonlyArray<BotId>;
+        readonly origin?: string;
+        readonly attachments?: ReadonlyArray<ChatAttachment>;
+      }> = [];
+      const mockBotService = {
+        resolveMentions: () => Effect.succeed([botId]),
+        dispatch: (dispatchInput: Parameters<BotService["Service"]["dispatch"]>[0]) => {
+          dispatchedCalls.push({
+            botIds: dispatchInput.botIds,
+            ...(dispatchInput.origin === undefined ? {} : { origin: dispatchInput.origin }),
+            ...(dispatchInput.attachments === undefined
+              ? {}
+              : { attachments: dispatchInput.attachments }),
+          });
+          const card: BotDispatchRequest = {
+            id: "dispatch-daisy-1",
+            source: dispatchInput.context.source,
+            botId,
+            botName: "Daisy",
+            mode: "ask",
+            origin: "mention",
+            replyMessageId: "reply-daisy-1",
+            summary: dispatchInput.request.slice(0, 300),
+            status: "completed",
+            result: "核心问题集中在营销与主数据口径不一致。",
+            depth: 1,
+            callChain: [botId],
+            createdAt: "2026-09-04T12:00:00.000Z" as never,
+          };
+          return Effect.succeed([card]);
+        },
+      } as unknown as BotService["Service"];
+
+      const harness = makeLocalCommandHarness({
+        text: "@Daisy 梳理数据治理问题",
+        botService: mockBotService,
+      });
+      const initial = harness.projection();
+      const firstRun = initial.runs[0]!;
+      const firstMsg = initial.messages[0]!;
+      harness.setProjection({
+        ...initial,
+        thread: {
+          ...initial.thread,
+          title: "数据治理",
+          deletedAt: null,
+        },
+        messages: [
+          {
+            ...firstMsg,
+            attachments: [attachment],
+            context: {
+              version: 1,
+              records: [],
+              botMentions: [{ botId, token: "bmn_valid" }],
+            },
+          },
+        ],
+      });
+
+      yield* harness.start;
+
+      // Turn 1: only Bot replied; provider session was never opened and no turn items were created.
+      expect(dispatchedCalls).toEqual([
+        { botIds: [botId], origin: "mention", attachments: [attachment] },
+      ]);
+      expect(harness.open).not.toHaveBeenCalled();
+      expect(harness.startRootRun).not.toHaveBeenCalled();
+      const afterMention = harness.projection();
+      expect(afterMention.runs[0]?.status).toBe("completed");
+      expect(afterMention.turnItems).toEqual([]);
+      expect(afterMention.contextHandoffs).toHaveLength(1);
+      expect(afterMention.contextHandoffs[0]).toMatchObject({
+        targetRunId: firstRun.id,
+        status: "ready",
+        summaryMessageId: firstMsg.id,
+      });
+      expect(afterMention.contextHandoffs[0]?.delivery).toBeUndefined();
+
+      // Turn 2: a normal follow-up message starts the provider turn and receives Daisy's reply inline.
+      const followUpHarness = makeLocalCommandHarness({
+        text: "把刚才 Daisy 的结论整理成 SOP 文档",
+        botService: mockBotService,
+        sideChat: { contextRun: "delivered" },
+      });
+      const followUpBase = followUpHarness.projection();
+      const followUpRun = followUpBase.runs.at(-1)!;
+      const followUpAttempt = followUpBase.attempts.at(-1)!;
+      const followUpNode = followUpBase.nodes.at(-1)!;
+      const followUpMsg = followUpBase.messages.at(-1)!;
+      const mentionRunId = RunId.make("run-bot-mention-1");
+      const mentionAttemptId = RunAttemptId.make("attempt-bot-mention-1");
+      const mentionNodeId = NodeId.make("node-bot-mention-1");
+      const mentionMsgId = MessageId.make("msg-bot-mention-1");
+      const mentionHandoff = afterMention.contextHandoffs[0]!;
+      followUpHarness.setProjection({
+        ...followUpBase,
+        thread: {
+          ...followUpBase.thread,
+          title: "数据治理",
+          deletedAt: null,
+          lineage: {
+            parentThreadId: null,
+            relationshipToParent: null,
+            rootThreadId: followUpBase.thread.id,
+          },
+        },
+        runs: [
+          {
+            ...afterMention.runs[0]!,
+            id: mentionRunId,
+            ordinal: 1,
+            userMessageId: mentionMsgId,
+            rootNodeId: mentionNodeId,
+            activeAttemptId: mentionAttemptId,
+          },
+          { ...followUpRun, ordinal: 2 },
+        ],
+        attempts: [
+          { ...afterMention.attempts[0]!, id: mentionAttemptId, runId: mentionRunId },
+          followUpAttempt,
+        ],
+        nodes: [
+          { ...afterMention.nodes[0]!, id: mentionNodeId, runId: mentionRunId },
+          followUpNode,
+        ],
+        messages: [
+          { ...afterMention.messages[0]!, id: mentionMsgId, runId: mentionRunId },
+          followUpMsg,
+        ],
+        contextHandoffs: [
+          {
+            ...mentionHandoff,
+            targetRunId: mentionRunId,
+            summaryMessageId: mentionMsgId,
+            coveredRunOrdinals: { from: 1, to: 1 },
+          },
+        ],
+      });
+      yield* followUpHarness.start;
+
+      expect(followUpHarness.open).toHaveBeenCalledTimes(1);
+      const deliveredText = followUpHarness.startTurn.mock.calls[0]?.[0].message.text ?? "";
+      expect(deliveredText).toContain("核心问题集中在营销与主数据口径不一致");
+      expect(deliveredText).toContain("把刚才 Daisy 的结论整理成 SOP 文档");
+      expect(followUpHarness.projection().contextHandoffs[0]?.delivery?.status).toBe("inline");
+    }),
+);
+
+effectIt.effect(
+  "does not fall back to the provider when a direct @Bot mention fails or is cancelled",
+  () =>
+    Effect.gen(function* () {
+      const botId = BotId.make("bot-daisy");
+      const mockBotService = {
+        resolveMentions: () => Effect.succeed([botId]),
+        dispatch: (dispatchInput: Parameters<BotService["Service"]["dispatch"]>[0]) =>
+          Effect.succeed([
+            {
+              id: "dispatch-daisy-cancelled",
+              source: dispatchInput.context.source,
+              botId,
+              botName: "Daisy",
+              mode: "ask",
+              origin: "mention",
+              summary: dispatchInput.request.slice(0, 300),
+              status: "cancelled",
+              depth: 1,
+              callChain: [botId],
+              createdAt: "2026-09-04T12:00:00.000Z" as never,
+            } satisfies BotDispatchRequest,
+          ]),
+      } as unknown as BotService["Service"];
+
+      const harness = makeLocalCommandHarness({
+        text: "@Daisy 帮我看下",
+        botService: mockBotService,
+      });
+      const initial = harness.projection();
+      harness.setProjection({
+        ...initial,
+        thread: {
+          ...initial.thread,
+          title: "数据治理",
+          deletedAt: null,
+        },
+        messages: [
+          {
+            ...initial.messages[0]!,
+            context: {
+              version: 1,
+              records: [],
+              botMentions: [{ botId, token: "bmn_valid" }],
+            },
+          },
+        ],
+      });
+
+      yield* harness.start;
+
+      expect(harness.open).not.toHaveBeenCalled();
+      expect(harness.startRootRun).not.toHaveBeenCalled();
+      expect(harness.projection().runs[0]?.status).toBe("completed");
+      expect(harness.projection().contextHandoffs).toEqual([]);
+    }),
 );

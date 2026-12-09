@@ -563,5 +563,94 @@ it.effect(
       assert.deepStrictEqual(handoffCtx.context.recentMessages, [
         { role: "system", text: "Provider handoff summary: datasets FR_SALES_D_103_2024." },
       ]);
+
+      // 4. Direct @Bot mention replies stored in contextHandoffs are interleaved into subsequent @Bot context,
+      // and attachments from the active prompt are forwarded.
+      const mentionThreadId = ThreadId.make("thread:mention-followup");
+      const firstMentionMsgId = MessageId.make("msg:mention:1");
+      const secondMentionMsgId = MessageId.make("msg:mention:2");
+      const attachment = {
+        type: "file" as const,
+        id: "att-1" as never,
+        name: "数据治理-问题反馈.xlsx",
+        mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        sizeBytes: 33_000,
+      };
+      storeByThread.set(mentionThreadId, {
+        ...storeByThread.get(handoffOnlyThreadId)!,
+        thread: { ...storeByThread.get(handoffOnlyThreadId)!.thread, id: mentionThreadId },
+        runs: [
+          makeRun(RunId.make("run:mention:1"), mentionThreadId, 1, firstMentionMsgId),
+          makeRun(RunId.make("run:mention:2"), mentionThreadId, 2, secondMentionMsgId),
+        ],
+        messages: [
+          makeMsg(
+            firstMentionMsgId,
+            mentionThreadId,
+            RunId.make("run:mention:1"),
+            "user",
+            "@Daisy 梳理问题特点",
+          ),
+          {
+            ...makeMsg(
+              secondMentionMsgId,
+              mentionThreadId,
+              RunId.make("run:mention:2"),
+              "user",
+              "@Bob 基于刚才结论补充排查清单",
+            ),
+            attachments: [attachment],
+          },
+        ],
+        contextHandoffs: [
+          {
+            ...handoffRecord,
+            id: "handoff:bot-mention:run:mention:1" as never,
+            threadId: mentionThreadId,
+            targetRunId: RunId.make("run:mention:1"),
+            summaryMessageId: firstMentionMsgId,
+            summaryText: "[Daisy]: 核心集中在营销与主数据",
+            history: {
+              coverage: "Direct @Bot reply from thread thread:mention-followup, run 1.",
+              omittedItems: 0,
+              messages: [
+                {
+                  role: "user",
+                  text: "@Daisy 梳理问题特点",
+                  runStatus: "completed",
+                  threadId: mentionThreadId,
+                  runId: RunId.make("run:mention:1"),
+                  itemId: TurnItemId.make("item:mention:u1"),
+                  providerThreadId: null,
+                  status: "completed",
+                  kind: "bot_mention_user",
+                },
+                {
+                  role: "assistant",
+                  text: "[Daisy]: 核心集中在营销与主数据",
+                  runStatus: "completed",
+                  threadId: mentionThreadId,
+                  runId: RunId.make("run:mention:1"),
+                  itemId: TurnItemId.make("item:mention:r1"),
+                  providerThreadId: null,
+                  status: "completed",
+                  kind: "bot_mention_reply",
+                },
+              ],
+            },
+          },
+        ],
+      });
+      const mentionFollowUpCtx = yield* projectBotContext({
+        threadId: mentionThreadId,
+        messageId: secondMentionMsgId,
+        projectionStore,
+        projects,
+      });
+      assert.deepStrictEqual(mentionFollowUpCtx.attachments, [attachment]);
+      assert.deepStrictEqual(mentionFollowUpCtx.context.recentMessages, [
+        { role: "user", text: "@Daisy 梳理问题特点" },
+        { role: "assistant", text: "[Daisy]: 核心集中在营销与主数据" },
+      ]);
     }),
 );

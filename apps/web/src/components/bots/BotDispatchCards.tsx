@@ -26,8 +26,9 @@ export function BotDispatchCards(props: {
       (entry.source.kind === "bot" ? entry.source.botId : entry.source.threadId) === props.sourceId,
   );
   if (cards.length === 0) return null;
+  const hasDirectMention = cards.some((card) => card.origin === "mention");
   return (
-    <div className="w-full max-w-2xl space-y-2">
+    <div className={hasDirectMention ? "w-full space-y-2" : "w-full max-w-2xl space-y-2"}>
       {cards.map((card) => {
         const target = bots.find((bot) => bot.id === card.botId);
         return (
@@ -55,8 +56,15 @@ function BotDispatchCard({
   const gt = useGT();
   const dispatchAction = useAtomCommand(serverEnvironment.actOnBotDispatch);
   const canAct = useAtomValue(serverEnvironment.actOnBotDispatch.permissionAtom(environmentId));
+  const isDirectMention = card.origin === "mention";
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [expanded, setExpanded] = useState(isDirectMention);
+  const liveReplyText =
+    card.status === "running" && card.replyMessageId
+      ? target?.messages.find((msg) => msg.id === card.replyMessageId)?.text
+      : undefined;
+  const displayResult = card.result ?? (liveReplyText?.trim() ? liveReplyText : undefined);
   const label = {
     running: gt("正在回复"),
     paused: gt("已暂停"),
@@ -103,7 +111,7 @@ function BotDispatchCard({
           </Link>
         )}
       </div>
-      {card.summary && (
+      {!isDirectMention && card.summary && (
         <Tooltip>
           <TooltipTrigger
             tabIndex={-1}
@@ -128,12 +136,22 @@ function BotDispatchCard({
           </Button>
         </div>
       )}
-      {card.result && (
-        <details className="mt-2">
-          <summary className="cursor-pointer text-xs">
+      {displayResult && (
+        <details
+          className="mt-2"
+          open={expanded}
+          onToggle={(event) => setExpanded(event.currentTarget.open)}
+        >
+          <summary className="cursor-pointer text-xs text-muted-foreground">
             <T>查看结果</T>
           </summary>
-          <ChatMarkdown text={card.result} cwd={undefined} environmentId={environmentId} />
+          <div className="mt-2">
+            <ChatMarkdown
+              text={displayResult}
+              cwd={target?.workspaceDir}
+              environmentId={environmentId}
+            />
+          </div>
         </details>
       )}
       {error && (

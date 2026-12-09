@@ -2,19 +2,21 @@ import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { BOT_OWNER_SENDER, BotService } from "../bots/BotService.ts";
-import { formatBotDispatchResults } from "../bots/BotDispatch.ts";
 import { canDispatchProjectMentions, projectBotContext } from "../bots/ProjectBotCollaboration.ts";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
   CommandId,
+  ContextHandoffId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   latestProviderTurnForAttempt,
   withMessageSenderNote,
+  type BotDispatchRequest,
   type CheckpointId,
   type MessageId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2HistoricalMessage,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
@@ -701,35 +703,68 @@ export const layer: Layer.Layer<
           .filter((transfer) => transfer.type === "subagent_result")
           .map((transfer) => transfer.id),
       );
+      const contextBoundary = contextBoundaryOrdinal({
+        runs: projection.runs,
+        turnItems: projection.turnItems,
+      });
+      const isBotMentionSourceRun = (source: OrchestrationV2Run) =>
+        projection.messages.some(
+          (candidate) =>
+            candidate.id === source.userMessageId &&
+            !isSlashCommandMessage(candidate) &&
+            canDispatchProjectMentions(candidate),
+        );
+      const isSlashSourceRun = (source: OrchestrationV2Run) =>
+        projection.messages.some(
+          (candidate) => candidate.id === source.userMessageId && isSlashCommandMessage(candidate),
+        );
       const isPendingForRun = (handoff: OrchestrationV2ContextHandoff, anyProviderThread = false) =>
         handoff.status === "ready" &&
         (handoff.targetRunId === run.id ||
-          ((anyProviderThread || handoff.toProviderThreadId === run.providerThreadId) &&
-            projection.runs.some(
-              (source) =>
-                source.id === handoff.targetRunId &&
-                // A settled delivery retires history of this thread: the session that took it
-                // holds it, and a fresh session starts from a full summary of the thread. That
-                // summary lacks another thread's history (a fork source, a merge-back).
-                (((source.status === "failed" ||
-                  source.status === "interrupted" ||
-                  source.status === "cancelled") &&
-                  !(
-                    (handoff.delivery?.status === "injected" ||
-                      handoff.delivery?.status === "inline") &&
-                    handoff.fromProviderThreadIds.length > 0 &&
-                    handoff.fromProviderThreadIds.every((id) =>
-                      projection.providerThreads.some((candidate) => candidate.id === id),
-                    )
-                  )) ||
-                  (source.status === "completed" &&
-                    handoff.delivery === undefined &&
-                    // Slash command turns defer history to the next turn.
-                    projection.messages.some(
-                      (message) =>
-                        message.id === source.userMessageId && isSlashCommandMessage(message),
-                    ))),
-            )));
+          projection.runs.some((source) => {
+            if (source.id !== handoff.targetRunId) return false;
+            if (
+              source.status === "completed" &&
+              handoff.delivery === undefined &&
+              source.ordinal >= contextBoundary &&
+              isBotMentionSourceRun(source)
+            ) {
+              // Carry direct @Bot Q&A into the next provider turn even across model/provider switches,
+              // while guarding mock adapters that keep nativeThreadRef null from re-delivering it.
+              return !projection.runs.some(
+                (later) =>
+                  later.ordinal > source.ordinal &&
+                  later.ordinal < run.ordinal &&
+                  later.providerThreadId === run.providerThreadId &&
+                  later.status === "completed" &&
+                  !isSlashSourceRun(later) &&
+                  !isBotMentionSourceRun(later),
+              );
+            }
+            if (!anyProviderThread && handoff.toProviderThreadId !== run.providerThreadId) {
+              return false;
+            }
+            // A settled delivery retires history of this thread: the session that took it
+            // holds it, and a fresh session starts from a full summary of the thread. That
+            // summary lacks another thread's history (a fork source, a merge-back).
+            return (
+              ((source.status === "failed" ||
+                source.status === "interrupted" ||
+                source.status === "cancelled") &&
+                !(
+                  (handoff.delivery?.status === "injected" ||
+                    handoff.delivery?.status === "inline") &&
+                  handoff.fromProviderThreadIds.length > 0 &&
+                  handoff.fromProviderThreadIds.every((id) =>
+                    projection.providerThreads.some((candidate) => candidate.id === id),
+                  )
+                )) ||
+              (source.status === "completed" &&
+                handoff.delivery === undefined &&
+                // Slash command turns defer history to the next turn.
+                isSlashSourceRun(source))
+            );
+          }));
       const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
         projection.thread.lineage.sideChat === true &&
         ContextHandoffService.isSideChatContextHandoff(handoff);
@@ -959,6 +994,294 @@ export const layer: Layer.Layer<
           });
           return;
         }
+      }
+      if (
+        !manualResume &&
+        !isSlashCommandMessage(providerMessage) &&
+        bots &&
+        canDispatchProjectMentions(providerMessage)
+      ) {
+        const startedAt = yield* DateTime.now;
+        const runningRun: OrchestrationV2Run = {
+          ...run,
+          status: "running",
+          startedAt: run.startedAt ?? startedAt,
+        };
+        const runningAttempt: OrchestrationV2RunAttempt = {
+          ...attempt,
+          status: "running",
+          startedAt,
+          startedModes: {
+            runtimeMode: projection.thread.runtimeMode,
+            interactionMode: projection.thread.interactionMode,
+          },
+        };
+        const runningRootNode: OrchestrationV2ExecutionNode = {
+          ...rootNode,
+          status: "running",
+          startedAt,
+        };
+        const runningWrite = yield* eventSink.writeIfRunCurrent({
+          threadId: projection.thread.id,
+          runId: run.id,
+          activeAttemptId: attempt.id,
+          expectedStatus: "starting",
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+              type: "run.updated",
+              threadId: projection.thread.id,
+              runId: run.id,
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: startedAt,
+              payload: runningRun,
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+              type: "run-attempt.updated",
+              threadId: projection.thread.id,
+              runId: run.id,
+              nodeId: rootNode.id,
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: startedAt,
+              payload: runningAttempt,
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+              type: "node.updated",
+              threadId: projection.thread.id,
+              runId: run.id,
+              nodeId: rootNode.id,
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: startedAt,
+              payload: runningRootNode,
+            },
+          ],
+        });
+        if (!runningWrite.committed) return;
+        return {
+          botMentionTurn: Effect.gen(function* () {
+            const dispatchResult = yield* projectBotContext({
+              threadId,
+              messageId: providerMessage.id,
+              projectionStore,
+              projects,
+            }).pipe(
+              Effect.flatMap(({ request, attachments, context }) =>
+                bots.resolveMentions(providerMessage.context?.botMentions ?? []).pipe(
+                  Effect.flatMap((botIds) =>
+                    bots
+                      .dispatch({
+                        context,
+                        request,
+                        attachments,
+                        botIds,
+                        origin: "mention",
+                        sender: BOT_OWNER_SENDER,
+                        key: `project:${threadId}:${providerMessage.id}`,
+                      })
+                      .pipe(Effect.map((cards) => ({ request, cards }))),
+                  ),
+                ),
+              ),
+              Effect.result,
+            );
+            const completedAt = yield* DateTime.now;
+            if (dispatchResult._tag === "Failure") {
+              const errorItem: OrchestrationV2TurnItem = {
+                id: idAllocator.derive.runSignalTurnItem({
+                  runId: run.id,
+                  signal: "bot-mention-dispatch-failure",
+                }),
+                threadId: projection.thread.id,
+                runId: run.id,
+                nodeId: rootNode.id,
+                providerThreadId: providerThread.id,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal:
+                  Math.max(
+                    0,
+                    ...projection.turnItems
+                      .filter((item) => item.runId === run.id)
+                      .map((item) => item.ordinal),
+                  ) + 1,
+                status: "failed",
+                startedAt,
+                completedAt,
+                updatedAt: completedAt,
+                type: "error",
+                title: "Bot collaboration could not start",
+                failure: makeProviderFailure({
+                  cause: dispatchResult.failure,
+                  message: dispatchResult.failure.message,
+                  class: "provider_error",
+                }),
+              };
+              yield* eventSink.writeIfRunCurrent({
+                threadId: projection.thread.id,
+                runId: run.id,
+                activeAttemptId: attempt.id,
+                expectedStatus: "running",
+                events: [
+                  {
+                    id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+                    type: "turn-item.updated",
+                    threadId: projection.thread.id,
+                    runId: run.id,
+                    nodeId: rootNode.id,
+                    providerInstanceId: run.providerInstanceId,
+                    occurredAt: completedAt,
+                    payload: errorItem,
+                  },
+                  {
+                    id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+                    type: "run.updated",
+                    threadId: projection.thread.id,
+                    runId: run.id,
+                    providerInstanceId: run.providerInstanceId,
+                    occurredAt: completedAt,
+                    payload: { ...runningRun, status: "failed", completedAt },
+                  },
+                  {
+                    id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+                    type: "run-attempt.updated",
+                    threadId: projection.thread.id,
+                    runId: run.id,
+                    nodeId: rootNode.id,
+                    providerInstanceId: run.providerInstanceId,
+                    occurredAt: completedAt,
+                    payload: { ...runningAttempt, status: "failed", completedAt },
+                  },
+                  {
+                    id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+                    type: "node.updated",
+                    threadId: projection.thread.id,
+                    runId: run.id,
+                    nodeId: rootNode.id,
+                    providerInstanceId: run.providerInstanceId,
+                    occurredAt: completedAt,
+                    payload: { ...runningRootNode, status: "failed", completedAt },
+                  },
+                ],
+              });
+              return;
+            }
+            const { request, cards } = dispatchResult.success;
+            const completedCards = cards.filter(
+              (card): card is BotDispatchRequest & { readonly result: string } =>
+                card.status === "completed" &&
+                typeof card.result === "string" &&
+                card.result.trim() !== "",
+            );
+            const handoffEvent: ReadonlyArray<OrchestrationV2DomainEvent> =
+              completedCards.length === 0
+                ? []
+                : [
+                    {
+                      id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+                      type: "context-handoff.updated",
+                      threadId: projection.thread.id,
+                      runId: run.id,
+                      providerInstanceId: run.providerInstanceId,
+                      occurredAt: completedAt,
+                      payload: {
+                        id: ContextHandoffId.make(`handoff:bot-mention:${run.id}`),
+                        transferId: null,
+                        threadId: projection.thread.id,
+                        targetRunId: run.id,
+                        fromProviderThreadIds: [],
+                        toProviderThreadId: providerThread.id,
+                        coveredRunOrdinals: { from: run.ordinal, to: run.ordinal },
+                        strategy: "manual_context",
+                        status: "ready",
+                        summaryMessageId: providerMessage.id,
+                        summaryText: completedCards
+                          .map((card) => `[${card.botName}]: ${card.result.slice(0, 4_000)}`)
+                          .join("\n\n"),
+                        history: {
+                          coverage: `Direct @Bot reply from thread ${projection.thread.id}, run ${run.ordinal}.`,
+                          omittedItems: 0,
+                          messages: [
+                            {
+                              role: "user",
+                              text: request.slice(0, 12_000),
+                              runStatus: "completed",
+                              threadId: projection.thread.id,
+                              runId: run.id,
+                              itemId: idAllocator.derive.runSignalTurnItem({
+                                runId: run.id,
+                                signal: "bot-mention-user",
+                              }),
+                              providerThreadId: null,
+                              status: "completed",
+                              kind: "bot_mention_user",
+                            },
+                            ...completedCards.map(
+                              (card, index): OrchestrationV2HistoricalMessage => ({
+                                role: "assistant",
+                                text: `[${card.botName}]: ${card.result.slice(0, 12_000)}`,
+                                runStatus: "completed",
+                                threadId: projection.thread.id,
+                                runId: run.id,
+                                itemId: idAllocator.derive.runSignalTurnItem({
+                                  runId: run.id,
+                                  signal: `bot-mention-reply-${index}`,
+                                }),
+                                providerThreadId: null,
+                                status: "completed",
+                                kind: "bot_mention_reply",
+                              }),
+                            ),
+                          ],
+                        },
+                        createdByProviderInstanceId: null,
+                        createdAt: completedAt,
+                        updatedAt: completedAt,
+                      },
+                    },
+                  ];
+            yield* eventSink.writeIfRunCurrent({
+              threadId: projection.thread.id,
+              runId: run.id,
+              activeAttemptId: attempt.id,
+              expectedStatus: "running",
+              events: [
+                ...handoffEvent,
+                {
+                  id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+                  type: "run.updated",
+                  threadId: projection.thread.id,
+                  runId: run.id,
+                  providerInstanceId: run.providerInstanceId,
+                  occurredAt: completedAt,
+                  payload: { ...runningRun, status: "completed", completedAt },
+                },
+                {
+                  id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+                  type: "run-attempt.updated",
+                  threadId: projection.thread.id,
+                  runId: run.id,
+                  nodeId: rootNode.id,
+                  providerInstanceId: run.providerInstanceId,
+                  occurredAt: completedAt,
+                  payload: { ...runningAttempt, status: "completed", completedAt },
+                },
+                {
+                  id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+                  type: "node.updated",
+                  threadId: projection.thread.id,
+                  runId: run.id,
+                  nodeId: rootNode.id,
+                  providerInstanceId: run.providerInstanceId,
+                  occurredAt: completedAt,
+                  payload: { ...runningRootNode, status: "completed", completedAt },
+                },
+              ],
+            });
+          }),
+        };
       }
       const recreateResult = yield* Effect.result(restoreMissingWorktree(projection.thread));
       if (recreateResult._tag === "Failure") {
@@ -2729,30 +3052,7 @@ export const layer: Layer.Layer<
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
-      const prepareCollaboration =
-        !slashCommand && bots && canDispatchProjectMentions(message)
-          ? projectBotContext({ threadId, messageId: message.id, projectionStore, projects }).pipe(
-              Effect.flatMap(({ request, context }) =>
-                bots.resolveMentions(message.context?.botMentions ?? []).pipe(
-                  Effect.flatMap((botIds) =>
-                    bots.dispatch({
-                      context,
-                      request,
-                      botIds,
-                      sender: BOT_OWNER_SENDER,
-                      key: `project:${threadId}:${message.id}`,
-                    }),
-                  ),
-                ),
-              ),
-              Effect.map(formatBotDispatchResults),
-              Effect.catch((error) =>
-                Effect.succeed(`\n\nBot collaboration could not start: ${error.message}`),
-              ),
-            )
-          : undefined;
       return runExecution.startRootRun({
-        ...(prepareCollaboration === undefined ? {} : { prepareCollaboration }),
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
         providerSessionId,
@@ -2853,6 +3153,18 @@ export const layer: Layer.Layer<
               );
           if (providerTurn !== undefined && "worktreeSetup" in providerTurn) {
             yield* providerTurn.worktreeSetup;
+          } else if (providerTurn !== undefined && "botMentionTurn" in providerTurn) {
+            yield* providerTurn.botMentionTurn.pipe(
+              Effect.catchCauseIf(
+                (cause) => !Cause.hasInterruptsOnly(cause),
+                (cause) =>
+                  Effect.logWarning(
+                    "Direct Bot mention run failed after starting",
+                    { runId: input.runId },
+                    cause,
+                  ),
+              ),
+            );
           } else if (providerTurn !== undefined) {
             // Run execution owns finalization after the running write. A later
             // failure must not settle a replacement attempt committed by steering.

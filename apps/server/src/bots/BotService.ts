@@ -31,12 +31,12 @@ import {
   type BotSetPausedInput,
   type BotUndoMemoryInput,
   type BotUpsertInput,
+  type ChatAttachment,
   type IsoDateTime,
 } from "@t3tools/contracts";
 
 import { ServerConfig } from "../config.ts";
 import {
-  formatBotDispatchResults,
   makeBotContextPack,
   makeBotDispatch,
   type BotDispatchExecution,
@@ -51,8 +51,59 @@ export interface BotTurnExecutionInput {
   readonly userText: string;
   readonly sender: string;
   readonly replyMessageId: string;
+  readonly attachments?: ReadonlyArray<ChatAttachment>;
   readonly dispatch?: BotDispatchExecution;
   readonly context?: BotContextPack;
+}
+
+export function botConversationHistory(
+  bot: BotRecord,
+  dispatches: ReadonlyArray<BotDispatchRequest>,
+): Array<{
+  readonly role: "user" | "bot" | "system";
+  readonly sender: string;
+  readonly text: string;
+  readonly fromDispatch?: boolean;
+}> {
+  const byMessage = new Map<string, Array<BotDispatchRequest>>();
+  for (const card of dispatches) {
+    if (
+      card.source.kind === "bot" &&
+      card.source.botId === bot.id &&
+      card.origin === "mention" &&
+      card.status === "completed" &&
+      card.result?.trim()
+    ) {
+      const existing = byMessage.get(card.source.messageId);
+      if (existing) existing.push(card);
+      else byMessage.set(card.source.messageId, [card]);
+    }
+  }
+  const result: Array<{
+    readonly role: "user" | "bot" | "system";
+    readonly sender: string;
+    readonly text: string;
+    readonly fromDispatch?: boolean;
+  }> = [];
+  for (const message of bot.messages) {
+    if (message.dispatchId !== undefined || message.text.startsWith("⏳ ")) continue;
+    result.push({
+      role: message.role,
+      sender: message.role === "user" ? message.sender : bot.name,
+      text: message.text,
+    });
+    if (message.role === "user") {
+      for (const card of byMessage.get(message.id) ?? []) {
+        result.push({
+          role: "bot",
+          sender: card.botName,
+          text: card.result!,
+          fromDispatch: true,
+        });
+      }
+    }
+  }
+  return result;
 }
 
 export type BotTurnExecutor = (input: BotTurnExecutionInput) => Effect.Effect<void, BotError>;
@@ -460,6 +511,29 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
             text: input.text,
           });
 
+          const context = makeBotContextPack({
+            source: { kind: "bot", botId: target.id, messageId: userMsgId },
+            title: target.name,
+            messages: botConversationHistory(target, collaboration.list()).map((entry) => ({
+              role: entry.role === "bot" ? "assistant" : entry.role,
+              text: entry.fromDispatch ? `[${entry.sender}]: ${entry.text}` : entry.text,
+            })),
+          });
+
+          if (mentionedBots.length > 0) {
+            yield* collaboration.dispatch({
+              context,
+              request: input.text,
+              botIds: mentionedBots,
+              origin: "mention",
+              sender,
+              key: userMsgId,
+            });
+            const finalList = yield* SubscriptionRef.get(stateRef);
+            const finalBot = finalList.find((b) => b.id === target.id) ?? target;
+            return { bot: finalBot };
+          }
+
           if (target.paused) {
             const updated = yield* recordMessage({
               botId: target.id,
@@ -496,23 +570,9 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
 
           const refreshedList = yield* SubscriptionRef.get(stateRef);
           const refreshedTarget = refreshedList.find((b) => b.id === target.id) ?? target;
-          const context = makeBotContextPack({
-            source: { kind: "bot", botId: target.id, messageId: userMsgId },
-            title: target.name,
-            messages: target.messages.filter((message) => message.dispatchId === undefined),
-          });
-          const results = mentionedBots.length
-            ? yield* collaboration.dispatch({
-                context,
-                request: input.text,
-                botIds: mentionedBots,
-                sender,
-                key: userMsgId,
-              })
-            : [];
           yield* registeredExecutor({
             bot: refreshedTarget,
-            userText: input.text + formatBotDispatchResults(results),
+            userText: input.text,
             sender,
             replyMessageId,
             context,

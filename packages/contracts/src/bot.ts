@@ -34,6 +34,9 @@ export type BotTriggerSummary = typeof BotTriggerSummary.Type;
 export const BotDispatchMode = Schema.Literals(["ask", "handoff"]);
 export type BotDispatchMode = typeof BotDispatchMode.Type;
 
+export const BotDispatchOrigin = Schema.Literals(["mention", "tool"]);
+export type BotDispatchOrigin = typeof BotDispatchOrigin.Type;
+
 export const BotDispatchSource = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("bot"), botId: BotId, messageId: Schema.String }),
   Schema.Struct({
@@ -51,6 +54,8 @@ export const BotDispatchRequest = Schema.Struct({
   botId: BotId,
   botName: TrimmedNonEmptyString,
   mode: BotDispatchMode,
+  origin: Schema.optional(BotDispatchOrigin),
+  replyMessageId: Schema.optional(TrimmedNonEmptyString),
   summary: Schema.String,
   status: Schema.Literals([
     "running",

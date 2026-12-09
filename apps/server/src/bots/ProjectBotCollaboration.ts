@@ -103,15 +103,44 @@ export const readProjectConversationMessages = Effect.fn("BotService.readConvers
         ? messages.length
         : messages.findIndex((message) => message.id === input.upToMessageId);
     const ownSlice = cutoffIndex < 0 ? messages : messages.slice(0, cutoffIndex);
-    const ownHistory = ownSlice
-      .filter(
-        (message) =>
-          !message.streaming &&
-          !message.context?.guest &&
-          !message.workflowScript &&
-          (keptRunIds === null || (message.runId !== null && keptRunIds.has(message.runId))),
-      )
-      .map(({ role, text }) => ({ role, text: visibleText(text) }));
+    const botMentionRepliesByMessageId = new Map<
+      string,
+      Array<{ readonly role: string; readonly text: string }>
+    >();
+    for (const handoff of projection.contextHandoffs) {
+      if (
+        handoff.status !== "ready" ||
+        handoff.summaryMessageId === null ||
+        !handoff.history?.messages.length
+      ) {
+        continue;
+      }
+      const replies = handoff.history.messages.filter(
+        (entry) => entry.kind === "bot_mention_reply" && entry.text.trim() !== "",
+      );
+      if (replies.length === 0) continue;
+      botMentionRepliesByMessageId.set(
+        handoff.summaryMessageId,
+        replies.map((entry) => ({ role: "assistant", text: entry.text })),
+      );
+    }
+    const ownHistory: Array<{ readonly role: string; readonly text: string }> = [];
+    for (const message of ownSlice) {
+      if (
+        message.streaming ||
+        message.context?.guest ||
+        message.workflowScript ||
+        (keptRunIds !== null && (message.runId === null || !keptRunIds.has(message.runId)))
+      ) {
+        continue;
+      }
+      ownHistory.push({ role: message.role, text: visibleText(message.text) });
+      if (message.role === "user") {
+        for (const reply of botMentionRepliesByMessageId.get(message.id) ?? []) {
+          ownHistory.push(reply);
+        }
+      }
+    }
     const inheritedMessages =
       boundary === 0 ? yield* loadInheritedMessages(input.projectionStore, thread) : [];
     const fallbackHandoffMessages =
@@ -177,6 +206,7 @@ export const projectBotContext = Effect.fn("BotService.projectContext")(
                 .join(", ")}`,
             ]),
       ].join("\n"),
+      attachments: activePrompt.attachments,
       context: makeBotContextPack({
         source: {
           kind: "project",

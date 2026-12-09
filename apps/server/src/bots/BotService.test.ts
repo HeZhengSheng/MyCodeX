@@ -11,7 +11,6 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import { BotService } from "./BotService.ts";
-import { formatBotDispatchResults } from "./BotDispatch.ts";
 
 it.effect("creates a non-git bot workspace with the supplied instructions and toggles pause", () =>
   Effect.gen(function* () {
@@ -76,7 +75,7 @@ it.effect("creates a non-git bot workspace with the supplied instructions and to
 );
 
 it.effect(
-  "fans out Bot mentions with inherited history, then returns replies to the source Bot",
+  "fans out direct Bot mentions only to mentioned Bots, then carries replies into follow-up turns",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -109,8 +108,11 @@ it.effect(
           sender: "Owner",
           text: "Prior constraint",
         });
+        yield* service.setPaused({ id: a.id, paused: true });
         yield* service.setPaused({ id: b.id, paused: true });
 
+        let sourceTurns = 0;
+        let seenFollowUpHistory: ReadonlyArray<string> = [];
         yield* service.registerTurnExecutor((input) =>
           Effect.gen(function* () {
             if (input.dispatch) {
@@ -131,16 +133,12 @@ it.effect(
                   sender: input.sender,
                 });
                 assert.strictEqual(loop[0]?.status, "failed");
+                assert.strictEqual(loop[0]?.origin, "tool");
               }
             } else {
-              assert.include(
-                input.userText,
-                formatBotDispatchResults(
-                  (yield* service.list).dispatches?.filter((card) => !card.parentId) ?? [],
-                ),
-              );
-              assert.include(input.userText, "Paused reviewer result");
-              assert.include(input.userText, "Active reviewer result");
+              sourceTurns += 1;
+              seenFollowUpHistory =
+                input.context?.recentMessages.map((message) => message.text) ?? [];
             }
             yield* service.recordMessage({
               botId: input.bot.id,
@@ -152,6 +150,7 @@ it.effect(
           }),
         );
 
+        // Even while Source (a) is paused, direct @mentions dispatch to b and c without running a.
         const sending = yield* service
           .sendMessage({
             botId: a.id,
@@ -171,11 +170,28 @@ it.effect(
         );
         if (ready._tag === "None") return yield* Effect.die("Expected collaboration state");
         const paused = ready.value.dispatches!.find((card) => card.botId === b.id)!;
+        assert.strictEqual(paused.origin, "mention");
         yield* service.dispatchAction({ id: paused.id, action: "resume" });
         const { bot } = yield* Fiber.join(sending);
-        assert.strictEqual(bot.messages.at(-1)?.text, "Source result");
+        assert.strictEqual(sourceTurns, 0);
+        assert.strictEqual(bot.messages.at(-1)?.text, "Check the constraint");
         const { dispatches } = yield* service.list;
-        assert.strictEqual(dispatches?.filter((card) => card.status === "completed").length, 2);
+        const completed = dispatches?.filter((card) => card.status === "completed") ?? [];
+        assert.strictEqual(completed.length, 2);
+        assert.isTrue(
+          completed.every((card) => card.origin === "mention" && !!card.replyMessageId),
+        );
+
+        // Follow-up normal message to Source (a) carries the earlier @Bot replies in context.
+        yield* service.setPaused({ id: a.id, paused: false });
+        const followUp = yield* service.sendMessage({
+          botId: a.id,
+          text: "Summarize their findings",
+        });
+        assert.strictEqual(sourceTurns, 1);
+        assert.strictEqual(followUp.bot.messages.at(-1)?.text, "Source result");
+        assert.include(seenFollowUpHistory, "[Paused reviewer]: Paused reviewer result");
+        assert.include(seenFollowUpHistory, "[Active reviewer]: Active reviewer result");
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(NodeServices.layer)),
 );

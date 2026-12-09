@@ -4,8 +4,10 @@ import {
   type BotContextPack,
   type BotDispatchActionInput,
   type BotDispatchMode,
+  type BotDispatchOrigin,
   type BotId,
   type BotRecord,
+  type ChatAttachment,
   type IsoDateTime,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -33,6 +35,8 @@ export interface DispatchBotsInput {
   readonly request: string;
   readonly botIds: ReadonlyArray<BotId>;
   readonly mode?: BotDispatchMode | undefined;
+  readonly origin?: BotDispatchOrigin | undefined;
+  readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   readonly sender: string;
   readonly parent?: BotDispatchExecution;
   readonly key?: string;
@@ -189,6 +193,7 @@ export const makeBotDispatch = Effect.fn("BotService.makeDispatch")(function* (s
           botId,
           botName: target?.name ?? botId,
           mode: input.mode ?? "ask",
+          origin: input.origin ?? "tool",
           summary: input.request.slice(0, 300),
           status:
             error !== undefined
@@ -245,13 +250,15 @@ export const makeBotDispatch = Effect.fn("BotService.makeDispatch")(function* (s
               status: "failed" as const,
               result: "This Bot is unavailable or paused.",
             };
-          current = { ...current, status: "running" };
-          if (card.status !== "running") yield* lock.withPermit(publish(current));
+          const replyMessageId = yield* services.uuid();
+          current = { ...current, status: "running", replyMessageId };
+          yield* lock.withPermit(publish(current));
           const result = yield* services.run({
             bot,
             userText: input.request,
             sender: input.sender,
-            replyMessageId: yield* services.uuid(),
+            replyMessageId,
+            ...(input.attachments?.length ? { attachments: input.attachments } : {}),
             dispatch: { card: current, context: input.context, confirmedDepth, budget },
           });
           return { ...current, status: "completed" as const, result: result.slice(0, 24_000) };

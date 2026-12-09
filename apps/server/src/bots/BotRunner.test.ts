@@ -802,6 +802,7 @@ it.effect(
       let relayRef: BotToolRelay["Service"] | undefined;
       let capturedServers: ReadonlyArray<string> = [];
       let capturedSourceRead: unknown;
+      let receivedAttachments: ReadonlyArray<unknown> = [];
 
       const driver = ProviderDriverKind.make("antigravity");
       const mockAdapter = {
@@ -860,8 +861,9 @@ it.effect(
               events: Stream.fromPubSub(pubsub),
               ensureThread: () => Effect.succeed(providerThread),
               resumeThread: () => Effect.succeed(providerThread),
-              startTurn: () =>
+              startTurn: (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) =>
                 Effect.gen(function* () {
+                  receivedAttachments = turnInput.message.attachments;
                   const mNow = yield* DateTime.now;
                   yield* PubSub.publish(pubsub, {
                     type: "message.updated",
@@ -953,14 +955,26 @@ it.effect(
           messages: [],
         });
 
+        const forwardedAttachment = {
+          type: "file" as const,
+          id: "att-xlsx-1" as never,
+          name: "数据治理-问题反馈.xlsx",
+          mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          sizeBytes: 33_000,
+        };
         const cards = yield* bots.dispatch({
           context,
           request: "分析数据质量",
+          attachments: [forwardedAttachment],
           botIds: [created.bot.id],
+          origin: "mention",
           sender: BOT_OWNER_SENDER,
           key: "proj-src-read",
         });
         assert.strictEqual(cards[0]?.status, "completed");
+        assert.strictEqual(cards[0]?.origin, "mention");
+        assert.isDefined(cards[0]?.replyMessageId);
+        assert.deepStrictEqual(receivedAttachments, [forwardedAttachment]);
         assert.deepStrictEqual(capturedServers, [
           "fdl_query",
           "project_bi",

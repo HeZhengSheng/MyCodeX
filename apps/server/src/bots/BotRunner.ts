@@ -1,6 +1,8 @@
 import {
   BotError,
+  type BotDispatchRequest,
   type BotRecord,
+  type ChatAttachment,
   EnvironmentId,
   MessageId,
   type ModelSelection,
@@ -44,7 +46,9 @@ import * as ServerConfig from "../config.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
-import { BotService, type BotTurnExecutionInput } from "./BotService.ts";
+import { resolveAttachmentPath } from "../attachmentStore.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
+import { botConversationHistory, BotService, type BotTurnExecutionInput } from "./BotService.ts";
 import { makeBotCollaborationTools, type BotLocalTools } from "./BotCollaborationTools.ts";
 import { BotToolRelay } from "./BotToolRelay.ts";
 import { BOT_MCP_RELAY_ROUTE_PREFIX } from "./BotToolRelayHttp.ts";
@@ -155,6 +159,7 @@ function buildBotPrompt(input: {
   readonly sender: string;
   readonly soul: string;
   readonly dispatch?: BotTurnExecutionInput["dispatch"];
+  readonly sourceDispatches?: ReadonlyArray<BotDispatchRequest>;
   readonly memory: string;
   readonly knowledgeSections: ReadonlyArray<{
     readonly fileName: string;
@@ -169,10 +174,9 @@ function buildBotPrompt(input: {
           .map((item) => `### 知识文件：${item.fileName}\n\`\`\`\n${item.content}\n\`\`\``)
           .join("\n\n");
 
-  const recentHistory = bot.messages
-    .filter((m) => m.dispatchId === undefined && !m.text.startsWith("⏳ "))
-    .slice(-10)
-    .map((m) => `[${m.role === "user" ? m.sender : bot.name}]: ${m.text}`)
+  const recentHistory = botConversationHistory(bot, input.sourceDispatches ?? [])
+    .slice(-12)
+    .map((m) => `[${m.sender}]: ${m.text}`)
     .join("\n");
 
   return [
@@ -231,6 +235,58 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
       const path = yield* Path.Path;
       const projectionStoreOption = yield* Effect.serviceOption(ProjectionStoreV2);
       const spawnerOption = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+      const documentTextOption = yield* Effect.serviceOption(DocumentText.DocumentText);
+
+      const loadTextGeneratorAttachments = Effect.fn("BotRunner.loadTextGeneratorAttachments")(
+        function* (attachments: ReadonlyArray<ChatAttachment> | undefined) {
+          if (!attachments?.length) return "";
+          const sections: string[] = [];
+          let totalChars = 0;
+          const MAX_ATTACHMENT_CHARS = 24_000;
+          const MAX_TOTAL_ATTACHMENT_CHARS = 48_000;
+          for (const attachment of attachments.slice(0, 12)) {
+            const filePath = resolveAttachmentPath({
+              attachmentsDir: serverConfig.attachmentsDir,
+              attachment,
+            });
+            if (!filePath) continue;
+            const exists = yield* fs.exists(filePath).pipe(Effect.orElseSucceed(() => false));
+            if (!exists) continue;
+            const extractedPath = Option.isSome(documentTextOption)
+              ? yield* documentTextOption.value
+                  .ensure(filePath)
+                  .pipe(Effect.orElseSucceed(() => undefined))
+              : undefined;
+            const readablePath =
+              extractedPath ??
+              (attachment.type === "file" &&
+              (attachment.mimeType.startsWith("text/") ||
+                /\.(?:txt|md|markdown|json|csv|tsv|xml|yaml|yml|log|sql|ts|tsx|js|jsx|py|sh|html|css)$/iu.test(
+                  attachment.name,
+                ))
+                ? filePath
+                : undefined);
+            if (!readablePath) {
+              sections.push(
+                `### 附件：${attachment.name}\n（文件类型：${attachment.mimeType}，路径：${filePath}）`,
+              );
+              continue;
+            }
+            const raw = yield* fs.readFileString(readablePath).pipe(Effect.orElseSucceed(() => ""));
+            if (!raw.trim()) continue;
+            const remaining = Math.min(
+              MAX_ATTACHMENT_CHARS,
+              MAX_TOTAL_ATTACHMENT_CHARS - totalChars,
+            );
+            if (remaining <= 200) break;
+            const clipped =
+              raw.length > remaining ? `${raw.slice(0, remaining)}\n...[已截断]` : raw;
+            sections.push(`### 附件：${attachment.name}\n\`\`\`\n${clipped}\n\`\`\``);
+            totalChars += clipped.length;
+          }
+          return sections.length === 0 ? "" : `## 随附文件资料\n${sections.join("\n\n")}`;
+        },
+      );
 
       const resolveCandidate = Effect.fn("BotRunner.resolveCandidate")(function* (
         rawModel: string | undefined,
@@ -474,7 +530,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             creationSource: "web",
             messageId: MessageId.make(`msg:${turnSuffix}`),
             text: input.prompt,
-            attachments: [],
+            attachments: input.attachments ?? [],
           },
           modelSelection,
           runtimePolicy,
@@ -585,13 +641,16 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
               yield* encodeUnknownJson(tools.definitions).pipe(Effect.orElseSucceed(() => "[]")),
             ].join("\n")
           : "";
+        const attachmentContext = yield* loadTextGeneratorAttachments(input.attachments);
         const results: string[] = [];
         for (let step = 0; step <= 6; step++) {
           const text = yield* textGenerators
             .generatePrompt({
               id: input.candidate.instanceId,
               model: input.candidate.model,
-              prompt: [input.prompt, toolPrompt, ...results].filter(Boolean).join("\n\n"),
+              prompt: [input.prompt, attachmentContext, toolPrompt, ...results]
+                .filter(Boolean)
+                .join("\n\n"),
             })
             .pipe(Effect.mapError((err) => err.detail));
           const call = tools === undefined ? null : decodeToolCall(text.trim());
@@ -612,10 +671,10 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
       const executeTurn: BotRunnerShape["executeTurn"] = Effect.fn("BotRunner.executeTurn")(
         function* (input) {
           const { bot, userText, sender, replyMessageId } = input;
+          const { bots: allBots, dispatches: allDispatches } = yield* botService.list;
           const canCollaborate =
             input.dispatch !== undefined ||
-            (input.context !== undefined &&
-              (yield* botService.list).bots.some((candidate) => candidate.id !== bot.id));
+            (input.context !== undefined && allBots.some((candidate) => candidate.id !== bot.id));
           const dispatchSource = input.dispatch?.context.source ?? input.context?.source;
           const readSourceThread =
             dispatchSource?.kind === "project" && Option.isSome(projectionStoreOption)
@@ -672,6 +731,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             memory: wsCtx.memory,
             knowledgeSections: wsCtx.knowledgeSections,
             dispatch: input.dispatch,
+            ...(allDispatches === undefined ? {} : { sourceDispatches: allDispatches }),
           });
 
           const primary = yield* resolveCandidate(bot.primaryModel);
