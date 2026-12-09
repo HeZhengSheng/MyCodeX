@@ -36,7 +36,6 @@ import {
   BotSessionId,
   type BotSessionMutationResult,
   type BotSessionProviderState,
-  type BotSetConversationArchivedInput,
   type BotSetPausedInput,
   type BotUndoMemoryInput,
   type BotUpsertInput,
@@ -217,9 +216,6 @@ export interface BotServiceShape {
   readonly deleteSession: (
     input: BotDeleteSessionInput,
   ) => Effect.Effect<BotMutationResult, BotError>;
-  readonly setConversationArchived: (
-    input: BotSetConversationArchivedInput,
-  ) => Effect.Effect<void, BotError>;
   readonly updateSessionState: (input: {
     readonly botId: BotId;
     readonly sessionId: BotSessionId;
@@ -930,7 +926,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           const targetSession =
             (input.sessionId
               ? initialSessions.find((session) => session.id === input.sessionId)
-              : initialSessions.find((session) => !session.archivedAt));
+              : undefined) ?? initialSessions[0];
           if (!targetSession) {
             return yield* new BotError({
               message: `Bot session not found: ${input.sessionId ?? "default"}`,
@@ -951,9 +947,6 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               );
               if (!activeSession) {
                 return yield* new BotError({ message: `Bot session not found: ${sessionId}` });
-              }
-              if (activeSession.archivedAt) {
-                return yield* new BotError({ message: "Restore this conversation before sending a message." });
               }
               const trimmedText = input.text.trim();
               const incomingAttachments = input.attachments ?? [];
@@ -1022,10 +1015,6 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               const context = makeBotContextPack({
                 source: { kind: "bot", botId: target.id, sessionId, messageId: userMsgId },
                 title: `${target.name} · ${activeSession.title}`,
-                sourceTitle: activeSession.title === DEFAULT_BOT_SESSION_TITLE || activeSession.title === LEGACY_BOT_SESSION_TITLE
-                  ? deriveBotSessionTitle(trimmedText, attachments)
-                  : activeSession.title,
-                sourceName: target.name,
                 messages: contextMessages,
               });
               const effectiveRequestText =
@@ -1146,41 +1135,6 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         stateLock.withPermit,
       );
 
-      const setConversationArchived: BotServiceShape["setConversationArchived"] = Effect.fn(
-        "BotService.setConversationArchived",
-      )(function* ({ botId, conversation, archived }) {
-        if (conversation.kind === "collaboration") {
-          return yield* collaboration.setArchived(botId, conversation.dispatchId, archived);
-        }
-        const { sessionId } = conversation;
-        const result = yield* getSessionLock(botId, sessionId).withPermitsIfAvailable(1)(
-          stateLock.withPermit(Effect.gen(function* () {
-            const current = yield* SubscriptionRef.get(stateRef);
-            const target = current.find((bot) => bot.id === botId);
-            const sessions = target ? getBotSessions(target) : [];
-            const session = sessions.find((entry) => entry.id === sessionId);
-            if (!target || !session) {
-              return yield* new BotError({ message: "Bot session not found." });
-            }
-            if (Boolean(session.archivedAt) === archived) return;
-            const now = yield* nowIso();
-            const { archivedAt: _archivedAt, ...active } = session;
-            const updated = withSyncedSessions(target, sessions.map((entry) =>
-              entry.id === sessionId ? (archived ? { ...active, archivedAt: now } : active) : entry,
-            ), now);
-            yield* persistBot(updated).pipe(
-              Effect.mapError((cause) => new BotError({ message: String(cause) })),
-            );
-            yield* updateAndBroadcast((prev) =>
-              prev.map((item) => (item.id === updated.id ? updated : item)),
-            );
-          })),
-        );
-        if (Option.isNone(result)) {
-          return yield* new BotError({ message: "This conversation is still running." });
-        }
-      });
-
       return {
         list,
         subscribeList,
@@ -1192,7 +1146,6 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         createSession,
         renameSession,
         deleteSession,
-        setConversationArchived,
         updateSessionState,
         dispatch: collaboration.dispatch,
         resolveMentions,
