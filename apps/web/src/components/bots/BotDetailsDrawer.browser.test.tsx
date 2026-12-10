@@ -23,7 +23,6 @@ function createTestBot(): BotRecord {
     paused: false,
     workspaceDir: "C:/Users/hank/.t3/bots/bot_alam",
     knowledgeFiles: ["指标口径定义.md"],
-    imChannels: ["feishu"],
     triggers: [
       {
         id: "manual",
@@ -111,7 +110,6 @@ it("stays hidden when closed and renders three-tab drawer content when opened", 
   await expect.element(page.getByRole("tab", { name: /知识库\s*1/ })).toBeVisible();
   await expect.element(page.getByRole("tab", { name: /记忆\s*2/ })).toBeVisible();
   await expect.element(page.getByText("负责数据治理与质量核查。")).toBeVisible();
-  await expect.element(page.getByText("飞书", { exact: true })).toBeVisible();
   await expect.element(page.getByText("@Bob · 核查 FDL 主数据映射")).toBeVisible();
 
   await page.getByRole("button", { name: "关闭详情" }).click();

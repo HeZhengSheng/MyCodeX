@@ -50,7 +50,6 @@ describe("BotUpsertInput avatar length limit", () => {
       name: "Bob",
       soul: "Helps the team",
       primaryModel: "gpt-5.4",
-      imChannels: [] as const,
     };
     const validAvatar = `data:image/webp;base64,${"A".repeat(100)}`;
     expect(decodeUpsert({ ...base, avatar: validAvatar }).avatar).toBe(validAvatar);

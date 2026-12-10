@@ -36,7 +36,6 @@ it.effect("creates a non-git bot workspace with the supplied instructions and to
         primaryModel: "claude-sonnet",
         avatar: "mascot:E1",
         fallbackModel: "deepseek-chat",
-        imChannels: ["feishu"],
       });
 
       assert.strictEqual(created.bot.name, "数据平台运维 Bot");
@@ -98,7 +97,6 @@ it.effect(
               name,
               soul: "private source instructions",
               primaryModel: "mock",
-              imChannels: [],
             })
             .pipe(Effect.map(({ bot }) => bot));
         const a = yield* create("Source");
@@ -271,8 +269,8 @@ it.effect(
           paused: false,
           workspaceDir: legacyBotDir,
           knowledgeFiles: [],
-          imChannels: [],
           triggers: [],
+          imChannels: ["feishu", "wecom"],
           memories: [],
           messages: [
             {
@@ -371,6 +369,7 @@ it.effect(
         const savedArchived = JSON.parse(
           yield* fs.readFileString(path.join(migrated.workspaceDir, "bot.json")),
         ) as { sessions: Array<{ id: string; archivedAt?: string }> };
+        assert.notProperty(savedArchived, "imChannels");
         assert.strictEqual(savedArchived.sessions.length, 1);
         assert.strictEqual(savedArchived.sessions[0]?.id, secondSessionId);
         assert.isString(savedArchived.sessions[0]?.archivedAt);
@@ -424,13 +423,11 @@ it.effect(
           name: "文档助手",
           soul: "分析用户上传的图片和文件。",
           primaryModel: "mock",
-          imChannels: [],
         })).bot;
         const reviewerBot = (yield* service.upsert({
           name: "审核助手",
           soul: "复核文档与截图。",
           primaryModel: "mock",
-          imChannels: [],
         })).bot;
 
         const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);

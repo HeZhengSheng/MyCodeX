@@ -169,10 +169,6 @@ export function BotEditorDialog({
   );
   const [fallbackModel, setFallbackModel] = useState(initialFallback.model);
 
-  const [useFeishu, setUseFeishu] = useState(
-    initial ? initial.imChannels.includes("feishu") : true,
-  );
-  const [useWecom, setUseWecom] = useState(initial ? initial.imChannels.includes("wecom") : false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -239,11 +235,6 @@ export function BotEditorDialog({
     }
     setSaving(true);
     setError("");
-    const imChannels: Array<"feishu" | "wecom"> = [
-      ...(useFeishu ? (["feishu"] as const) : []),
-      ...(useWecom ? (["wecom"] as const) : []),
-    ];
-
     const result = await upsertBot({
       environmentId,
       input: {
@@ -255,7 +246,6 @@ export function BotEditorDialog({
         ...(enableFallback && fallbackModel.trim()
           ? { fallbackModel: encodeModelRef(fallbackInstanceId, fallbackModel) }
           : {}),
-        imChannels,
       },
     });
     setSaving(false);
@@ -472,34 +462,6 @@ export function BotEditorDialog({
                     )
                   ) : null}
                 </div>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label>
-                <T>接入 IM 通道</T>
-              </Label>
-              <div className="flex flex-wrap gap-4 rounded-lg border border-border/70 bg-muted/20 px-3 py-2.5">
-                <label className="flex items-center gap-2 text-xs cursor-pointer">
-                  <Switch
-                    checked={useFeishu}
-                    onCheckedChange={setUseFeishu}
-                    aria-label={gt("启用飞书机器人接收")}
-                  />
-                  <span>
-                    <T>飞书（Feishu 长连接）</T>
-                  </span>
-                </label>
-                <label className="flex items-center gap-2 text-xs cursor-pointer">
-                  <Switch
-                    checked={useWecom}
-                    onCheckedChange={setUseWecom}
-                    aria-label={gt("启用企业微信通道")}
-                  />
-                  <span>
-                    <T>企业微信（WeCom）</T>
-                  </span>
-                </label>
               </div>
             </div>
 

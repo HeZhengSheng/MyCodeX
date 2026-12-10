@@ -34,7 +34,6 @@ it.effect("resolves MCP relay credentials only for active Bot sessions", () =>
         name: "运维 Bot",
         soul: "处理 BI 权限。",
         primaryModel: "claude-sonnet",
-        imChannels: ["feishu"],
       });
 
       const { grantId, bearerToken } = yield* relay.issueGrant({

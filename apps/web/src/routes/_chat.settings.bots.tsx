@@ -1,9 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 
-import { BotsImSettingsPanel } from "../components/settings/BotsImSettingsPanel";
+import { BotsSettingsPanel } from "../components/settings/BotsSettingsPanel";
 
 function SettingsBotsRoute() {
-  return <BotsImSettingsPanel />;
+  return <BotsSettingsPanel />;
 }
 
 export const Route = createFileRoute("/_chat/settings/bots")({

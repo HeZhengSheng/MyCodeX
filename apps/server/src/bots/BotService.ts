@@ -530,7 +530,6 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           paused: existing?.paused ?? false,
           workspaceDir,
           knowledgeFiles: existing?.knowledgeFiles ?? [],
-          imChannels: input.imChannels,
           triggers: existing?.triggers ?? [
             {
               id: "manual",

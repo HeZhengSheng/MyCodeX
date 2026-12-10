@@ -24,7 +24,6 @@ function makeBot(
     mentionToken,
     workspaceDir: "/tmp/bot",
     knowledgeFiles: [],
-    imChannels: [],
     triggers: [],
     memories: [],
     messages: [],

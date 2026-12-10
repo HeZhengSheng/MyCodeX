@@ -137,7 +137,6 @@ import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts"
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import { BotService } from "./bots/BotService.ts";
-import { ImChannelService } from "./im/ImChannelService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -1438,7 +1437,6 @@ export const layerWsRpc = (
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const botService = yield* BotService;
-      const imChannelService = yield* ImChannelService;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -2425,10 +2423,6 @@ export const layerWsRpc = (
         [WS_METHODS.botsDeleteSession]: (input) => botService.deleteSession(input),
         [WS_METHODS.botsDispatchAction]: (input) => botService.dispatchAction(input),
         [WS_METHODS.botsAddKnowledge]: (input) => botService.addKnowledge(input),
-        [WS_METHODS.imGetChannels]: (_input) => imChannelService.getChannels,
-        [WS_METHODS.imUpsertFeishu]: (input) => imChannelService.upsertFeishu(input),
-        [WS_METHODS.imUpsertWecom]: (input) => imChannelService.upsertWecom(input),
-        [WS_METHODS.imTestConnection]: (input) => imChannelService.testConnection(input),
         [WS_METHODS.serverProbe]: (_input) =>
           Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),
         [WS_METHODS.serverGetConfig]: (_input) =>

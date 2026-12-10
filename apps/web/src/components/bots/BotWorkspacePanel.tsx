@@ -295,7 +295,7 @@ export function BotWorkspacePanel({
             <Link to="/settings/bots">
               <Button size="sm" variant="outline">
                 <Settings2Icon className="size-3.5" />
-                <T>前往 Bot 与 IM 管理</T>
+                <T>前往 Bot 管理</T>
               </Button>
             </Link>
           </Empty>

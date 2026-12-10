@@ -185,7 +185,6 @@ export const BotRecord = Schema.Struct({
   paused: Schema.Boolean,
   workspaceDir: TrimmedNonEmptyString,
   knowledgeFiles: Schema.Array(TrimmedNonEmptyString),
-  imChannels: Schema.Array(Schema.Literals(["feishu", "wecom"])),
   triggers: Schema.Array(BotTriggerSummary),
   memories: Schema.Array(BotMemoryEntry),
   messages: Schema.Array(BotChatMessage),
@@ -212,7 +211,6 @@ export const BotUpsertInput = Schema.Struct({
   soul: Schema.String,
   primaryModel: TrimmedNonEmptyString,
   fallbackModel: Schema.optional(TrimmedNonEmptyString),
-  imChannels: Schema.Array(Schema.Literals(["feishu", "wecom"])),
 });
 export type BotUpsertInput = typeof BotUpsertInput.Type;
 

@@ -89,7 +89,6 @@ it.effect(
               name,
               soul: `SOUL for ${name}`,
               primaryModel: "mock",
-              imChannels: [],
             })
             .pipe(Effect.map(({ bot }) => bot));
         const b1 = yield* create("Bot1");

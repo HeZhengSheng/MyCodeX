@@ -155,7 +155,7 @@ export function SidebarBotsSection({
                 void navigate({ to: "/settings/bots" });
               }}
             >
-              {gt("Bot and IM settings")}
+              {gt("Bot settings")}
             </MenuItem>
           </MenuPopup>
         </Menu>

@@ -1761,11 +1761,6 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:bots:live",
       tag: WS_METHODS.botsSubscribe,
     }),
-    imChannels: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:im:channels",
-      tag: WS_METHODS.imGetChannels,
-      staleTimeMs: 10_000,
-    }),
     // A cold transcript scan is measured in seconds, so keep the result around
     // long enough that switching windows or re-rendering does not rescan. With
     // nothing to show yet, the server's last scan answers first, then a plain
@@ -2108,22 +2103,6 @@ export function createServerEnvironmentAtoms<R, E>(
     addBotKnowledge: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:bot:add-knowledge",
       tag: WS_METHODS.botsAddKnowledge,
-    }),
-    upsertFeishuChannel: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:im:upsert-feishu",
-      tag: WS_METHODS.imUpsertFeishu,
-      scheduler: configScheduler,
-      concurrency: configConcurrency,
-    }),
-    upsertWecomChannel: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:im:upsert-wecom",
-      tag: WS_METHODS.imUpsertWecom,
-      scheduler: configScheduler,
-      concurrency: configConcurrency,
-    }),
-    testImChannel: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:im:test-connection",
-      tag: WS_METHODS.imTestConnection,
     }),
     // Deliberately not on the config lane: run-now blocks until the run is
     // dispatched, and a slow run must not stall settings/keybinding/provider

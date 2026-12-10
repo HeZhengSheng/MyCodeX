@@ -163,15 +163,6 @@ import {
   BotUpsertInput,
 } from "./bot.ts";
 import {
-  FeishuConfigUpsertInput,
-  ImChannelsGetInput,
-  ImChannelsState,
-  ImConnectorError,
-  ImTestConnectionInput,
-  ImTestConnectionResult,
-  WeComConfigUpsertInput,
-} from "./imConnector.ts";
-import {
   PersistChatAttachmentsError,
   PersistChatAttachmentsInput,
   PersistChatAttachmentsResult,
@@ -724,11 +715,6 @@ export const WS_METHODS = {
   botsDeleteSession: "bots.deleteSession",
   botsDispatchAction: "bots.dispatchAction",
   botsAddKnowledge: "bots.addKnowledge",
-
-  imGetChannels: "im.getChannels",
-  imUpsertFeishu: "im.upsertFeishu",
-  imUpsertWecom: "im.upsertWecom",
-  imTestConnection: "im.testConnection",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2658,30 +2644,6 @@ const WsBotsAddKnowledgeRpc = Rpc.make(WS_METHODS.botsAddKnowledge, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
-const WsImGetChannelsRpc = Rpc.make(WS_METHODS.imGetChannels, {
-  payload: ImChannelsGetInput,
-  success: ImChannelsState,
-  error: Schema.Union([ImConnectorError, EnvironmentAuthorizationError]),
-});
-
-const WsImUpsertFeishuRpc = Rpc.make(WS_METHODS.imUpsertFeishu, {
-  payload: FeishuConfigUpsertInput,
-  success: ImChannelsState,
-  error: Schema.Union([ImConnectorError, EnvironmentAuthorizationError]),
-});
-
-const WsImUpsertWecomRpc = Rpc.make(WS_METHODS.imUpsertWecom, {
-  payload: WeComConfigUpsertInput,
-  success: ImChannelsState,
-  error: Schema.Union([ImConnectorError, EnvironmentAuthorizationError]),
-});
-
-const WsImTestConnectionRpc = Rpc.make(WS_METHODS.imTestConnection, {
-  payload: ImTestConnectionInput,
-  success: ImTestConnectionResult,
-  error: Schema.Union([ImConnectorError, EnvironmentAuthorizationError]),
-});
-
 const WsSecretsAnswerRequestRpc = Rpc.make(WS_METHODS.secretsAnswerRequest, {
   payload: SecretRequestAnswerInput,
   error: Schema.Union([SecretRequestError, EnvironmentAuthorizationError]),
@@ -3009,8 +2971,4 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsSetConversationArchivedRpc,
   WsBotsDispatchActionRpc,
   WsBotsAddKnowledgeRpc,
-  WsImGetChannelsRpc,
-  WsImUpsertFeishuRpc,
-  WsImUpsertWecomRpc,
-  WsImTestConnectionRpc,
 ).middleware(RpcScopeAuthorization);

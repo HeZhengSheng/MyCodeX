@@ -97,7 +97,6 @@ it.effect("forwards the complete MCP tool list and runs write calls directly", (
         name: "数据开发 Bot",
         soul: "FDL 任务查询与受控发布",
         primaryModel: "claude-sonnet",
-        imChannels: ["feishu"],
       });
 
       const readGrant = yield* relay.issueGrant({

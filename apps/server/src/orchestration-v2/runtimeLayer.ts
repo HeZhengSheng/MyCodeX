@@ -1,8 +1,6 @@
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as BotService from "../bots/BotService.ts";
 import * as BotToolRelay from "../bots/BotToolRelay.ts";
-import * as ImChannelService from "../im/ImChannelService.ts";
-import * as ImMessageRouter from "../im/ImMessageRouter.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -455,8 +453,6 @@ export const layerProduction = Layer.mergeAll(
   layerScheduledTaskProvided,
   BotService.BotService.layer,
   BotToolRelay.BotToolRelay.layer.pipe(Layer.provide(BotService.BotService.layer)),
-  ImChannelService.ImChannelService.layer,
-  ImMessageRouter.ImMessageRouter.layer.pipe(Layer.provide(BotService.BotService.layer)),
   layerWorkflowsProvided,
   layerScratchThreadPromotionProvided,
   layerSecretRequestsProvided,

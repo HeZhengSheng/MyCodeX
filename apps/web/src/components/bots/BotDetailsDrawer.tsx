@@ -83,9 +83,6 @@ export function BotDetailsDrawer({
     .toSorted((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
     .slice(0, MAX_RECENT_DISPATCHES);
 
-  const channelLabel = (channel: BotRecord["imChannels"][number]) =>
-    channel === "feishu" ? gt("飞书") : gt("企业微信");
-
   const dispatchStatusMeta = (status: BotDispatchRequest["status"]) => {
     switch (status) {
       case "running":
@@ -254,7 +251,7 @@ export function BotDetailsDrawer({
 
               <section className="space-y-2.5 border-t border-border/60 pt-4">
                 <h3 className="text-2xs font-semibold tracking-wide text-muted-foreground">
-                  <T>触发器与接入渠道</T>
+                  <T>触发器与工作目录</T>
                 </h3>
                 <div className="space-y-2">
                   {bot.triggers.map((trigger) => (
@@ -270,24 +267,6 @@ export function BotDetailsDrawer({
                       <Switch checked={trigger.enabled} disabled aria-label={trigger.label} />
                     </div>
                   ))}
-                </div>
-                <div className="flex items-center justify-between gap-2 pt-0.5">
-                  <span className="text-muted-foreground">
-                    <T>接入渠道</T>
-                  </span>
-                  {bot.imChannels.length > 0 ? (
-                    <div className="flex flex-wrap justify-end gap-1">
-                      {bot.imChannels.map((channel) => (
-                        <Badge key={channel} variant="secondary" size="sm">
-                          {channelLabel(channel)}
-                        </Badge>
-                      ))}
-                    </div>
-                  ) : (
-                    <span className="text-muted-foreground">
-                      <T>仅桌面端</T>
-                    </span>
-                  )}
                 </div>
                 <div className="flex items-center gap-2 rounded-lg bg-muted/60 px-2.5 py-1.5">
                   <FolderOpenIcon className="size-3.5 shrink-0 text-muted-foreground" />
@@ -386,7 +365,7 @@ export function BotDetailsDrawer({
                   className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
                 >
                   <Settings2Icon className="size-3.5" />
-                  <T>前往 Bot 与 IM 管理</T>
+                  <T>前往 Bot 管理</T>
                   <ArrowUpRightIcon className="size-3" />
                 </Link>
               </div>

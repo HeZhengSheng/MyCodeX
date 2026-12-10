@@ -116,7 +116,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
-  "/settings/bots": msg("IM & Bots"),
+  "/settings/bots": msg("Bots"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
   "/settings/connections": msg("Environments"),
@@ -1033,18 +1033,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "scheduled-tasks",
     title: msg("Scheduled tasks"),
     to: "/settings/scheduled-tasks",
-  },
-  {
-    id: "bots-feishu",
-    title: msg("Feishu Bot & IM Channels"),
-    to: "/settings/bots",
-    searchTerms: [msg("feishu lark wecom bot im websocket")],
-  },
-  {
-    id: "bots-wecom",
-    title: msg("WeCom Bot & Gateway"),
-    to: "/settings/bots",
-    searchTerms: [msg("wecom webhook gateway mx connect")],
   },
   {
     id: "bots-list",

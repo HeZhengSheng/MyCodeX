@@ -120,7 +120,6 @@ it.effect(
           soul: "负责解答公司指标口径与 AI 课程问题。",
           primaryModel: `${textGenId}::gpt-4o`,
           fallbackModel: `${fallbackId}::deepseek-chat`,
-          imChannels: ["feishu"],
         });
 
         yield* bots.addKnowledge({
@@ -328,7 +327,6 @@ it.effect("loads enabled MCP servers and accepts native tool requests in direct 
         name: "数据开发工程师",
         soul: "负责 FDL 查询与 SQL 分析。",
         primaryModel: `${instanceId}::gpt-5`,
-        imChannels: ["feishu"],
       });
 
       const sent = yield* bots.sendMessage({
@@ -563,7 +561,6 @@ it.effect(
           name: "数据产品经理",
           soul: "负责数据质量分析。",
           primaryModel: `${instanceId}::gemini-4-hydrogen`,
-          imChannels: [],
         });
 
         const context = makeBotContextPack({
@@ -943,7 +940,6 @@ it.effect(
           name: "数据产品经理",
           soul: "负责数据质量分析。",
           primaryModel: `${instanceId}::gemini-4-hydrogen`,
-          imChannels: [],
         });
 
         const context = makeBotContextPack({
@@ -1176,7 +1172,6 @@ it.effect(
           name: "分析师",
           soul: "初始职责 V1",
           primaryModel: `${instanceId}::gemini-4-neon`,
-          imChannels: [],
         });
         const session1Id = created.bot.sessions![0]!.id;
 
@@ -1212,7 +1207,6 @@ it.effect(
           name: "分析师",
           soul: "更新职责 V2",
           primaryModel: `${instanceId}::gemini-4-neon`,
-          imChannels: [],
         });
         yield* bots.sendMessage({
           botId: created.bot.id,
@@ -1327,7 +1321,6 @@ it.effect("auto-compacts long direct chat history when exceeding the context bud
         name: "长对话助手",
         soul: "处理长会话。",
         primaryModel: `${textGenId}::gpt-4o`,
-        imChannels: [],
       });
       const sessionId = created.bot.sessions![0]!.id;
 
@@ -1424,7 +1417,6 @@ it.effect("passes both image base64 payloads and text file contents to TextGener
         name: "视觉与文档 Bot",
         soul: "协助分析截图和数据文件。",
         primaryModel: `${textGenId}::gpt-4o`,
-        imChannels: [],
       });
       const sessionId = created.bot.sessions![0]!.id;
 

@@ -66,7 +66,6 @@ import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewG
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as BotRunner from "./bots/BotRunner.ts";
 import * as BotToolRelayHttp from "./bots/BotToolRelayHttp.ts";
-import * as FeishuWsConnector from "./im/FeishuWsConnector.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
 import * as ResetCreditCoordinator from "./provider/resetCreditCoordinator.ts";
 import * as EventNdjsonLogger from "./provider/EventNdjsonLogger.ts";
@@ -939,10 +938,6 @@ const layerMakeRoutes = Layer.mergeAll(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
   ),
   BotRunner.BotRunner.layer,
-  FeishuWsConnector.FeishuWsConnector.layer.pipe(
-    Layer.provide(FeishuWsConnector.FeishuSocketFactoryService.layerDefault),
-    Layer.provide(FetchHttpClient.layer),
-  ),
 ).pipe(
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),

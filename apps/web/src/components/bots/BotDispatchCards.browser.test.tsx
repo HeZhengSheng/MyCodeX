@@ -37,7 +37,6 @@ function makeBot(id: BotId, name: string, messages: BotRecord["messages"] = []):
     paused: false,
     workspaceDir: "/tmp/bot-daisy",
     knowledgeFiles: [],
-    imChannels: [],
     triggers: [],
     memories: [],
     messages,
