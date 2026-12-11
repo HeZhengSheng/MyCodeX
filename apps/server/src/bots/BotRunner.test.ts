@@ -28,6 +28,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 
@@ -48,6 +49,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-runner-tg-" });
       const promptsSeen: Array<{ id: string; model: string; prompt: string }> = [];
 
@@ -92,6 +94,35 @@ it.effect(
               return yield* new TextGenerationError({
                 operation: "botTurn",
                 detail: "Rate limit 429 simulated",
+              });
+            }
+            if (input.prompt.startsWith("Analyze the supplied conversation")) {
+              return JSON.stringify({
+                memoryOps: [],
+                knowledgeOps: [
+                  {
+                    slug: "sql-format",
+                    content: "# SQL style\nUse a leading comma.",
+                    evidence: ["以后每次 SQL 用逗号前置"],
+                  },
+                ],
+                evolvedSoulUpdate: {
+                  text: "Use a leading comma in SQL.",
+                  evidence: ["以后每次 SQL 用逗号前置"],
+                },
+              });
+            }
+            if (
+              input.prompt.includes("以后每次 SQL 用逗号前置") &&
+              !input.prompt.includes("Tool result (data):")
+            ) {
+              return JSON.stringify({
+                mxBotTool: "bot_remember",
+                arguments: {
+                  text: "SQL 使用逗号前置",
+                  category: "preference",
+                  evidence: "以后每次 SQL 用逗号前置",
+                },
               });
             }
             return "基于《指标口径.md》，GMV 口径包含已付款订单。";
@@ -142,6 +173,44 @@ it.effect(
           res.bot.messages.at(-1)?.text,
           "基于《指标口径.md》，GMV 口径包含已付款订单。",
         );
+
+        const remembered = yield* bots.sendMessage({
+          botId: created.bot.id,
+          text: "请记住，以后每次 SQL 用逗号前置。",
+        });
+        assert.include(
+          remembered.bot.memories.map((entry) => entry.text),
+          "SQL 使用逗号前置",
+        );
+        assert.strictEqual(remembered.bot.evolutionEvents?.[0]?.trigger, "realtime_tool");
+        const memoryFile = path.join(created.bot.workspaceDir, "MEMORY.md");
+        assert.include(yield* fs.readFileString(memoryFile), "SQL 使用逗号前置");
+
+        assert.deepStrictEqual(yield* bots.triggerReflection({ botId: created.bot.id }), {
+          changed: true,
+        });
+        const reflected = yield* bots.getStoredBot(created.bot.id);
+        assert.equal(reflected.soul, created.bot.soul);
+        assert.equal(reflected.evolvedSoul, "Use a leading comma in SQL.");
+        assert.include(reflected.knowledgeFiles, "auto-sql-format.md");
+        assert.deepStrictEqual(yield* bots.triggerReflection({ botId: created.bot.id }), {
+          changed: false,
+        });
+
+        const event = reflected.evolutionEvents?.[0];
+        assert.isDefined(event);
+        const reverted = yield* bots.revertEvolution({ botId: created.bot.id, eventId: event!.id });
+        assert.equal(reverted.bot.evolvedSoul, "");
+        assert.notInclude(reverted.bot.knowledgeFiles, "auto-sql-format.md");
+        assert.isFalse(
+          yield* fs.exists(path.join(created.bot.workspaceDir, "knowledge", "auto-sql-format.md")),
+        );
+        assert.include(yield* fs.readFileString(memoryFile), "SQL 使用逗号前置");
+        assert.include(
+          reverted.bot.memories.map((entry) => entry.text),
+          "SQL 使用逗号前置",
+        );
+        assert.equal(reverted.bot.soul, created.bot.soul);
       }).pipe(Effect.provide(appLayer));
     }).pipe(Effect.provide(NodeServices.layer)),
 );
@@ -334,7 +403,11 @@ it.effect("loads enabled MCP servers and accepts native tool requests in direct 
         text: "请执行变更检查",
       });
 
-      assert.deepStrictEqual(capturedMcpNames, ["fdl_query", "secret_admin"]);
+      assert.deepStrictEqual(capturedMcpNames, [
+        "fdl_query",
+        "secret_admin",
+        "mx-bot-collaboration",
+      ]);
       assert.strictEqual(sent.bot.messages.at(-1)?.text, "已执行完成。");
       assert.deepStrictEqual(capturedDecisions, ["accept"]);
       const after = yield* bots.list;
@@ -1171,6 +1244,7 @@ it.effect(
         const created = yield* bots.upsert({
           name: "分析师",
           soul: "初始职责 V1",
+          autoEvolutionEnabled: false,
           primaryModel: `${instanceId}::gemini-4-neon`,
         });
         const session1Id = created.bot.sessions![0]!.id;

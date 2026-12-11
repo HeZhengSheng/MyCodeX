@@ -2,6 +2,7 @@ import {
   type BotSessionId,
   type BotId,
   type BotMemoryId,
+  type BotUpsertMemoryInput,
   type BotSession,
   type ChatFileAttachment,
   type EnvironmentId,
@@ -90,6 +91,7 @@ import {
   formatBotAttachmentPreviewText,
 } from "./BotChatAttachments";
 import { BotDetailsDrawer } from "./BotDetailsDrawer";
+import { BotGrowthNotice } from "./BotGrowthPanel";
 import { BotDispatchCard, BotDispatchCards } from "./BotDispatchCards";
 import {
   botCollaborationLabels,
@@ -170,6 +172,13 @@ export function BotWorkspacePanel({
   const deleteSession = useAtomCommand(serverEnvironment.deleteBotSession);
   const setConversationArchived = useAtomCommand(serverEnvironment.setBotConversationArchived);
   const undoMemory = useAtomCommand(serverEnvironment.undoBotMemory);
+  const saveMemory = useAtomCommand(serverEnvironment.upsertBotMemory);
+  const readEvolution = useAtomCommand(serverEnvironment.getBotEvolutionEvent);
+  const revertEvolution = useAtomCommand(serverEnvironment.revertBotEvolution);
+  const reflect = useAtomCommand(serverEnvironment.triggerBotReflection);
+  const canUpdateGrowth = useAtomValue(
+    serverEnvironment.upsertBotMemory.permissionAtom(primaryEnvironmentId),
+  );
   const addKnowledge = useAtomCommand(serverEnvironment.addBotKnowledge);
   const setPaused = useAtomCommand(serverEnvironment.setBotPaused);
   const createAttachmentAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
@@ -188,6 +197,7 @@ export function BotWorkspacePanel({
   const [sessionBusy, setSessionBusy] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [requestedGrowthId, setRequestedGrowthId] = useState<string>();
   const [editorOpen, setEditorOpen] = useState(false);
   const [composerText, setComposerText] = useState("");
   const [stagedImages, setStagedImages] = useState<ReadonlyArray<ComposerImageAttachment>>([]);
@@ -710,6 +720,51 @@ export function BotWorkspacePanel({
     });
   };
 
+  const handleSaveMemory = async (input: Omit<BotUpsertMemoryInput, "botId">) => {
+    const result = await saveMemory({
+      environmentId: primaryEnvironmentId,
+      input: { ...input, botId: bot.id },
+    });
+    return result._tag === "Success";
+  };
+  const handleReadEvolution = async (eventId: string) => {
+    const result = await readEvolution({
+      environmentId: primaryEnvironmentId,
+      input: { botId: bot.id, eventId },
+    });
+    return result._tag === "Success" ? result.value : null;
+  };
+  const handleRevertEvolution = async (eventId: string) => {
+    const result = await revertEvolution({
+      environmentId: primaryEnvironmentId,
+      input: { botId: bot.id, eventId },
+    });
+    return result._tag === "Success";
+  };
+  const handleReflect = async () => {
+    const result = await reflect({
+      environmentId: primaryEnvironmentId,
+      input: { botId: bot.id, ...(activeSession ? { sessionId: activeSession.id } : {}) },
+    });
+    return result._tag === "Success" ? result.value.changed : null;
+  };
+  const growthNotices = (key: string, kind: "message" | "dispatch") =>
+    (bot.evolutionEvents ?? [])
+      .filter((event) =>
+        kind === "message" ? event.sourceMessageId === key : event.sourceDispatchId === key,
+      )
+      .map((event) => (
+        <BotGrowthNotice
+          key={event.id}
+          event={event}
+          onView={() => {
+            setRequestedGrowthId(event.id);
+            setDrawerOpen(true);
+          }}
+          {...(canUpdateGrowth ? { onRevert: () => handleRevertEvolution(event.id) } : {})}
+        />
+      ));
+
   const handleAddKnowledge = async (fileName: string, content: string): Promise<boolean> => {
     const trimmedName = fileName.trim();
     if (!trimmedName) return false;
@@ -1163,6 +1218,7 @@ export function BotWorkspacePanel({
                       environmentId={primaryEnvironmentId}
                       showConversation
                     />
+                    {growthNotices(card.id, "dispatch")}
                   </div>
                 ))
               ) : !activeSession ? (
@@ -1251,6 +1307,7 @@ export function BotWorkspacePanel({
                               />
                             </div>
                           ) : null}
+                          {growthNotices(msg.id, "message")}
                         </>
                       )}
                     </div>
@@ -1359,13 +1416,22 @@ export function BotWorkspacePanel({
       </div>
 
       <BotDetailsDrawer
+        key={bot.id + (requestedGrowthId ?? "")}
         open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
+        onClose={() => {
+          setDrawerOpen(false);
+          setRequestedGrowthId(undefined);
+        }}
         bot={bot}
         bots={bots}
         dispatches={dispatches ?? []}
         onAddKnowledge={handleAddKnowledge}
         onUndoMemory={handleUndoMem}
+        requestedGrowthId={requestedGrowthId}
+        onSaveMemory={canUpdateGrowth ? handleSaveMemory : undefined}
+        onReflect={canUpdateGrowth ? handleReflect : undefined}
+        onReadEvolution={handleReadEvolution}
+        onRevertEvolution={canUpdateGrowth ? handleRevertEvolution : undefined}
       />
 
       {editorOpen ? (

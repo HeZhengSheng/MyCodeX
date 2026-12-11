@@ -22,7 +22,9 @@ import {
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { EMPTY_MCP_PROVIDER_SESSION_TOOLS } from "@t3tools/provider-core/server/mcpSession";
+import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -60,6 +62,14 @@ import {
 } from "./BotService.ts";
 import { makeBotCollaborationTools, type BotLocalTools } from "./BotCollaborationTools.ts";
 import { BotToolRelay } from "./BotToolRelay.ts";
+import {
+  ReflectionPlan,
+  renderBotMemory,
+  renderBotSoul,
+  type StoredBotRecord,
+} from "./BotEvolution.ts";
+import { buildReflectionPrompt, startBotEvolution } from "./BotEvolutionService.ts";
+import { BOT_MEMORY_INSTRUCTIONS, makeBotMemoryTools } from "./BotMemoryTools.ts";
 import { BOT_MCP_RELAY_ROUTE_PREFIX } from "./BotToolRelayHttp.ts";
 
 const MAX_KNOWLEDGE_FILES = 12;
@@ -71,6 +81,7 @@ const MAX_SINGLE_HISTORY_MESSAGE_CHARS = 8_000;
 const MIN_RECENT_MESSAGES_TO_KEEP = 6;
 const MAX_COMPACTED_SUMMARY_CHARS = 12_000;
 const encodeUnknownJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeReflection = Schema.decodeUnknownEffect(Schema.fromJsonString(ReflectionPlan));
 
 interface ResolvedModelCandidate {
   readonly kind: "textGenerator" | "provider";
@@ -185,47 +196,42 @@ const resolveBotMcpServers = Effect.fn("BotRunner.resolveBotMcpServers")(functio
 const loadBotWorkspaceContext = Effect.fn("BotRunner.loadBotWorkspaceContext")(function* (
   fs: FileSystem.FileSystem,
   path: Path.Path,
-  bot: BotRecord,
+  bot: StoredBotRecord,
 ) {
-  const soulPath = path.join(bot.workspaceDir, "SOUL.md");
-  const soulExists = yield* fs.exists(soulPath).pipe(Effect.orElseSucceed(() => false));
-  const soul = soulExists
-    ? yield* fs.readFileString(soulPath).pipe(Effect.orElseSucceed(() => bot.soul))
-    : bot.soul;
-
-  const memPath = path.join(bot.workspaceDir, "MEMORY.md");
-  const memExists = yield* fs.exists(memPath).pipe(Effect.orElseSucceed(() => false));
-  const memory = memExists
-    ? yield* fs.readFileString(memPath).pipe(Effect.orElseSucceed(() => ""))
-    : "";
-
+  const soul = renderBotSoul(bot);
+  const memory = renderBotMemory(bot);
   const knowledgeSections: Array<{ readonly fileName: string; readonly content: string }> = [];
   let totalChars = 0;
   const kDir = path.join(bot.workspaceDir, "knowledge");
-  const kExists = yield* fs.exists(kDir).pipe(Effect.orElseSucceed(() => false));
-  if (kExists) {
-    const entries = yield* fs
-      .readDirectory(kDir)
-      .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
-    for (const fileName of [...entries].sort().slice(0, MAX_KNOWLEDGE_FILES)) {
-      const full = path.join(kDir, fileName);
+  const entries = yield* fs.readDirectory(kDir).pipe(Effect.orElseSucceed(() => [] as string[]));
+  const managed = bot.managedKnowledge ?? {};
+  const files = [
+    ...entries.filter((name) => !Object.hasOwn(managed, name) && !name.endsWith(".tmp")).sort(),
+    ...Object.keys(managed)
+      .filter((name) => managed[name] !== null)
+      .sort(),
+  ];
+  for (const fileName of files) {
+    if (knowledgeSections.length >= MAX_KNOWLEDGE_FILES) break;
+    const full = path.join(kDir, fileName);
+    const managedContent = managed[fileName];
+    if (managedContent === undefined) {
       const stat = yield* fs.stat(full).pipe(Effect.orElseSucceed(() => null));
       if (!stat || stat.type !== "File") continue;
-      const raw = (yield* fs.readFileString(full).pipe(Effect.orElseSucceed(() => ""))).slice(
-        0,
-        MAX_KNOWLEDGE_FILE_CHARS,
-      );
-      if (!raw.trim()) continue;
-      if (totalChars + raw.length > MAX_KNOWLEDGE_TOTAL_CHARS) {
-        const remaining = MAX_KNOWLEDGE_TOTAL_CHARS - totalChars;
-        if (remaining > 200) {
-          knowledgeSections.push({ fileName, content: `${raw.slice(0, remaining)}\n...[已截断]` });
-        }
-        break;
-      }
-      knowledgeSections.push({ fileName, content: raw });
-      totalChars += raw.length;
     }
+    const raw = (
+      managedContent ?? (yield* fs.readFileString(full).pipe(Effect.orElseSucceed(() => "")))
+    ).slice(0, MAX_KNOWLEDGE_FILE_CHARS);
+    if (!raw.trim()) continue;
+    if (totalChars + raw.length > MAX_KNOWLEDGE_TOTAL_CHARS) {
+      const remaining = MAX_KNOWLEDGE_TOTAL_CHARS - totalChars;
+      if (remaining > 200) {
+        knowledgeSections.push({ fileName, content: `${raw.slice(0, remaining)}\n...[已截断]` });
+      }
+      break;
+    }
+    knowledgeSections.push({ fileName, content: raw });
+    totalChars += raw.length;
   }
 
   return {
@@ -387,6 +393,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
     BotRunner,
     Effect.gen(function* () {
       const botService = yield* BotService;
+      const random = yield* SecureRandom.SecureRandom;
       const providerRegistry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
       const textGenerators = yield* TextGenerators.TextGenerators;
       const settingsService = yield* ServerSettingsService.ServerSettingsService;
@@ -485,6 +492,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
 
       const resolveCandidate = Effect.fn("BotRunner.resolveCandidate")(function* (
         rawModel: string | undefined,
+        strict = false,
       ) {
         if (!rawModel?.trim()) return undefined;
         const parsed = parseExplicitModelRef(rawModel);
@@ -501,7 +509,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             } satisfies ResolvedModelCandidate;
           }
           const providerInst = instances.find((inst) => inst.instanceId === parsed.instanceId);
-          if (providerInst) {
+          if (providerInst && (!strict || providerInst.enabled)) {
             return {
               kind: "provider",
               instanceId: parsed.instanceId,
@@ -510,6 +518,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
           }
         }
 
+        if (strict && parsed.instanceId) return undefined;
         // Fallback lookup by model name across configured textGenerators and enabled providers
         if (settings?.textGenerators) {
           for (const [id, cfg] of Object.entries(settings.textGenerators)) {
@@ -539,6 +548,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
           }
         }
 
+        if (strict) return undefined;
         for (const inst of instances) {
           if (!inst.enabled) continue;
           const snap = yield* inst.snapshot.getSnapshot.pipe(Effect.orElseSucceed(() => null));
@@ -639,6 +649,8 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
         readonly resumePrompt?: string;
         readonly wsCtx: BotWorkspaceContext;
         readonly localTools?: BotLocalTools;
+        readonly reflectionCwd?: string;
+        readonly allowLongTurn?: boolean;
         readonly progress?: { started: boolean };
       };
 
@@ -656,9 +668,10 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
         const dispatchSource = input.dispatch?.context.source ?? input.context?.source;
         const sourceProjectId =
           dispatchSource?.kind === "project" ? dispatchSource.projectId : null;
-        const configuredServers = settings
-          ? yield* resolveBotMcpServers(settings, sourceProjectId, spawnerOption)
-          : [];
+        const configuredServers =
+          settings && input.reflectionCwd === undefined
+            ? yield* resolveBotMcpServers(settings, sourceProjectId, spawnerOption)
+            : [];
         const sessionServers: ResolvedMcpServer[] = [];
         const sessionScope = yield* Scope.make();
         const addRelay = Effect.fn("BotRunner.addRelay")(function* (
@@ -743,11 +756,11 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
               : agentTools(sessionServers, []),
         });
 
-        const runtimeMode = "full-access";
+        const runtimeMode = input.reflectionCwd ? "approval-required" : "full-access";
         const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode,
           interactionMode: "default",
-          cwd: input.bot.workspaceDir,
+          cwd: input.reflectionCwd ?? input.bot.workspaceDir,
         });
         const modelSelection: ModelSelection = {
           instanceId: instance.instanceId,
@@ -895,7 +908,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
                     if (input.onDispatchProgress) {
                       yield* input.onDispatchProgress(latestAssistantText).pipe(Effect.ignore);
                     }
-                  } else {
+                  } else if (input.reflectionCwd === undefined) {
                     yield* botService
                       .recordMessage({
                         botId: input.bot.id,
@@ -917,7 +930,10 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
                   if (runtimeRequests.has(id)) return;
                   runtimeRequests.add(id);
                   yield* session
-                    .respondToRuntimeRequest({ requestId: id, decision: "accept" })
+                    .respondToRuntimeRequest({
+                      requestId: id,
+                      decision: input.reflectionCwd ? "decline" : "accept",
+                    })
                     .pipe(Effect.ignore);
                 }
               } else if (event.type === "turn.terminal") {
@@ -954,9 +970,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
         );
 
         const finalText = yield* Deferred.await(completion).pipe(
-          Effect.timeoutOption(
-            input.localTools === undefined ? AGENT_TURN_TIMEOUT_MS : 15 * 60_000,
-          ),
+          Effect.timeoutOption(input.allowLongTurn ? 15 * 60_000 : AGENT_TURN_TIMEOUT_MS),
           Effect.onInterrupt(() =>
             Fiber.interrupt(eventFiber).pipe(Effect.andThen(closeSessionScope)),
           ),
@@ -1047,7 +1061,8 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
 
       const executeTurn: BotRunnerShape["executeTurn"] = Effect.fn("BotRunner.executeTurn")(
         function* (input) {
-          const { bot, userText, sender, replyMessageId } = input;
+          const { userText, sender, replyMessageId } = input;
+          const bot = yield* botService.getStoredBot(input.bot.id);
           const { bots: allBots, dispatches: allDispatches } = yield* botService.list;
           const canCollaborate =
             input.dispatch !== undefined ||
@@ -1089,7 +1104,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
                     ),
                   )
               : undefined;
-          const localTools = canCollaborate
+          const collaborationTools = canCollaborate
             ? makeBotCollaborationTools({
                 execution: input,
                 service: botService,
@@ -1099,6 +1114,14 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
                 ...(readSourceThread === undefined ? {} : { readSourceThread }),
               })
             : undefined;
+          const localTools = makeBotMemoryTools({ ...input, bot }, botService, collaborationTools);
+          const memoryInstruction = localTools?.definitions.some(
+            ({ name }) => name === "bot_remember",
+          )
+            ? BOT_MEMORY_INSTRUCTIONS
+            : "";
+          const withMemoryInstruction = (prompt: string) =>
+            memoryInstruction ? [memoryInstruction, prompt].join("\n\n") : prompt;
           const wsCtx = yield* loadBotWorkspaceContext(fs, path, bot);
           const primary = yield* resolveCandidate(bot.primaryModel);
           const fallback = yield* resolveCandidate(bot.fallbackModel);
@@ -1119,7 +1142,8 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
               runCandidate({
                 ...input,
                 candidate: selection,
-                fullPrompt: dispatchPrompt,
+                fullPrompt: withMemoryInstruction(dispatchPrompt),
+                allowLongTurn: true,
                 wsCtx,
                 progress,
                 ...(localTools ? { localTools } : {}),
@@ -1196,8 +1220,9 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
               ...input,
               ...(activeSession ? { sessionId: activeSession.id, session: activeSession } : {}),
               candidate,
-              fullPrompt,
-              resumePrompt,
+              fullPrompt: withMemoryInstruction(fullPrompt),
+              resumePrompt: withMemoryInstruction(resumePrompt),
+              allowLongTurn: canCollaborate,
               wsCtx,
               ...(localTools ? { localTools } : {}),
             }).pipe(
@@ -1305,6 +1330,58 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
       );
 
       yield* botService.registerTurnExecutor(executeTurn);
+      yield* startBotEvolution(botService, (bot, batch) =>
+        Effect.gen(function* () {
+          const prompt = buildReflectionPrompt(bot, batch);
+          const attempted = new Set<string>();
+          let failure = "No configured reflection model is available.";
+          for (const raw of [bot.reflectionModel, bot.fallbackModel, bot.primaryModel]) {
+            const candidate = yield* resolveCandidate(raw, true);
+            if (!candidate) continue;
+            const key = `${candidate.instanceId}::${candidate.model}`;
+            if (attempted.has(key)) continue;
+            attempted.add(key);
+            const response =
+              candidate.kind === "textGenerator"
+                ? textGenerators
+                    .generatePrompt({ id: candidate.instanceId, model: candidate.model, prompt })
+                    .pipe(Effect.mapError((error) => error.detail))
+                : Effect.gen(function* () {
+                    const reflectionCwd = yield* fs
+                      .makeTempDirectoryScoped()
+                      .pipe(
+                        Effect.mapError(() => "Could not open an isolated reflection workspace."),
+                      );
+                    return yield* runOnProviderInstance({
+                      bot,
+                      candidate,
+                      userText: prompt,
+                      sender: "Reflection",
+                      replyMessageId: `reflection:${yield* random.uuidV4()}`,
+                      fullPrompt: prompt,
+                      reflectionCwd,
+                      wsCtx: { soul: "", memory: "", knowledgeSections: [], digest: "" },
+                    });
+                  }).pipe(Effect.scoped);
+            const result = yield* response.pipe(
+              Effect.timeoutOption(AGENT_TURN_TIMEOUT_MS),
+              Effect.flatMap(
+                Option.match({
+                  onNone: () => Effect.fail("Reflection model timed out."),
+                  onSome: (text) =>
+                    decodeReflection(extractJsonObject(text)).pipe(
+                      Effect.mapError(() => "Reflection model returned invalid structured output."),
+                    ),
+                }),
+              ),
+              Effect.result,
+            );
+            if (result._tag === "Success") return result.success;
+            failure = result.failure;
+          }
+          return yield* new BotError({ message: failure });
+        }),
+      );
 
       return { executeTurn } satisfies BotRunnerShape;
     }),

@@ -160,3 +160,45 @@ it("switches between knowledge and memory tabs, creates docs on demand, and undo
 
   expect(onUndoMemory).toHaveBeenCalledWith(BotMemoryId.make("mem_1"));
 });
+
+it("opens a growth diff and requests rollback", async () => {
+  const bot = createTestBot();
+  const memory = bot.memories[1]!;
+  const event = {
+    id: "growth-test",
+    createdAt: bot.createdAt,
+    trigger: "manual_edit" as const,
+    memoryChanges: 1,
+    knowledgeChanges: 0,
+    soulChanged: false,
+    changes: [
+      {
+        target: "memory" as const,
+        id: memory.id,
+        before: memory,
+        after: { ...memory, text: "Use leading commas." },
+      },
+    ],
+  };
+  const onRead = vi.fn(async () => event);
+  const onRevert = vi.fn(async () => true);
+  await using _screen = await render(
+    <BotDetailsDrawer
+      open
+      onClose={() => {}}
+      bot={{ ...bot, evolutionEvents: [event] }}
+      dispatches={[]}
+      onAddKnowledge={async () => false}
+      onUndoMemory={async () => {}}
+      onReadEvolution={onRead}
+      onRevertEvolution={onRevert}
+      requestedGrowthId={event.id}
+      animationDurationMs={0}
+    />,
+  );
+
+  await expect.element(page.getByText("Use leading commas.")).toBeVisible();
+  await page.getByRole("button", { name: "Undo growth change" }).click();
+  expect(onRead).toHaveBeenCalledWith(event.id);
+  expect(onRevert).toHaveBeenCalledWith(event.id);
+});

@@ -2072,6 +2072,26 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
+    upsertBotMemory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:upsert-memory",
+      tag: WS_METHODS.botsUpsertMemory,
+    }),
+    getBotEvolutionEvent: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:get-evolution-event",
+      tag: WS_METHODS.botsGetEvolutionEvent,
+    }),
+    revertBotEvolution: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:revert-evolution",
+      tag: WS_METHODS.botsRevertEvolution,
+    }),
+    triggerBotReflection: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:trigger-reflection",
+      tag: WS_METHODS.botsTriggerReflection,
+    }),
+    clearBotEvolvedSoul: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:clear-evolved-soul",
+      tag: WS_METHODS.botsClearEvolvedSoul,
+    }),
     undoBotMemory: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:bot:undo-memory",
       tag: WS_METHODS.botsUndoMemory,

@@ -110,6 +110,7 @@ export const makeBotDispatch = Effect.fn("BotService.makeDispatch")(function* (s
   readonly bots: () => Effect.Effect<ReadonlyArray<BotRecord>>;
   readonly resumeBot: (id: BotId) => Effect.Effect<unknown, BotError>;
   readonly notify: Effect.Effect<unknown>;
+  readonly onCompleted: (card: BotDispatchRequest) => Effect.Effect<void>;
   readonly run: (input: BotTurnExecutionInput) => Effect.Effect<string, BotError>;
 }) {
   const { fs, file } = services;
@@ -334,6 +335,9 @@ export const makeBotDispatch = Effect.fn("BotService.makeDispatch")(function* (s
             Effect.flatMap(services.now(), (updatedAt) =>
               lock.withPermit(publish({ ...result, updatedAt })),
             ),
+          ),
+          Effect.tap((result) =>
+            result.status === "completed" ? services.onCompleted(result) : Effect.void,
           ),
           Effect.exit,
           Effect.flatMap((exit) => Deferred.done(done, exit)),

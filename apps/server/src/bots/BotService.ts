@@ -1,3 +1,4 @@
+import * as NodeUtil from "node:util";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -29,7 +30,7 @@ import {
   type BotMemoryEntry,
   BotMemoryId,
   type BotMutationResult,
-  BotRecord,
+  type BotRecord,
   type BotRenameSessionInput,
   type BotSendMessageInput,
   type BotSession,
@@ -39,6 +40,13 @@ import {
   type BotSetConversationArchivedInput,
   type BotSetPausedInput,
   type BotUndoMemoryInput,
+  type BotUpsertMemoryInput,
+  type BotClearEvolvedSoulInput,
+  type BotEvolutionChange,
+  type BotEvolutionEvent,
+  type BotEvolutionEventInput,
+  type BotReflectionResult,
+  type BotTriggerReflectionInput,
   type BotUpsertInput,
   type ChatAttachment,
   type IsoDateTime,
@@ -61,6 +69,20 @@ import {
   type BotDispatchExecution,
   type DispatchBotsInput,
 } from "./BotDispatch.ts";
+
+import {
+  applyEvolutionChanges,
+  isLearnableText,
+  MAX_ACTIVE_MEMORIES,
+  planReflectionChanges,
+  recentEvolutionEvents,
+  renderBotMemory,
+  renderBotSoul,
+  StoredBotRecord,
+  type EvolutionSource,
+  type ReflectionBatch,
+  type ReflectionPlan,
+} from "./BotEvolution.ts";
 
 export const BOT_OWNER_SENDER = "我 (主人)";
 const DEFAULT_BOT_SESSION_TITLE = "新对话";
@@ -200,6 +222,11 @@ export type BotTurnExecutor = (
   input: BotTurnExecutionInput,
 ) => Effect.Effect<string | void, BotError>;
 
+export interface BotReflectionRunner {
+  readonly run: (input: BotTriggerReflectionInput) => Effect.Effect<BotReflectionResult, BotError>;
+  readonly notify: (input: BotTriggerReflectionInput, urgent?: boolean) => Effect.Effect<void>;
+}
+
 export interface BotServiceShape {
   readonly list: Effect.Effect<BotListResult, BotError>;
   readonly subscribeList: () => Stream.Stream<BotListResult, BotError>;
@@ -207,6 +234,32 @@ export interface BotServiceShape {
   readonly setPaused: (input: BotSetPausedInput) => Effect.Effect<BotMutationResult, BotError>;
   readonly remove: (input: BotDeleteInput) => Effect.Effect<BotDeleteResult, BotError>;
   readonly undoMemory: (input: BotUndoMemoryInput) => Effect.Effect<BotMutationResult, BotError>;
+  readonly upsertMemory: (
+    input: BotUpsertMemoryInput,
+    source?: EvolutionSource & { readonly evidenceId: string },
+  ) => Effect.Effect<BotMutationResult, BotError>;
+  readonly forgetMemory: (
+    input: BotUndoMemoryInput,
+    source?: EvolutionSource,
+  ) => Effect.Effect<BotMutationResult, BotError>;
+  readonly getEvolutionEvent: (
+    input: BotEvolutionEventInput,
+  ) => Effect.Effect<BotEvolutionEvent, BotError>;
+  readonly revertEvolution: (
+    input: BotEvolutionEventInput,
+  ) => Effect.Effect<BotMutationResult, BotError>;
+  readonly clearEvolvedSoul: (
+    input: BotClearEvolvedSoulInput,
+  ) => Effect.Effect<BotMutationResult, BotError>;
+  readonly triggerReflection: BotReflectionRunner["run"];
+  readonly registerReflection: (runner: BotReflectionRunner) => Effect.Effect<void>;
+  readonly getStoredBot: (id: BotId) => Effect.Effect<StoredBotRecord, BotError>;
+  readonly commitReflection: (
+    snapshot: StoredBotRecord,
+    batch: ReflectionBatch,
+    plan: ReflectionPlan,
+    manual: boolean,
+  ) => Effect.Effect<BotReflectionResult, BotError>;
   readonly sendMessage: (input: BotSendMessageInput) => Effect.Effect<BotMutationResult, BotError>;
   readonly createSession: (
     input: BotCreateSessionInput,
@@ -257,10 +310,10 @@ function sortSessionsByRecent(sessions: ReadonlyArray<BotSession>): BotSession[]
 }
 
 function withSyncedSessions(
-  bot: BotRecord,
+  bot: StoredBotRecord,
   sessions: ReadonlyArray<BotSession>,
   updatedAt: IsoDateTime,
-): BotRecord {
+): StoredBotRecord {
   const ordered = sortSessionsByRecent(sessions);
   const primaryMessages = ordered[0]?.messages ?? [];
   return {
@@ -315,8 +368,12 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         .makeDirectory(botsRootDir, { recursive: true })
         .pipe(Effect.mapError((cause) => new BotError({ message: String(cause) })));
 
-      const decodeBotRecord = Schema.decodeUnknownEffect(Schema.fromJsonString(BotRecord));
-      const encodeBotRecord = Schema.encodeEffect(Schema.fromJsonString(BotRecord));
+      const decodeBotRecord = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredBotRecord));
+      const encodeBotRecord = Schema.encodeEffect(Schema.fromJsonString(StoredBotRecord));
+      const encodeHistory = Schema.encodeEffect(
+        Schema.fromJsonString(StoredBotRecord.fields.evolutionHistory.schema),
+      );
+      const isBotError = Schema.is(BotError);
       const newMentionToken = random.uuidV4().pipe(Effect.map((uuid) => `bmn_${uuid}`));
       const newSessionId = random
         .uuidV4()
@@ -331,10 +388,54 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         Effect.mapError((cause) => new BotError({ message: String(cause) })),
       );
 
+      const writeProjection = Effect.fn("BotService.writeProjection")(function* (
+        file: string,
+        content: string,
+      ) {
+        if (
+          (yield* fs.readFileString(file).pipe(Effect.option)).pipe(Option.getOrUndefined) ===
+          content
+        )
+          return;
+        yield* fs.writeFileString(`${file}.tmp`, content);
+        yield* fs.rename(`${file}.tmp`, file);
+      });
+
+      const projectEvolution = Effect.fn("BotService.projectEvolution")(function* (
+        bot: StoredBotRecord,
+      ) {
+        const dir = bot.workspaceDir;
+        yield* writeProjection(path.join(dir, "SOUL.md"), renderBotSoul(bot));
+        yield* writeProjection(path.join(dir, "MEMORY.md"), renderBotMemory(bot));
+        for (const [name, content] of Object.entries(bot.managedKnowledge ?? {})) {
+          const file = path.join(dir, "knowledge", name);
+          if (content === null) yield* fs.remove(file, { force: true });
+          else yield* writeProjection(file, content);
+        }
+        if (bot.evolutionHistory !== undefined) {
+          yield* writeProjection(
+            path.join(dir, "evolution.json"),
+            yield* encodeHistory(bot.evolutionHistory),
+          );
+        }
+      });
+
+      const projectSafely = (bot: StoredBotRecord) =>
+        projectEvolution(bot).pipe(
+          Effect.tapError((error) =>
+            Effect.logWarning("Could not refresh Bot workspace projections", {
+              botId: bot.id,
+              error,
+            }),
+          ),
+          Effect.option,
+        );
+
       const normalizeLoadedBot = Effect.fn("BotService.normalizeLoadedBot")(function* (
-        rawBot: BotRecord,
+        rawBot: StoredBotRecord,
       ) {
         let changed = false;
+        const growthStartedAt = rawBot.growthStartedAt ?? DateTime.formatIso(yield* DateTime.now);
         let mentionToken = rawBot.mentionToken;
         if (!mentionToken) {
           mentionToken = yield* newMentionToken;
@@ -371,14 +472,22 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           });
         }
 
+        if (!rawBot.growthStartedAt) {
+          changed = true;
+          sessions = sessions.map((session) => {
+            const last = session.messages.at(-1);
+            return last ? { ...session, lastReflectedMessageId: last.id } : session;
+          });
+        }
         const ordered = sortSessionsByRecent(sessions);
         const primaryMessages = ordered[0]?.messages ?? [];
         if (rawBot.messages.some((message) => message.dispatchId !== undefined)) {
           changed = true;
         }
 
-        const normalized: BotRecord = {
+        const normalized: StoredBotRecord = {
           ...rawBot,
+          growthStartedAt,
           mentionToken,
           sessions: ordered,
           messages: primaryMessages,
@@ -390,7 +499,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         const entries = yield* fs
           .readDirectory(botsRootDir)
           .pipe(Effect.orElseSucceed(() => [] as string[]));
-        const bots: BotRecord[] = [];
+        const bots: StoredBotRecord[] = [];
         for (const entry of entries) {
           const jsonPath = path.join(botsRootDir, entry, "bot.json");
           const exists = yield* fs.exists(jsonPath).pipe(Effect.orElseSucceed(() => false));
@@ -401,6 +510,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           if (decoded._tag === "Some") {
             const { bot, changed } = yield* normalizeLoadedBot(decoded.value);
             if (changed) yield* writeBotJson(jsonPath, bot);
+            if (bot.evolutionHistory !== undefined) yield* projectSafely(bot);
             bots.push(bot);
           }
         }
@@ -409,11 +519,13 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
       });
 
       const initialBots = yield* loadAllFromDisk();
-      const stateRef = yield* SubscriptionRef.make<ReadonlyArray<BotRecord>>(initialBots);
+      const stateRef = yield* SubscriptionRef.make<ReadonlyArray<StoredBotRecord>>(initialBots);
       const changesPubSub = yield* PubSub.sliding<void>(1);
       const stateLock = Semaphore.makeUnsafe(1);
       const sessionLocks = new Map<string, Semaphore.Semaphore>();
       let registeredExecutor: BotTurnExecutor | null = null;
+      let reflectionRunner: BotReflectionRunner | undefined;
+      const lastProjection = new Map<BotId, StoredBotRecord>();
 
       const getSessionLock = (botId: BotId, sessionId: BotSessionId) => {
         const key = `${botId}:${sessionId}`;
@@ -425,27 +537,27 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         return lock;
       };
 
-      const persistBot = Effect.fn("BotService.persistBot")(function* (bot: BotRecord) {
+      const persistBot = Effect.fn("BotService.persistBot")(function* (bot: StoredBotRecord) {
         const dir = bot.workspaceDir;
         yield* fs.makeDirectory(dir, { recursive: true });
         yield* fs.makeDirectory(path.join(dir, "knowledge"), { recursive: true });
         yield* fs.makeDirectory(path.join(dir, "artifacts"), { recursive: true });
-
-        yield* fs.writeFileString(path.join(dir, "SOUL.md"), bot.soul);
-
-        const memoryLines = bot.memories.map(
-          (entry) => `- ${entry.createdAt.slice(0, 10)} ${entry.text} · from: ${entry.source}`,
-        );
-        yield* fs.writeFileString(
-          path.join(dir, "MEMORY.md"),
-          memoryLines.length > 0 ? `${memoryLines.join("\n")}\n` : "",
-        );
-
         yield* writeBotJson(path.join(dir, "bot.json"), bot);
+        const previous = lastProjection.get(bot.id);
+        if (
+          previous?.soul === bot.soul &&
+          previous.evolvedSoul === bot.evolvedSoul &&
+          previous.memories === bot.memories &&
+          previous.managedKnowledge === bot.managedKnowledge &&
+          previous.evolutionHistory === bot.evolutionHistory
+        )
+          return;
+        if (Option.isSome(yield* projectSafely(bot))) lastProjection.set(bot.id, bot);
+        else lastProjection.delete(bot.id);
       });
 
       const updateAndBroadcast = Effect.fn("BotService.updateAndBroadcast")(function* (
-        updater: (current: ReadonlyArray<BotRecord>) => BotRecord[],
+        updater: (current: ReadonlyArray<StoredBotRecord>) => StoredBotRecord[],
       ) {
         const current = yield* SubscriptionRef.get(stateRef);
         const next = updater(current);
@@ -462,7 +574,18 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
       const list: BotServiceShape["list"] = SubscriptionRef.get(stateRef).pipe(
         Effect.map((bots) => {
           const dispatches = collaboration.list();
-          return { bots, ...(dispatches.length === 0 ? {} : { dispatches }) };
+          return {
+            bots: bots.map(
+              ({
+                evolutionHistory: _history,
+                managedKnowledge: _knowledge,
+                reflectedDispatchIds: _dispatch,
+                growthStartedAt: _startedAt,
+                ...bot
+              }) => bot,
+            ),
+            ...(dispatches.length === 0 ? {} : { dispatches }),
+          };
         }),
       );
 
@@ -494,6 +617,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               source: "系统冷启动写入",
               createdAt: now,
               undoable: false,
+              origin: "seed",
             };
 
         const initialSessions: ReadonlyArray<BotSession> = existing
@@ -518,7 +642,19 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
 
         const avatar = input.avatar ?? existing?.avatar;
         const orderedSessions = sortSessionsByRecent(initialSessions);
-        const bot: BotRecord = {
+        const {
+          fallbackModel: _previousFallback,
+          reflectionModel: previousReflectionModel,
+          ...preserved
+        } = existing ?? {};
+        const reflectionModel =
+          input.reflectionModel === undefined ? previousReflectionModel : input.reflectionModel;
+        const bot: StoredBotRecord = {
+          ...preserved,
+          growthStartedAt: existing?.growthStartedAt ?? now,
+          ...(reflectionModel ? { reflectionModel } : {}),
+          autoEvolutionEnabled:
+            input.autoEvolutionEnabled ?? existing?.autoEvolutionEnabled ?? true,
           id,
           mentionToken: existing?.mentionToken ?? (yield* newMentionToken),
           name: input.name,
@@ -562,7 +698,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         if (!target) {
           return yield* new BotError({ message: `Bot not found: ${input.id}` });
         }
-        const updated: BotRecord = {
+        const updated: StoredBotRecord = {
           ...target,
           paused: input.paused,
           updatedAt: yield* nowIso(),
@@ -599,39 +735,317 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         );
       });
 
-      const undoMemory: BotServiceShape["undoMemory"] = Effect.fn("BotService.undoMemory")(
-        function* (input) {
-          const current = yield* SubscriptionRef.get(stateRef);
-          const target = current.find((b) => b.id === input.botId);
-          if (!target) {
-            return yield* new BotError({ message: `Bot not found: ${input.botId}` });
+      const getStoredBot: BotServiceShape["getStoredBot"] = Effect.fn("BotService.getStoredBot")(
+        function* (id) {
+          const target = (yield* SubscriptionRef.get(stateRef)).find((bot) => bot.id === id);
+          if (!target) return yield* new BotError({ message: `Bot not found: ${id}` });
+          return target;
+        },
+      );
+
+      const saveGrowth = Effect.fn("BotService.saveGrowth")(function* (bot: StoredBotRecord) {
+        yield* persistBot(bot).pipe(
+          Effect.mapError((cause) => new BotError({ message: String(cause) })),
+        );
+        yield* updateAndBroadcast((prev) => prev.map((item) => (item.id === bot.id ? bot : item)));
+        return { bot };
+      }, Effect.uninterruptible);
+
+      const applyEvolution = Effect.fn("BotService.applyEvolution")(function* (
+        bot: StoredBotRecord,
+        changes: ReadonlyArray<BotEvolutionChange>,
+        source: EvolutionSource,
+      ) {
+        if (changes.length === 0) return yield* saveGrowth(bot);
+        const next = yield* Effect.try({
+          try: () => applyEvolutionChanges(bot, changes, { trim: true }),
+          catch: (error) => (isBotError(error) ? error : new BotError({ message: String(error) })),
+        });
+        const evictions: BotEvolutionChange[] = bot.memories
+          .filter(
+            (entry) =>
+              !next.memories.some((current) => current.id === entry.id) &&
+              !changes.some((change) => change.target === "memory" && change.id === entry.id),
+          )
+          .map((entry) => ({ target: "memory", id: entry.id, before: entry, after: null }));
+        const recorded = [...changes, ...evictions];
+        const now = yield* nowIso();
+        const event: BotEvolutionEvent = {
+          ...source,
+          id: yield* random.uuidV4(),
+          createdAt: now,
+          memoryChanges: recorded.filter((change) => change.target === "memory").length,
+          knowledgeChanges: recorded.filter((change) => change.target === "knowledge").length,
+          soulChanged: recorded.some((change) => change.target === "evolved_soul"),
+          changes: recorded,
+        };
+        const evolutionHistory = [event, ...(bot.evolutionHistory ?? [])];
+        return yield* saveGrowth({
+          ...next,
+          evolutionHistory,
+          evolutionEvents: recentEvolutionEvents(evolutionHistory),
+          updatedAt: now,
+        });
+      });
+
+      const upsertMemory: BotServiceShape["upsertMemory"] = Effect.fn("BotService.upsertMemory")(
+        function* (input, source) {
+          const bot = yield* getStoredBot(input.botId);
+          if (source && (bot.paused || bot.autoEvolutionEnabled === false)) {
+            return yield* new BotError({ message: "Automatic growth is turned off for this Bot." });
           }
-          const mem = target.memories.find((m) => m.id === input.memoryId);
-          if (!mem) {
+          const text = input.text.trim();
+          if (!text || text.length > 500 || (source && !isLearnableText(text))) {
             return yield* new BotError({
-              message: `Memory entry not found: ${input.memoryId}`,
+              message: "Enter a memory of up to 500 characters without private details.",
             });
           }
-          if (!mem.undoable) {
-            return yield* new BotError({
-              message: "System seed memory entry cannot be undone.",
-            });
+          const before = input.memoryId
+            ? bot.memories.find((entry) => entry.id === input.memoryId)
+            : bot.memories.find((entry) => entry.text.trim().toLowerCase() === text.toLowerCase());
+          if ((input.memoryId && !before) || before?.undoable === false) {
+            return yield* new BotError({ message: "This memory cannot be edited." });
           }
-          const updated: BotRecord = {
-            ...target,
-            memories: target.memories.filter((m) => m.id !== input.memoryId),
-            updatedAt: yield* nowIso(),
+          const evidenceIds = source
+            ? [
+                ...new Set([
+                  ...(before?.text === text ? (before.evidenceIds ?? []) : []),
+                  source.evidenceId,
+                ]),
+              ].slice(-12)
+            : [];
+          if (
+            before?.text === text &&
+            before.category === input.category &&
+            (!source || NodeUtil.isDeepStrictEqual(before.evidenceIds ?? [], evidenceIds))
+          )
+            return { bot };
+          const id = before?.id ?? BotMemoryId.make(`mem_${yield* random.uuidV4()}`);
+          const after: BotMemoryEntry = {
+            id,
+            text,
+            source: source ? "Conversation" : "Manual",
+            category: input.category,
+            origin: source ? "realtime_tool" : "manual",
+            createdAt: before?.createdAt ?? (yield* nowIso()),
+            undoable: true,
+            ...(evidenceIds.length ? { evidenceIds } : {}),
+            ...(source?.sourceSessionId ? { sourceSessionId: source.sourceSessionId } : {}),
+            ...(source?.sourceMessageId ? { sourceMessageId: source.sourceMessageId } : {}),
+            ...(source?.sourceDispatchId ? { sourceDispatchId: source.sourceDispatchId } : {}),
           };
-          yield* persistBot(updated).pipe(
-            Effect.mapError((cause) => new BotError({ message: String(cause) })),
+          const meta: EvolutionSource = source
+            ? {
+                trigger: source.trigger,
+                ...(source.sourceSessionId ? { sourceSessionId: source.sourceSessionId } : {}),
+                ...(source.sourceMessageId ? { sourceMessageId: source.sourceMessageId } : {}),
+                ...(source.sourceDispatchId ? { sourceDispatchId: source.sourceDispatchId } : {}),
+              }
+            : { trigger: "manual_edit" };
+          return yield* applyEvolution(
+            bot,
+            [{ target: "memory", id, before: before ?? null, after }],
+            meta,
           );
-          yield* updateAndBroadcast((prev) =>
-            prev.map((item) => (item.id === updated.id ? updated : item)),
-          );
-          return { bot: updated };
         },
         stateLock.withPermit,
       );
+
+      const forgetMemory: BotServiceShape["forgetMemory"] = Effect.fn("BotService.forgetMemory")(
+        function* ({ botId, memoryId }, source) {
+          const bot = yield* getStoredBot(botId);
+          if (source && (bot.paused || bot.autoEvolutionEnabled === false)) {
+            return yield* new BotError({ message: "Automatic growth is turned off for this Bot." });
+          }
+          const before = bot.memories.find((entry) => entry.id === memoryId);
+          if (!before?.undoable)
+            return yield* new BotError({ message: "This memory cannot be removed." });
+          return yield* applyEvolution(
+            bot,
+            [{ target: "memory", id: memoryId, before, after: null }],
+            source ?? { trigger: "manual_edit" },
+          );
+        },
+        stateLock.withPermit,
+      );
+
+      const getEvolutionEvent: BotServiceShape["getEvolutionEvent"] = Effect.fn(
+        "BotService.getEvolutionEvent",
+      )(function* ({ botId, eventId }) {
+        const bot = yield* getStoredBot(botId);
+        const event = bot.evolutionHistory?.find((entry) => entry.id === eventId);
+        if (!event) return yield* new BotError({ message: "Growth record not found." });
+        return event;
+      });
+
+      const revertEvolution: BotServiceShape["revertEvolution"] = Effect.fn(
+        "BotService.revertEvolution",
+      )(function* (input) {
+        const bot = yield* getStoredBot(input.botId);
+        const event = yield* getEvolutionEvent(input);
+        if (event.revertedAt) return { bot };
+        const next = yield* Effect.try({
+          try: () =>
+            applyEvolutionChanges(
+              bot,
+              [...event.changes]
+                .reverse()
+                .map((change) =>
+                  change.target === "memory"
+                    ? { ...change, before: change.after, after: change.before }
+                    : { ...change, before: change.after, after: change.before },
+                ),
+            ),
+          catch: (error) => (isBotError(error) ? error : new BotError({ message: String(error) })),
+        });
+        if (
+          next.memories.length > MAX_ACTIVE_MEMORIES &&
+          next.memories.length > bot.memories.length
+        ) {
+          return yield* new BotError({
+            message: "The memory limit is reached. Remove a memory before undoing this change.",
+          });
+        }
+        const now = yield* nowIso();
+        const evolutionHistory = (bot.evolutionHistory ?? []).map((entry) =>
+          entry.id === event.id ? { ...entry, revertedAt: now } : entry,
+        );
+        return yield* saveGrowth({
+          ...next,
+          evolutionHistory,
+          evolutionEvents: recentEvolutionEvents(evolutionHistory),
+          updatedAt: now,
+        });
+      }, stateLock.withPermit);
+
+      const clearEvolvedSoul: BotServiceShape["clearEvolvedSoul"] = Effect.fn(
+        "BotService.clearEvolvedSoul",
+      )(function* ({ botId }) {
+        const bot = yield* getStoredBot(botId);
+        if (!bot.evolvedSoul) return { bot };
+        return yield* applyEvolution(
+          bot,
+          [{ target: "evolved_soul", id: "SOUL.md", before: bot.evolvedSoul, after: null }],
+          { trigger: "manual_edit" },
+        );
+      }, stateLock.withPermit);
+
+      const commitReflection: BotServiceShape["commitReflection"] = Effect.fn(
+        "BotService.commitReflection",
+      )(function* (snapshot, batch, plan, manual) {
+        const bot = yield* getStoredBot(snapshot.id);
+        if (!manual && (bot.paused || bot.autoEvolutionEnabled === false))
+          return { changed: false };
+        if (
+          batch.checkpoint.dispatchId &&
+          bot.reflectedDispatchIds?.includes(batch.checkpoint.dispatchId)
+        ) {
+          return { changed: false };
+        }
+        if (
+          !NodeUtil.isDeepStrictEqual(bot.evolutionEvents, snapshot.evolutionEvents) ||
+          bot.soul !== snapshot.soul ||
+          !NodeUtil.isDeepStrictEqual(bot.reflectedDispatchIds, snapshot.reflectedDispatchIds)
+        ) {
+          return { changed: false };
+        }
+        const { checkpoint } = batch;
+        const sessions = getBotSessions(bot);
+        const session = sessions.find((entry) => entry.id === checkpoint.sessionId);
+        if (
+          checkpoint.sessionId &&
+          (!session ||
+            session.lastReflectedMessageId !== checkpoint.previousId ||
+            !session.messages.some(({ id }) => id === checkpoint.messageId))
+        )
+          return { changed: false };
+        const now = yield* nowIso();
+        const ids = yield* Effect.forEach(plan.memoryOps, () => random.uuidV4());
+        let nextId = 0;
+        const proposed = planReflectionChanges(bot, plan, batch, now, () => ids[nextId++]!);
+        const changes: BotEvolutionChange[] = [];
+        const managed = bot.managedKnowledge ?? {};
+        const existingNames = new Set(
+          [
+            ...bot.knowledgeFiles,
+            ...(yield* fs
+              .readDirectory(path.join(bot.workspaceDir, "knowledge"))
+              .pipe(Effect.orElseSucceed(() => []))),
+          ].map((name) => name.toLowerCase()),
+        );
+        let activeDocuments = Object.values(managed).filter((body) => body !== null).length;
+        for (const change of proposed) {
+          if (change.target === "knowledge" && change.before === null) {
+            if (
+              activeDocuments >= 20 ||
+              (!Object.hasOwn(managed, change.id) && existingNames.has(change.id.toLowerCase()))
+            )
+              continue;
+            activeDocuments++;
+          }
+          changes.push(change);
+        }
+        const advanced = withSyncedSessions(
+          {
+            ...bot,
+            ...(checkpoint.dispatchId
+              ? {
+                  reflectedDispatchIds: [
+                    ...(bot.reflectedDispatchIds ?? []),
+                    checkpoint.dispatchId,
+                  ],
+                }
+              : {}),
+          },
+          sessions.map((entry) =>
+            entry.id === session?.id && checkpoint.messageId
+              ? { ...entry, lastReflectedMessageId: checkpoint.messageId, lastReflectedAt: now }
+              : entry,
+          ),
+          bot.updatedAt,
+        );
+        yield* applyEvolution(advanced, changes, {
+          ...batch.source,
+          trigger: manual ? "manual_reflection" : "auto_reflection",
+        });
+        return { changed: changes.length > 0 };
+      }, stateLock.withPermit);
+
+      const registerReflection: BotServiceShape["registerReflection"] = (runner) =>
+        Effect.sync(() => {
+          reflectionRunner = runner;
+        });
+      const triggerReflection: BotServiceShape["triggerReflection"] = (input) =>
+        Effect.suspend(
+          () =>
+            reflectionRunner?.run(input) ??
+            Effect.fail(new BotError({ message: "The reflection runner is unavailable." })),
+        );
+
+      const markReplyFinished = Effect.fn("BotService.markReplyFinished")(function* (
+        botId: BotId,
+        sessionId: BotSessionId,
+        messageId: string,
+      ) {
+        const bot = yield* getStoredBot(botId);
+        const sessions = getBotSessions(bot);
+        const session = sessions.find((entry) => entry.id === sessionId);
+        if (
+          !session?.messages.some(
+            (entry) => entry.id === messageId && !entry.text.startsWith("⏳ "),
+          )
+        )
+          return;
+        yield* saveGrowth(
+          withSyncedSessions(
+            bot,
+            sessions.map((entry) =>
+              entry.id === sessionId ? { ...entry, lastFinishedReplyId: messageId } : entry,
+            ),
+            bot.updatedAt,
+          ),
+        );
+      }, stateLock.withPermit);
 
       const createSession: BotServiceShape["createSession"] = Effect.fn("BotService.createSession")(
         function* (input) {
@@ -893,6 +1307,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         bots: () => SubscriptionRef.get(stateRef),
         resumeBot: (id) => setPaused({ id, paused: false }),
         notify: PubSub.publish(changesPubSub, undefined),
+        onCompleted: (card) => reflectionRunner?.notify({ botId: card.botId }) ?? Effect.void,
         run: Effect.fn("BotService.runDispatchedTurn")(function* (input) {
           if (!registeredExecutor || !input.dispatch) {
             return yield* new BotError({ message: "The Bot runner is unavailable." });
@@ -1102,6 +1517,8 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 context,
               });
 
+              yield* markReplyFinished(target.id, sessionId, replyMessageId);
+              if (reflectionRunner) yield* reflectionRunner.notify({ botId: target.id, sessionId });
               const finalList = yield* SubscriptionRef.get(stateRef);
               const finalBot = finalList.find((b) => b.id === target.id) ?? refreshedTarget;
               return { bot: finalBot };
@@ -1121,6 +1538,16 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           if (!safeName) {
             return yield* new BotError({ message: "Invalid knowledge file name." });
           }
+          if (
+            Object.keys(target.managedKnowledge ?? {}).some(
+              (name) => name.toLowerCase() === safeName.toLowerCase(),
+            )
+          ) {
+            return yield* new BotError({
+              message:
+                "Use the growth history to manage this document, or choose a different file name.",
+            });
+          }
           const filePath = path.join(target.workspaceDir, "knowledge", safeName);
           yield* fs
             .makeDirectory(path.join(target.workspaceDir, "knowledge"), { recursive: true })
@@ -1132,7 +1559,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           const nextFiles = target.knowledgeFiles.includes(safeName)
             ? target.knowledgeFiles
             : [...target.knowledgeFiles, safeName];
-          const updated: BotRecord = {
+          const updated: StoredBotRecord = {
             ...target,
             knowledgeFiles: nextFiles,
             updatedAt: yield* nowIso(),
@@ -1152,7 +1579,9 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         "BotService.setConversationArchived",
       )(function* ({ botId, conversation, archived }) {
         if (conversation.kind === "collaboration") {
-          return yield* collaboration.setArchived(botId, conversation.dispatchId, archived);
+          yield* collaboration.setArchived(botId, conversation.dispatchId, archived);
+          if (archived && reflectionRunner) yield* reflectionRunner.notify({ botId }, true);
+          return;
         }
         const { sessionId } = conversation;
         const result = yield* getSessionLock(botId, sessionId).withPermitsIfAvailable(1)(
@@ -1191,6 +1620,8 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         if (Option.isNone(result)) {
           return yield* new BotError({ message: "This conversation is still running." });
         }
+        if (archived && reflectionRunner)
+          yield* reflectionRunner.notify({ botId, sessionId }, true);
       });
 
       return {
@@ -1199,7 +1630,16 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         upsert,
         setPaused,
         remove,
-        undoMemory,
+        undoMemory: forgetMemory,
+        upsertMemory,
+        forgetMemory,
+        getEvolutionEvent,
+        revertEvolution,
+        clearEvolvedSoul,
+        triggerReflection,
+        registerReflection,
+        getStoredBot,
+        commitReflection,
         sendMessage,
         createSession,
         renameSession,

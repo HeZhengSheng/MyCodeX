@@ -143,6 +143,10 @@ export function BotEditorDialog({
   const providers = useEnvironmentProviders().get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const upsertBot = useAtomCommand(serverEnvironment.upsertBot);
+  const clearEvolvedSoul = useAtomCommand(serverEnvironment.clearBotEvolvedSoul);
+  const canClearEvolvedSoul = useAtomValue(
+    serverEnvironment.clearBotEvolvedSoul.permissionAtom(environmentId),
+  );
   const unifiedSettings = useEnvironmentSettings(environmentId);
   const effectiveServerSettings = settings ?? DEFAULT_SERVER_SETTINGS;
   const entries = providerInstanceEntriesFor(providers, effectiveServerSettings, null);
@@ -168,6 +172,17 @@ export function BotEditorDialog({
     initialFallback.instanceId,
   );
   const [fallbackModel, setFallbackModel] = useState(initialFallback.model);
+  const initialReflection = decodeModelRef(initial?.reflectionModel, entries);
+  const [autoEvolutionEnabled, setAutoEvolutionEnabled] = useState(
+    initial?.autoEvolutionEnabled ?? true,
+  );
+  const [enableReflectionModel, setEnableReflectionModel] = useState(
+    Boolean(initial?.reflectionModel),
+  );
+  const [reflectionInstanceId, setReflectionInstanceId] = useState(initialReflection.instanceId);
+  const [reflectionModel, setReflectionModel] = useState(initialReflection.model);
+  const [evolvedSoul, setEvolvedSoul] = useState(initial?.evolvedSoul ?? "");
+  const [clearingEvolvedSoul, setClearingEvolvedSoul] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -223,6 +238,22 @@ export function BotEditorDialog({
     fallbackModel,
   );
 
+  const reflectionModelOptions = getCustomModelOptionsByInstance(
+    unifiedSettings,
+    providers,
+    reflectionInstanceId,
+    reflectionModel,
+  );
+
+  const handleClearEvolvedSoul = async () => {
+    if (!initial) return;
+    setClearingEvolvedSoul(true);
+    const result = await clearEvolvedSoul({ environmentId, input: { botId: initial.id } });
+    setClearingEvolvedSoul(false);
+    if (result._tag === "Success") setEvolvedSoul("");
+    else setError(gt("Could not clear the learned guidelines."));
+  };
+
   const handleSave = async () => {
     const trimmedName = name.trim();
     if (!trimmedName) {
@@ -243,6 +274,11 @@ export function BotEditorDialog({
         avatar,
         soul: soul.trim() || gt("协助团队处理日常研发、数据分析与知识答疑工作。"),
         primaryModel: encodeModelRef(primaryInstanceId, primaryModel),
+        autoEvolutionEnabled,
+        reflectionModel:
+          enableReflectionModel && reflectionModel.trim()
+            ? encodeModelRef(reflectionInstanceId, reflectionModel)
+            : null,
         ...(enableFallback && fallbackModel.trim()
           ? { fallbackModel: encodeModelRef(fallbackInstanceId, fallbackModel) }
           : {}),
@@ -484,6 +520,82 @@ export function BotEditorDialog({
               </p>
             </div>
 
+            <fieldset className="space-y-3 rounded-lg border p-3">
+              <legend className="px-1 text-xs font-medium">
+                <T>Bot growth</T>
+              </legend>
+              <div className="flex items-center gap-2">
+                <Switch
+                  id="bot-auto-growth"
+                  checked={autoEvolutionEnabled}
+                  onCheckedChange={setAutoEvolutionEnabled}
+                />
+                <Label htmlFor="bot-auto-growth">
+                  <T>Automatic growth</T>
+                </Label>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Switch
+                  id="bot-reflection-model"
+                  checked={enableReflectionModel}
+                  onCheckedChange={setEnableReflectionModel}
+                />
+                <Label htmlFor="bot-reflection-model">
+                  <T>Choose a reflection model</T>
+                </Label>
+                {enableReflectionModel &&
+                  (entries.length > 0 ? (
+                    <ProviderModelPicker
+                      environmentId={environmentId}
+                      activeInstanceId={reflectionInstanceId}
+                      model={reflectionModel}
+                      lockedProvider={null}
+                      instanceEntries={entries}
+                      modelOptionsByInstance={reflectionModelOptions}
+                      triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                      onInstanceModelChange={(instanceId, model) => {
+                        setReflectionInstanceId(instanceId);
+                        setReflectionModel(model);
+                      }}
+                    />
+                  ) : (
+                    <Input
+                      aria-label={gt("Reflection model")}
+                      value={reflectionModel}
+                      onChange={(event) => setReflectionModel(event.target.value)}
+                    />
+                  ))}
+              </div>
+              {!enableReflectionModel && (
+                <p className="text-xs text-muted-foreground">
+                  <T>Uses the backup model when available, then the primary model.</T>
+                </p>
+              )}
+              {initial && (
+                <div className="space-y-2">
+                  <Label htmlFor="bot-evolved-soul">
+                    <T>Learned working guidelines</T>
+                  </Label>
+                  <Textarea
+                    id="bot-evolved-soul"
+                    readOnly
+                    value={evolvedSoul}
+                    rows={3}
+                    placeholder={gt("No learned guidelines yet.")}
+                  />
+                  {evolvedSoul && canClearEvolvedSoul && (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={clearingEvolvedSoul}
+                      onClick={() => void handleClearEvolvedSoul()}
+                    >
+                      <T>Clear learned guidelines</T>
+                    </Button>
+                  )}
+                </div>
+              )}
+            </fieldset>
             {error ? (
               <p role="alert" className="text-xs text-destructive">
                 {error}

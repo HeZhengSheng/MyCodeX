@@ -18,14 +18,65 @@ import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 export const BotTriggerKind = Schema.Literals(["manual", "cron", "im_mention", "webhook"]);
 export type BotTriggerKind = typeof BotTriggerKind.Type;
 
+export const BotMemoryCategory = Schema.Literals(["preference", "correction", "fact", "workflow"]);
+export type BotMemoryCategory = typeof BotMemoryCategory.Type;
+export const BotMemoryText = TrimmedNonEmptyString.check(Schema.isMaxLength(500));
+
 export const BotMemoryEntry = Schema.Struct({
   id: BotMemoryId,
   text: TrimmedNonEmptyString,
   source: TrimmedNonEmptyString,
   createdAt: IsoDateTime,
   undoable: Schema.Boolean,
+  category: Schema.optional(BotMemoryCategory),
+  origin: Schema.optional(Schema.Literals(["realtime_tool", "reflection", "manual", "seed"])),
+  evidenceIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  sourceSessionId: Schema.optional(BotSessionId),
+  sourceMessageId: Schema.optional(TrimmedNonEmptyString),
+  sourceDispatchId: Schema.optional(TrimmedNonEmptyString),
 });
 export type BotMemoryEntry = typeof BotMemoryEntry.Type;
+
+export const BotEvolutionEventSummary = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  createdAt: IsoDateTime,
+  trigger: Schema.Literals([
+    "realtime_tool",
+    "auto_reflection",
+    "manual_reflection",
+    "manual_edit",
+  ]),
+  sourceSessionId: Schema.optional(BotSessionId),
+  sourceMessageId: Schema.optional(TrimmedNonEmptyString),
+  sourceDispatchId: Schema.optional(TrimmedNonEmptyString),
+  memoryChanges: NonNegativeInt,
+  knowledgeChanges: NonNegativeInt,
+  soulChanged: Schema.Boolean,
+  revertedAt: Schema.optional(IsoDateTime),
+});
+export type BotEvolutionEventSummary = typeof BotEvolutionEventSummary.Type;
+
+export const BotEvolutionChange = Schema.Union([
+  Schema.Struct({
+    target: Schema.Literal("memory"),
+    id: BotMemoryId,
+    before: Schema.NullOr(BotMemoryEntry),
+    after: Schema.NullOr(BotMemoryEntry),
+  }),
+  Schema.Struct({
+    target: Schema.Literals(["knowledge", "evolved_soul"]),
+    id: TrimmedNonEmptyString,
+    before: Schema.NullOr(Schema.String),
+    after: Schema.NullOr(Schema.String),
+  }),
+]);
+export type BotEvolutionChange = typeof BotEvolutionChange.Type;
+
+export const BotEvolutionEvent = Schema.Struct({
+  ...BotEvolutionEventSummary.fields,
+  changes: Schema.Array(BotEvolutionChange),
+});
+export type BotEvolutionEvent = typeof BotEvolutionEvent.Type;
 
 export const BotTriggerSummary = Schema.Struct({
   id: TrimmedNonEmptyString,
@@ -152,6 +203,9 @@ export const BotSession = Schema.Struct({
   title: TrimmedNonEmptyString,
   messages: Schema.Array(BotChatMessage),
   compactedSummary: Schema.optional(Schema.String),
+  lastReflectedMessageId: Schema.optional(TrimmedNonEmptyString),
+  lastReflectedAt: Schema.optional(IsoDateTime),
+  lastFinishedReplyId: Schema.optional(TrimmedNonEmptyString),
   compactedUpToMessageId: Schema.optional(TrimmedNonEmptyString),
   providerState: Schema.optional(BotSessionProviderState),
   archivedAt: Schema.optional(IsoDateTime),
@@ -182,6 +236,10 @@ export const BotRecord = Schema.Struct({
   soul: Schema.String,
   primaryModel: TrimmedNonEmptyString,
   fallbackModel: Schema.optional(TrimmedNonEmptyString),
+  reflectionModel: Schema.optional(TrimmedNonEmptyString),
+  autoEvolutionEnabled: Schema.optional(Schema.Boolean),
+  evolvedSoul: Schema.optional(Schema.String),
+  evolutionEvents: Schema.optional(Schema.Array(BotEvolutionEventSummary)),
   paused: Schema.Boolean,
   workspaceDir: TrimmedNonEmptyString,
   knowledgeFiles: Schema.Array(TrimmedNonEmptyString),
@@ -211,6 +269,8 @@ export const BotUpsertInput = Schema.Struct({
   soul: Schema.String,
   primaryModel: TrimmedNonEmptyString,
   fallbackModel: Schema.optional(TrimmedNonEmptyString),
+  reflectionModel: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  autoEvolutionEnabled: Schema.optional(Schema.Boolean),
 });
 export type BotUpsertInput = typeof BotUpsertInput.Type;
 
@@ -240,6 +300,32 @@ export const BotUndoMemoryInput = Schema.Struct({
   memoryId: BotMemoryId,
 });
 export type BotUndoMemoryInput = typeof BotUndoMemoryInput.Type;
+
+export const BotUpsertMemoryInput = Schema.Struct({
+  botId: BotId,
+  memoryId: Schema.optional(BotMemoryId),
+  text: BotMemoryText,
+  category: BotMemoryCategory,
+});
+export type BotUpsertMemoryInput = typeof BotUpsertMemoryInput.Type;
+
+export const BotEvolutionEventInput = Schema.Struct({
+  botId: BotId,
+  eventId: TrimmedNonEmptyString,
+});
+export type BotEvolutionEventInput = typeof BotEvolutionEventInput.Type;
+
+export const BotTriggerReflectionInput = Schema.Struct({
+  botId: BotId,
+  sessionId: Schema.optional(BotSessionId),
+});
+export type BotTriggerReflectionInput = typeof BotTriggerReflectionInput.Type;
+
+export const BotReflectionResult = Schema.Struct({ changed: Schema.Boolean });
+export type BotReflectionResult = typeof BotReflectionResult.Type;
+
+export const BotClearEvolvedSoulInput = Schema.Struct({ botId: BotId });
+export type BotClearEvolvedSoulInput = typeof BotClearEvolvedSoulInput.Type;
 
 export const BotSendMessageInput = Schema.Struct({
   botId: BotId,

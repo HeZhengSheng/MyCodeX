@@ -1,4 +1,13 @@
-import type { BotDispatchRequest, BotMemoryId, BotRecord } from "@t3tools/contracts";
+import { Tabs } from "@base-ui/react/tabs";
+import type {
+  BotDispatchRequest,
+  BotEvolutionEvent,
+  BotMemoryCategory,
+  BotMemoryEntry,
+  BotMemoryId,
+  BotRecord,
+  BotUpsertMemoryInput,
+} from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import {
@@ -27,7 +36,14 @@ import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { BotAvatar } from "./BotAvatar";
 
-type DrawerTab = "overview" | "knowledge" | "memory";
+import {
+  BotGrowthTimeline,
+  BotMemoryForm,
+  memoryCategories,
+  useBotGrowthLabels,
+} from "./BotGrowthPanel";
+
+type DrawerTab = "overview" | "knowledge" | "memory" | "growth";
 
 const MAX_COLLAPSED_SOUL_CHARS = 160;
 const MAX_COLLAPSED_SOUL_LINES = 4;
@@ -41,6 +57,11 @@ export function BotDetailsDrawer({
   dispatches,
   onAddKnowledge,
   onUndoMemory,
+  onSaveMemory,
+  onReflect,
+  onReadEvolution,
+  onRevertEvolution,
+  requestedGrowthId,
   animationDurationMs,
 }: {
   readonly open: boolean;
@@ -50,6 +71,13 @@ export function BotDetailsDrawer({
   readonly dispatches: readonly BotDispatchRequest[];
   readonly onAddKnowledge: (fileName: string, content: string) => Promise<boolean>;
   readonly onUndoMemory: (memoryId: BotMemoryId) => Promise<void>;
+  readonly onSaveMemory?:
+    | ((input: Omit<BotUpsertMemoryInput, "botId">) => Promise<boolean>)
+    | undefined;
+  readonly onReflect?: (() => Promise<boolean | null>) | undefined;
+  readonly onReadEvolution?: ((eventId: string) => Promise<BotEvolutionEvent | null>) | undefined;
+  readonly onRevertEvolution?: ((eventId: string) => Promise<boolean>) | undefined;
+  readonly requestedGrowthId?: string | undefined;
   readonly animationDurationMs?: number;
 }) {
   const gt = useGT();
@@ -57,7 +85,13 @@ export function BotDetailsDrawer({
   const effectiveDurationMs = animationDurationMs ?? configuredDurationMs;
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [activeTab, setActiveTab] = useState<DrawerTab>("overview");
+  const [activeTab, setActiveTab] = useState<DrawerTab>(requestedGrowthId ? "growth" : "overview");
+  const [memoryEditor, setMemoryEditor] = useState<BotMemoryEntry | null>();
+  const [category, setCategory] = useState<BotMemoryCategory | "all">("all");
+  const { categories, sources } = useBotGrowthLabels();
+  const visibleMemories = bot.memories.filter(
+    (entry) => category === "all" || (entry.category ?? "fact") === category,
+  );
   const [soulExpanded, setSoulExpanded] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [docName, setDocName] = useState("");
@@ -158,11 +192,16 @@ export function BotDetailsDrawer({
     { id: "overview", label: gt("概览") },
     { id: "knowledge", label: gt("知识库"), count: bot.knowledgeFiles.length },
     { id: "memory", label: gt("记忆"), count: bot.memories.length },
+    ...(onReadEvolution ? [{ id: "growth" as const, label: gt("Growth history") }] : []),
   ];
 
   return (
     <RightPanelSheet animationDurationMs={effectiveDurationMs} open={open} onClose={onClose}>
-      <div className="flex h-full min-h-0 flex-col bg-card text-foreground">
+      <Tabs.Root
+        value={activeTab}
+        onValueChange={setActiveTab}
+        className="flex h-full min-h-0 flex-col bg-card text-foreground"
+      >
         <div className="flex h-11 shrink-0 items-center justify-between border-b border-border/70 px-4">
           <h2 className="flex min-w-0 items-center gap-2 text-xs font-semibold text-foreground">
             <BotAvatar {...bot} size="compact" />
@@ -176,20 +215,16 @@ export function BotDetailsDrawer({
           </Button>
         </div>
 
-        <div
-          role="tablist"
+        <Tabs.List
           aria-label={gt("Bot 详情标签")}
-          className="flex shrink-0 gap-1 border-b border-border/70 px-3 text-xs font-medium"
+          className="flex shrink-0 gap-1 overflow-x-auto border-b border-border/70 px-3 text-xs font-medium"
         >
           {tabs.map((tab) => {
             const selected = activeTab === tab.id;
             return (
-              <button
+              <Tabs.Tab
                 key={tab.id}
-                role="tab"
-                type="button"
-                aria-selected={selected}
-                onClick={() => setActiveTab(tab.id)}
+                value={tab.id}
                 className={cn(
                   "inline-flex cursor-pointer items-center gap-1.5 border-b-2 px-2.5 py-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                   selected
@@ -210,12 +245,12 @@ export function BotDetailsDrawer({
                     {tab.count}
                   </span>
                 ) : null}
-              </button>
+              </Tabs.Tab>
             );
           })}
-        </div>
+        </Tabs.List>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 text-xs">
+        <Tabs.Panel value={activeTab} className="min-h-0 flex-1 overflow-y-auto p-4 text-xs">
           {activeTab === "overview" ? (
             <div className="space-y-4">
               <section className="space-y-2">
@@ -498,13 +533,45 @@ export function BotDetailsDrawer({
                 </span>
               </div>
 
-              {bot.memories.length === 0 ? (
+              <div className="flex items-center justify-between gap-2">
+                <select
+                  value={category}
+                  aria-label={gt("Filter by memory category")}
+                  className="rounded-md border bg-background px-2 py-1"
+                  onChange={(event) =>
+                    setCategory(
+                      memoryCategories.find((value) => value === event.target.value) ?? "all",
+                    )
+                  }
+                >
+                  <option value="all">{gt("All categories")}</option>
+                  {memoryCategories.map((value) => (
+                    <option key={value} value={value}>
+                      {categories[value]}
+                    </option>
+                  ))}
+                </select>
+                {onSaveMemory && (
+                  <Button variant="outline" size="xs" onClick={() => setMemoryEditor(null)}>
+                    <T>Add memory</T>
+                  </Button>
+                )}
+              </div>
+              {onSaveMemory && memoryEditor !== undefined && (
+                <BotMemoryForm
+                  key={memoryEditor?.id ?? "new"}
+                  memory={memoryEditor}
+                  onSave={onSaveMemory}
+                  onCancel={() => setMemoryEditor(undefined)}
+                />
+              )}
+              {visibleMemories.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-border/80 px-3 py-5 text-center text-muted-foreground">
                   <T>暂无长期记忆记录</T>
                 </div>
               ) : (
                 <div className="space-y-2">
-                  {bot.memories.map((memory) => (
+                  {visibleMemories.map((memory) => (
                     <div
                       key={memory.id}
                       className="space-y-1.5 rounded-xl border border-border/70 bg-background/70 p-3"
@@ -513,8 +580,16 @@ export function BotDetailsDrawer({
                         {memory.text}
                       </div>
                       <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-                        <span>{memory.source}</span>
-                        {memory.undoable ? (
+                        <span>
+                          {categories[memory.category ?? "fact"]} ·{" "}
+                          {memory.origin ? sources[memory.origin] : memory.source}
+                        </span>
+                        {memory.undoable && onSaveMemory && (
+                          <Button variant="ghost" size="xs" onClick={() => setMemoryEditor(memory)}>
+                            <T>Edit memory</T>
+                          </Button>
+                        )}
+                        {memory.undoable && (!onReadEvolution || onSaveMemory) ? (
                           <button
                             type="button"
                             disabled={undoingMemoryId === memory.id}
@@ -531,8 +606,18 @@ export function BotDetailsDrawer({
               )}
             </div>
           ) : null}
-        </div>
-      </div>
+          {activeTab === "growth" && onReadEvolution && (
+            <BotGrowthTimeline
+              events={bot.evolutionEvents ?? []}
+              autoEnabled={bot.autoEvolutionEnabled !== false}
+              {...(requestedGrowthId ? { requestedEventId: requestedGrowthId } : {})}
+              {...(onReflect ? { onReflect } : {})}
+              onRead={onReadEvolution}
+              {...(onRevertEvolution ? { onRevert: onRevertEvolution } : {})}
+            />
+          )}
+        </Tabs.Panel>
+      </Tabs.Root>
     </RightPanelSheet>
   );
 }

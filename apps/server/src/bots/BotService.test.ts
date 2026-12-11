@@ -44,7 +44,8 @@ it.effect("creates a non-git bot workspace with the supplied instructions and to
       assert.isTrue(yield* fs.exists(path.join(created.bot.workspaceDir, "knowledge")));
       assert.isTrue(yield* fs.exists(path.join(created.bot.workspaceDir, "MEMORY.md")));
       const soulContent = yield* fs.readFileString(path.join(created.bot.workspaceDir, "SOUL.md"));
-      assert.strictEqual(soulContent, created.bot.soul);
+      assert.include(soulContent, created.bot.soul);
+      assert.include(soulContent, "<!-- EVOLVED_SOUL: AUTO-MANAGED -->");
       assert.strictEqual(created.bot.avatar, "mascot:E1");
       const savedBot = JSON.parse(
         yield* fs.readFileString(path.join(created.bot.workspaceDir, "bot.json")),

@@ -160,6 +160,12 @@ import {
   BotSessionMutationResult,
   BotSetPausedInput,
   BotUndoMemoryInput,
+  BotUpsertMemoryInput,
+  BotEvolutionEventInput,
+  BotEvolutionEvent,
+  BotTriggerReflectionInput,
+  BotReflectionResult,
+  BotClearEvolvedSoulInput,
   BotUpsertInput,
 } from "./bot.ts";
 import {
@@ -708,6 +714,11 @@ export const WS_METHODS = {
   botsSetPaused: "bots.setPaused",
   botsDelete: "bots.delete",
   botsUndoMemory: "bots.undoMemory",
+  botsUpsertMemory: "bots.upsertMemory",
+  botsGetEvolutionEvent: "bots.getEvolutionEvent",
+  botsRevertEvolution: "bots.revertEvolution",
+  botsTriggerReflection: "bots.triggerReflection",
+  botsClearEvolvedSoul: "bots.clearEvolvedSoul",
   botsSendMessage: "bots.sendMessage",
   botsCreateSession: "bots.createSession",
   botsRenameSession: "bots.renameSession",
@@ -2596,6 +2607,36 @@ const WsBotsDeleteRpc = Rpc.make(WS_METHODS.botsDelete, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsUpsertMemoryRpc = Rpc.make(WS_METHODS.botsUpsertMemory, {
+  payload: BotUpsertMemoryInput,
+  success: BotMutationResult,
+  error: BotError,
+});
+
+const WsBotsGetEvolutionEventRpc = Rpc.make(WS_METHODS.botsGetEvolutionEvent, {
+  payload: BotEvolutionEventInput,
+  success: BotEvolutionEvent,
+  error: BotError,
+});
+
+const WsBotsRevertEvolutionRpc = Rpc.make(WS_METHODS.botsRevertEvolution, {
+  payload: BotEvolutionEventInput,
+  success: BotMutationResult,
+  error: BotError,
+});
+
+const WsBotsTriggerReflectionRpc = Rpc.make(WS_METHODS.botsTriggerReflection, {
+  payload: BotTriggerReflectionInput,
+  success: BotReflectionResult,
+  error: BotError,
+});
+
+const WsBotsClearEvolvedSoulRpc = Rpc.make(WS_METHODS.botsClearEvolvedSoul, {
+  payload: BotClearEvolvedSoulInput,
+  success: BotMutationResult,
+  error: BotError,
+});
+
 const WsBotsUndoMemoryRpc = Rpc.make(WS_METHODS.botsUndoMemory, {
   payload: BotUndoMemoryInput,
   success: BotMutationResult,
@@ -2964,6 +3005,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsSetPausedRpc,
   WsBotsDeleteRpc,
   WsBotsUndoMemoryRpc,
+  WsBotsUpsertMemoryRpc,
+  WsBotsGetEvolutionEventRpc,
+  WsBotsRevertEvolutionRpc,
+  WsBotsTriggerReflectionRpc,
+  WsBotsClearEvolvedSoulRpc,
   WsBotsSendMessageRpc,
   WsBotsCreateSessionRpc,
   WsBotsRenameSessionRpc,

@@ -104,7 +104,11 @@ export function botDirectoryEntries(bots: ReadonlyArray<BotRecord>) {
 }
 
 export interface BotLocalTools {
-  readonly definitions: ReadonlyArray<BotCollaborationToolDefinition>;
+  readonly definitions: ReadonlyArray<{
+    readonly name: string;
+    readonly description: string;
+    readonly inputSchema: object;
+  }>;
   readonly call: (name: string, args: unknown) => Effect.Effect<unknown, BotError>;
 }
 
