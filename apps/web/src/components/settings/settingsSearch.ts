@@ -378,6 +378,16 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("transparent transparency solid menus dialogs composer")],
   },
   {
+    id: "user-message-color",
+    title: msg("Message bubble color"),
+    to: "/settings/appearance",
+    searchTerms: [
+      msg(
+        "user message bubble background custom accent color blue green yellow pink orange purple black",
+      ),
+    ],
+  },
+  {
     id: "diff-color-scheme",
     title: msg("Diff colors"),
     to: "/settings/diffs",

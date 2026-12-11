@@ -546,3 +546,27 @@ describe("server model preferences", () => {
     expect(decodeServerSettingsPatch(input)).toEqual(input);
   });
 });
+
+describe("user message bubble color settings", () => {
+  it("defaults to theme-following preset and valid custom hex fallback", () => {
+    const decoded = decodeClientSettings({});
+    expect(decoded.userMessageColor).toBe("default");
+    expect(decoded.userMessageCustomColor).toBe("#3b82f6");
+  });
+
+  it("accepts presets and valid hex colors in client settings and patches", () => {
+    expect(
+      decodeClientSettings({ userMessageColor: "black", userMessageCustomColor: "#112233" }),
+    ).toMatchObject({
+      userMessageColor: "black",
+      userMessageCustomColor: "#112233",
+    });
+    expect(
+      decodeClientSettingsPatch({ userMessageColor: "custom", userMessageCustomColor: "#AABBCC" }),
+    ).toEqual({
+      userMessageColor: "custom",
+      userMessageCustomColor: "#AABBCC",
+    });
+    expect(() => decodeClientSettingsPatch({ userMessageCustomColor: "red" })).toThrow();
+  });
+});

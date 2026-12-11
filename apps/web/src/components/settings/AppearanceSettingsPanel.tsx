@@ -30,6 +30,7 @@ import { AdvancedSettings } from "./AdvancedSettings";
 import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
+import { UserMessageColorControl } from "./UserMessageColorControl";
 
 const CHAT_WIDTH_LABELS: Record<ChatWidth, string> = {
   comfortable: msg("Comfortable"),
@@ -199,6 +200,33 @@ export function AppearanceSettingsPanel() {
                 value={settings.glassOpacity}
               />
             </div>
+          }
+        />
+
+        <SettingsRow
+          {...searchableSetting("user-message-color")}
+          description={gt(
+            "Customize the background color of your sent message bubbles across themes.",
+          )}
+          resetAction={
+            settings.userMessageColor !== DEFAULT_UNIFIED_SETTINGS.userMessageColor ? (
+              <SettingResetButton
+                ariaLabel={gt("Reset message bubble color to default")}
+                onClick={() =>
+                  updateSettings({ userMessageColor: DEFAULT_UNIFIED_SETTINGS.userMessageColor })
+                }
+              />
+            ) : null
+          }
+          control={
+            <UserMessageColorControl
+              customColor={settings.userMessageCustomColor}
+              onCustomColorChange={(userMessageCustomColor) =>
+                updateSettings({ userMessageColor: "custom", userMessageCustomColor })
+              }
+              onPresetChange={(userMessageColor) => updateSettings({ userMessageColor })}
+              value={settings.userMessageColor}
+            />
           }
         />
 

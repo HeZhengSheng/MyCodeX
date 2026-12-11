@@ -12780,5 +12780,19 @@
   "209a3122d8a44528": "Choose a reflection model",
   "79bd92ff33d24c2c": "Uses the backup model when available, then the primary model.",
   "b94336ce2907814d": "Learned working guidelines",
-  "55a4324ebe655e17": "Clear learned guidelines"
+  "55a4324ebe655e17": "Clear learned guidelines",
+  "2aa95091b5afaf72": "Default",
+  "5d7d44f6dbf184de": "Blue",
+  "2bf409f75e82fa01": "Green",
+  "c42d5c4b87738576": "Yellow",
+  "aff22371e329ac93": "Pink",
+  "5a8d088ca6f68a9f": "Orange",
+  "ba36a1c88f68aa34": "Purple",
+  "5f22a0a67f8f35ef": "Black",
+  "e9144274facd7c9f": "Custom",
+  "7f44e1533d7658ad": "Customize the background color of your sent message bubbles across themes.",
+  "8142687b79f073fc": "Reset message bubble color to default",
+  "7ab4f4d63e12f4c9": "Message bubble color",
+  "2850203b25cc2dd5": "user message bubble background custom accent color blue green yellow pink orange purple black",
+  "b14795bc88faff90": "Message bubble"
 }

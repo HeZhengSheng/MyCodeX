@@ -12780,5 +12780,19 @@
   "209a3122d8a44528": "Choose a reflection model",
   "79bd92ff33d24c2c": "Uses the backup model when available, then the primary model.",
   "b94336ce2907814d": "Learned working guidelines",
-  "55a4324ebe655e17": "Clear learned guidelines"
+  "55a4324ebe655e17": "Clear learned guidelines",
+  "2aa95091b5afaf72": "Domyślny",
+  "5d7d44f6dbf184de": "Niebieski",
+  "2bf409f75e82fa01": "Zielony",
+  "c42d5c4b87738576": "Żółty",
+  "aff22371e329ac93": "Różowy",
+  "5a8d088ca6f68a9f": "Pomarańczowy",
+  "ba36a1c88f68aa34": "Fioletowy",
+  "5f22a0a67f8f35ef": "Czarny",
+  "e9144274facd7c9f": "Własny",
+  "7f44e1533d7658ad": "Dostosuj kolor tła wysyłanych dymków wiadomości we wszystkich motywach.",
+  "8142687b79f073fc": "Przywróć domyślny kolor dymka wiadomości",
+  "7ab4f4d63e12f4c9": "Kolor dymka wiadomości",
+  "2850203b25cc2dd5": "użytkownik wiadomość dymek tło własny akcent kolor niebieski zielony żółty różowy pomarańczowy fioletowy czarny",
+  "b14795bc88faff90": "Dymek wiadomości"
 }

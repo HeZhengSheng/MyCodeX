@@ -281,6 +281,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-background: var(--background);
   --color-message: var(--message-surface);
   --color-message-foreground: var(--contrast-message-foreground);
+  --color-message-border: var(--message-border, transparent);
   --color-message-action: var(--message-action);
   --color-message-action-foreground: var(--message-action-foreground);
   --color-message-action-hover: var(--message-action-hover);
@@ -1147,6 +1148,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   /* One step past the accent, so a user turn stands off the near-white canvas. */
   --message-surface: color-mix(in srgb, var(--color-zinc-200) 55%, var(--color-zinc-100));
   --message-foreground: var(--foreground);
+  --message-border: transparent;
   --message-action: var(--primary);
   --message-action-foreground: var(--primary-foreground);
   --message-action-hover: color-mix(in srgb, var(--primary) 90%, var(--background));
@@ -1391,6 +1393,119 @@ html[data-theme-id]:not([data-theme-id=""]) {
   --terminal-selection-background: var(--app-theme-terminal-selection-background);
 }
 
+/* User message bubble color overrides (presets adapt per light/dark mode; custom reads inline vars). */
+:root[data-user-message-color="blue"] {
+  --user-message-surface: #e8f1ff;
+  --user-message-foreground: #132a4a;
+  --user-message-chip-ink: var(--context-chip-accent);
+
+  @variant dark {
+    --user-message-surface: #172540;
+    --user-message-foreground: #eef4ff;
+  }
+}
+
+:root[data-user-message-color="green"] {
+  --user-message-surface: #e6f6ec;
+  --user-message-foreground: #143322;
+  --user-message-chip-ink: var(--context-chip-accent);
+
+  @variant dark {
+    --user-message-surface: #152c1f;
+    --user-message-foreground: #ebfaef;
+  }
+}
+
+:root[data-user-message-color="yellow"] {
+  --user-message-surface: #fef6d8;
+  --user-message-foreground: #3b2f0b;
+  --user-message-chip-ink: var(--context-chip-accent);
+
+  @variant dark {
+    --user-message-surface: #2e2611;
+    --user-message-foreground: #fef9e7;
+  }
+}
+
+:root[data-user-message-color="pink"] {
+  --user-message-surface: #fce8f3;
+  --user-message-foreground: #4a1530;
+  --user-message-chip-ink: var(--context-chip-accent);
+
+  @variant dark {
+    --user-message-surface: #341827;
+    --user-message-foreground: #fdf0f7;
+  }
+}
+
+:root[data-user-message-color="orange"] {
+  --user-message-surface: #ffeedb;
+  --user-message-foreground: #43200a;
+  --user-message-chip-ink: var(--context-chip-accent);
+
+  @variant dark {
+    --user-message-surface: #341f12;
+    --user-message-foreground: #fff4eb;
+  }
+}
+
+:root[data-user-message-color="purple"] {
+  --user-message-surface: #f1ebfe;
+  --user-message-foreground: #2b174d;
+  --user-message-chip-ink: var(--context-chip-accent);
+
+  @variant dark {
+    --user-message-surface: #251c3a;
+    --user-message-foreground: #f6f2ff;
+  }
+}
+
+:root[data-user-message-color="black"] {
+  --user-message-surface: #18181b;
+  --user-message-foreground: #fafafa;
+  --user-message-chip-ink: var(--contrast-message-foreground);
+  --user-message-link-color: var(--contrast-message-foreground);
+
+  @variant dark {
+    --user-message-surface: #27272a;
+    --user-message-foreground: #f4f4f5;
+    --user-message-border: rgb(255 255 255 / 12%);
+    --user-message-chip-ink: var(--context-chip-accent);
+    --user-message-link-color: var(--info-foreground);
+  }
+}
+
+:root[data-user-message-color="custom"] {
+  --user-message-chip-ink: var(--context-chip-accent);
+  --user-message-link-color: var(--contrast-message-foreground);
+}
+
+:root[data-user-message-color="custom"][data-user-message-tone="dark"]:not(.dark) {
+  --user-message-chip-ink: var(--contrast-message-foreground);
+}
+
+:root[data-user-message-color="custom"][data-user-message-tone="light"] {
+  @variant dark {
+    --user-message-chip-ink: var(--contrast-message-foreground);
+  }
+}
+
+:root[data-user-message-color="custom"][data-user-message-edge="light"]:not(.dark) {
+  --user-message-border: rgb(0 0 0 / 10%);
+}
+
+:root[data-user-message-color="custom"][data-user-message-edge="dark"] {
+  @variant dark {
+    --user-message-border: rgb(255 255 255 / 14%);
+  }
+}
+
+:root[data-user-message-color]:not([data-user-message-color="default"]) {
+  --message-surface: var(--user-message-surface);
+  --message-foreground: var(--user-message-foreground);
+  --message-border: var(--user-message-border, transparent);
+}
+
 /* Theme-token dependency probes are restored synchronously, before paint. Keep
    transitions from observing the temporary sentinel color in between. */
 html[data-theme-token-probe],
@@ -1550,6 +1665,16 @@ html[data-theme-id="t3-chat"] {
       background-color: var(--message-surface);
       border-color: transparent;
       color: var(--contrast-message-foreground);
+    }
+  }
+}
+
+html[data-theme-id="t3-chat"][data-user-message-color]:not([data-user-message-color="default"]) {
+  @variant light {
+    & .chat-markdown:not(.user-message-markdown) :not(pre) > code {
+      background-color: var(--app-theme-message-surface);
+      border-color: transparent;
+      color: var(--app-theme-message-foreground);
     }
   }
 }
@@ -2077,6 +2202,11 @@ code {
 /* File links and context chips own their color and focus ring. */
 .chat-markdown a:not(.chat-markdown-file-link, :has([data-slot="context-chip-label"])) {
   color: var(--info-foreground);
+}
+
+.chat-markdown.user-message-markdown
+  a:not(.chat-markdown-file-link, :has([data-slot="context-chip-label"])) {
+  color: var(--user-message-link-color, var(--info-foreground));
 }
 
 .chat-markdown

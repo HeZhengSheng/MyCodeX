@@ -12708,5 +12708,19 @@
   "209a3122d8a44528": "Choose a reflection model",
   "79bd92ff33d24c2c": "Uses the backup model when available, then the primary model.",
   "b94336ce2907814d": "Learned working guidelines",
-  "55a4324ebe655e17": "Clear learned guidelines"
+  "55a4324ebe655e17": "Clear learned guidelines",
+  "2aa95091b5afaf72": "기본값",
+  "5d7d44f6dbf184de": "파란색",
+  "2bf409f75e82fa01": "초록색",
+  "c42d5c4b87738576": "노란색",
+  "aff22371e329ac93": "분홍색",
+  "5a8d088ca6f68a9f": "주황색",
+  "ba36a1c88f68aa34": "보라색",
+  "5f22a0a67f8f35ef": "검정색",
+  "e9144274facd7c9f": "사용자 지정",
+  "7f44e1533d7658ad": "모든 테마에서 보낸 메시지 말풍선 배경색을 사용자 지정합니다.",
+  "8142687b79f073fc": "메시지 말풍선 색상을 기본값으로 재설정",
+  "7ab4f4d63e12f4c9": "메시지 말풍선 색상",
+  "2850203b25cc2dd5": "사용자 메시지 말풍선 배경 사용자 지정 강조 색상 파랑 초록 노랑 분홍 주황 보라 검정",
+  "b14795bc88faff90": "메시지 말풍선"
 }

@@ -246,13 +246,15 @@ function ThemeColorPickerPanel({
   );
 }
 
-function ThemeColorPicker({
+export function ThemeColorPicker({
   label,
   value,
   onChange,
   onEditStart,
   onEditCancel,
   onInteract,
+  open,
+  onOpenChange,
 }: {
   label: string;
   value: string;
@@ -260,6 +262,8 @@ function ThemeColorPicker({
   onEditStart?: () => void;
   onEditCancel?: () => void;
   onInteract?: () => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   const gt = useGT();
   const [committer] = useState(createFrameCommitter);
@@ -271,18 +275,21 @@ function ThemeColorPicker({
   useEffect(() => committer.flush, [committer]);
   return (
     <Popover
-      onOpenChange={(open, eventDetails) => {
+      open={open}
+      onOpenChange={(nextOpen, eventDetails) => {
         // Base UI's dismiss skips composing keys but not a bare keyCode 229 from an IME.
         if (
-          !open &&
+          !nextOpen &&
           eventDetails.reason === "escape-key" &&
           eventDetails.event instanceof KeyboardEvent &&
           eventDetails.event.keyCode === 229
         ) {
           return eventDetails.cancel();
         }
-        cancelledRef.current = !open && eventDetails.reason === "escape-key";
-        if (open) {
+        cancelledRef.current =
+          !nextOpen && eventDetails.reason === "escape-key" && Boolean(onEditCancel);
+        onOpenChange?.(nextOpen);
+        if (nextOpen) {
           onEditStart?.();
           return;
         }

@@ -40,7 +40,8 @@ const contextChipVariants = cva(
       },
       shape: {
         inline: "",
-        bubble: "w-64 gap-2 rounded-2xl bg-message px-3 py-2 text-sm text-message-foreground",
+        bubble:
+          "w-64 gap-2 rounded-2xl bg-message px-3 py-2 text-sm text-message-foreground ring-1 ring-inset ring-message-border [--context-chip-message-ink:var(--user-message-chip-ink,var(--context-chip-message))]",
       },
       state: {
         unresolved: "data-[state=unresolved]:[--context-chip-accent:currentColor]",

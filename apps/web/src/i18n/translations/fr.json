@@ -12772,5 +12772,19 @@
   "209a3122d8a44528": "Choose a reflection model",
   "79bd92ff33d24c2c": "Uses the backup model when available, then the primary model.",
   "b94336ce2907814d": "Learned working guidelines",
-  "55a4324ebe655e17": "Clear learned guidelines"
+  "55a4324ebe655e17": "Clear learned guidelines",
+  "2aa95091b5afaf72": "Par défaut",
+  "5d7d44f6dbf184de": "Bleu",
+  "2bf409f75e82fa01": "Vert",
+  "c42d5c4b87738576": "Jaune",
+  "aff22371e329ac93": "Rose",
+  "5a8d088ca6f68a9f": "Orange",
+  "ba36a1c88f68aa34": "Violet",
+  "5f22a0a67f8f35ef": "Noir",
+  "e9144274facd7c9f": "Personnalisé",
+  "7f44e1533d7658ad": "Personnalisez la couleur d'arrière-plan de vos bulles de message dans tous les thèmes.",
+  "8142687b79f073fc": "Réinitialiser la couleur de la bulle de message par défaut",
+  "7ab4f4d63e12f4c9": "Couleur de la bulle de message",
+  "2850203b25cc2dd5": "utilisateur message bulle fond personnalisé accent couleur bleu vert jaune rose orange violet noir",
+  "b14795bc88faff90": "Bulle de message"
 }

@@ -286,6 +286,26 @@ export type HtmlPreviewWidth = typeof HtmlPreviewWidth.Type;
 export const EffortDisplay = Schema.Literals(["label", "bars"]);
 export type EffortDisplay = typeof EffortDisplay.Type;
 
+const USER_MESSAGE_COLOR_PRESETS = [
+  "default",
+  "blue",
+  "green",
+  "yellow",
+  "pink",
+  "orange",
+  "purple",
+  "black",
+  "custom",
+] as const;
+
+/** User message bubble background preset or "custom" (which reads `userMessageCustomColor`). */
+export const UserMessageColorPreset = Schema.Literals(USER_MESSAGE_COLOR_PRESETS);
+export type UserMessageColorPreset = typeof UserMessageColorPreset.Type;
+const DEFAULT_USER_MESSAGE_COLOR_PRESET: UserMessageColorPreset = "default";
+
+const UserMessageCustomColor = Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/));
+export const DEFAULT_USER_MESSAGE_CUSTOM_COLOR = "#3b82f6";
+
 export const ToolCallVisibility = Schema.Literals(["showAll", "hideSuccessful", "hideAll", "zen"]);
 export type ToolCallVisibility = typeof ToolCallVisibility.Type;
 
@@ -325,6 +345,13 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("chat" as const)),
   ),
   effortDisplay: EffortDisplay.pipe(Schema.withDecodingDefault(Effect.succeed("label" as const))),
+  userMessageColor: UserMessageColorPreset.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_USER_MESSAGE_COLOR_PRESET)),
+  ),
+  // Kept when switched away from "custom" so switching back restores it.
+  userMessageCustomColor: UserMessageCustomColor.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_USER_MESSAGE_CUSTOM_COLOR)),
+  ),
   loadBalancingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   loadBalancingWeights: LoadBalancingWeights.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   appearanceContrast: AppearanceContrast.pipe(
@@ -2003,6 +2030,8 @@ export const ClientSettingsPatch = Schema.Struct({
   chatWidth: Schema.optionalKey(ChatWidth),
   htmlPreviewWidth: Schema.optionalKey(HtmlPreviewWidth),
   effortDisplay: Schema.optionalKey(EffortDisplay),
+  userMessageColor: Schema.optionalKey(UserMessageColorPreset),
+  userMessageCustomColor: Schema.optionalKey(UserMessageCustomColor),
   loadBalancingEnabled: Schema.optionalKey(Schema.Boolean),
   loadBalancingWeights: Schema.optionalKey(LoadBalancingWeights),
   appearanceContrast: Schema.optionalKey(AppearanceContrast),

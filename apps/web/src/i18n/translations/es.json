@@ -12767,5 +12767,19 @@
   "209a3122d8a44528": "Choose a reflection model",
   "79bd92ff33d24c2c": "Uses the backup model when available, then the primary model.",
   "b94336ce2907814d": "Learned working guidelines",
-  "55a4324ebe655e17": "Clear learned guidelines"
+  "55a4324ebe655e17": "Clear learned guidelines",
+  "2aa95091b5afaf72": "Predeterminado",
+  "5d7d44f6dbf184de": "Azul",
+  "2bf409f75e82fa01": "Verde",
+  "c42d5c4b87738576": "Amarillo",
+  "aff22371e329ac93": "Rosa",
+  "5a8d088ca6f68a9f": "Naranja",
+  "ba36a1c88f68aa34": "Morado",
+  "5f22a0a67f8f35ef": "Negro",
+  "e9144274facd7c9f": "Personalizado",
+  "7f44e1533d7658ad": "Personaliza el color de fondo de las burbujas de tus mensajes en todos los temas.",
+  "8142687b79f073fc": "Restablecer el color de la burbuja de mensaje al predeterminado",
+  "7ab4f4d63e12f4c9": "Color de burbuja de mensaje",
+  "2850203b25cc2dd5": "usuario mensaje burbuja fondo personalizado acento color azul verde amarillo rosa naranja morado negro",
+  "b14795bc88faff90": "Burbuja de mensaje"
 }

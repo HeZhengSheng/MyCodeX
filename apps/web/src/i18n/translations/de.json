@@ -12771,5 +12771,19 @@
   "209a3122d8a44528": "Choose a reflection model",
   "79bd92ff33d24c2c": "Uses the backup model when available, then the primary model.",
   "b94336ce2907814d": "Learned working guidelines",
-  "55a4324ebe655e17": "Clear learned guidelines"
+  "55a4324ebe655e17": "Clear learned guidelines",
+  "2aa95091b5afaf72": "Standard",
+  "5d7d44f6dbf184de": "Blau",
+  "2bf409f75e82fa01": "Grün",
+  "c42d5c4b87738576": "Gelb",
+  "aff22371e329ac93": "Rosa",
+  "5a8d088ca6f68a9f": "Orange",
+  "ba36a1c88f68aa34": "Lila",
+  "5f22a0a67f8f35ef": "Schwarz",
+  "e9144274facd7c9f": "Benutzerdefiniert",
+  "7f44e1533d7658ad": "Passe die Hintergrundfarbe deiner gesendeten Nachrichtenblasen themenübergreifend an.",
+  "8142687b79f073fc": "Farbe der Nachrichtenblase auf Standard zurücksetzen",
+  "7ab4f4d63e12f4c9": "Farbe der Nachrichtenblase",
+  "2850203b25cc2dd5": "benutzer nachricht blase hintergrund benutzerdefiniert akzent farbe blau grün gelb rosa orange lila schwarz",
+  "b14795bc88faff90": "Nachrichtenblase"
 }
