@@ -15,6 +15,10 @@ function updateAnimation(animation: ObservedAnimation) {
     "--visible-animation-will-change",
     running ? "transform" : "auto",
   );
+  animation.element.style.setProperty(
+    "--visible-animation-rotate-will-change",
+    running ? "rotate" : "auto",
+  );
 }
 
 function updateAnimations() {
@@ -25,6 +29,7 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
   if (element === null) return;
   element.style.setProperty("--visible-animation-state", "paused");
   element.style.setProperty("--visible-animation-will-change", "auto");
+  element.style.setProperty("--visible-animation-rotate-will-change", "auto");
   if (typeof IntersectionObserver === "undefined") return;
 
   if (observer === null) {
@@ -52,6 +57,7 @@ export function observeVisibleAnimation(element: HTMLElement | SVGElement | null
     observer?.unobserve(element);
     element.style.setProperty("--visible-animation-state", "paused");
     element.style.setProperty("--visible-animation-will-change", "auto");
+    element.style.setProperty("--visible-animation-rotate-will-change", "auto");
     if (animations.size === 0) {
       observer?.disconnect();
       observer = null;

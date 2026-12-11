@@ -35,6 +35,9 @@ vi.mock("../../env", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../env")>()),
   isElectron: true,
 }));
+vi.mock("../ProviderUpdatesAction", () => ({
+  useCheckProviderUpdates: () => async () => {},
+}));
 vi.mock("./useUpdateEverything", () => ({
   useUpdateEverything: () => ({
     hasUpdates: mocks.hasUpdates,
@@ -91,6 +94,30 @@ function publish(update: DesktopUpdateState | null) {
 }
 
 const releaseNotes = () => document.querySelector('[aria-label="Update release notes"]');
+
+it("finishes one centered turn when the update check returns immediately", async () => {
+  setup({ ...nightlyUpdate([]), status: "idle", availableVersion: null });
+  const checkForUpdate = vi.fn().mockResolvedValue({ checked: true });
+  vi.stubGlobal("desktopBridge", { ...window.desktopBridge, checkForUpdate });
+  try {
+    await using screen = await render(<SidebarUpdatePill />);
+    const button = screen.container.querySelector("button")!;
+    const box = button.getBoundingClientRect();
+    const finished = new Promise<AnimationEvent>((resolve) => {
+      button.addEventListener("animationiteration", resolve, { once: true });
+    });
+    await page.elementLocator(button).click();
+    expect(checkForUpdate).toHaveBeenCalledOnce();
+    const art = button.querySelector("g")!;
+    const center = new DOMPoint(12, 12).matrixTransform(art.getScreenCTM()!);
+    expect(center.x).toBeCloseTo(box.x + box.width / 2);
+    expect(center.y).toBeCloseTo(box.y + box.height / 2);
+    expect((await finished).elapsedTime).toBeCloseTo(1);
+    await vi.waitFor(() => expect(button.getAnimations({ subtree: true })).toHaveLength(0));
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 describe("SidebarUpdatePill release notes", () => {
   it("closes when the release notes stop applying", async () => {
