@@ -8,7 +8,6 @@ import { OrchestrationProjectShell } from "./orchestrationProject.ts";
 import {
   ProjectFaviconPath,
   ReceivedProjectIcon,
-  StoredProjectIcon,
   ProjectReadFileError,
   ProjectReadFileInput,
   ProjectReadFileResult,
@@ -163,7 +162,6 @@ describe("shared project payloads", () => {
     const update = decodeProjectUpdatePayload({
       autoPull: false,
       defaultModelSelection: null,
-      faviconPath: null,
     });
     const envelope = { commandId: "command", projectId: "project" };
     expect(decodeProjectMutation({ type: "project.create", ...envelope, ...create })).toEqual({
@@ -178,7 +176,6 @@ describe("shared project payloads", () => {
       ...envelope,
       autoPull: false,
       defaultModelSelection: null,
-      faviconPath: null,
     });
     expect(Object.hasOwn(create, "scripts")).toBe(false);
     expect(Object.hasOwn(update, "title")).toBe(false);
@@ -201,11 +198,10 @@ effectIt.effect("project favicon paths accept only supported image files", () =>
   }),
 );
 
-const decodeStoredIcon = Schema.decodeUnknownEffect(StoredProjectIcon);
 const decodeReceivedIcon = Schema.decodeUnknownEffect(ReceivedProjectIcon);
 const decodeProjectShell = Schema.decodeUnknownEffect(OrchestrationProjectShell);
 
-effectIt.effect("reads monograms stored in the pre-v2 fallback shape", () =>
+effectIt.effect("reads monograms from legacy project snapshots", () =>
   Effect.gen(function* () {
     const monogram = { kind: "monogram", text: "T3", color: "violet" } as const;
     const fallback = { kind: "lucide", name: "folder-code", color: "violet" } as const;
@@ -213,7 +209,6 @@ effectIt.effect("reads monograms stored in the pre-v2 fallback shape", () =>
       { ...fallback, monogramText: "T3" },
       { ...fallback, monogram: "T3" },
     ]) {
-      assert.deepEqual(yield* decodeStoredIcon(legacy), monogram);
       assert.deepEqual(yield* decodeReceivedIcon(legacy), monogram);
     }
   }),

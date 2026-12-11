@@ -9,7 +9,10 @@ import {
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { PROJECT_FAVICON_EXTENSIONS, isProjectFaviconPath } from "@t3tools/shared/projectFavicon";
+import {
+  WORKSPACE_IMAGE_SEARCH_EXTENSIONS,
+  isWorkspaceImageSearchPath,
+} from "@t3tools/shared/mediaPreview";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { ChildProcessSpawner } from "effect/process";
@@ -62,7 +65,7 @@ it.live("image searches match the image subset of a file search without fetching
     yield* fileSystem.writeFileString(path.join(cwd, ".git/info/exclude"), "hidden/\n");
     yield* writeFiles(cwd, [
       ...Array.from({ length: 220 }, (_, index) => `assets/source-${index}.ts`),
-      ...PROJECT_FAVICON_EXTENSIONS.flatMap((extension) => [
+      ...WORKSPACE_IMAGE_SEARCH_EXTENSIONS.flatMap((extension) => [
         `assets/logo${extension}`,
         `other/logo${extension.toUpperCase()}`,
       ]),
@@ -106,7 +109,7 @@ it.live("image searches match the image subset of a file search without fetching
       "hidden/",
     ]) {
       const ordinary = yield* searchIndex.search(query, 1000, "file");
-      const expected = ordinary.entries.filter((entry) => isProjectFaviconPath(entry.path));
+      const expected = ordinary.entries.filter((entry) => isWorkspaceImageSearchPath(entry.path));
       for (const limit of [1, 200]) {
         const images = yield* searchIndex.search(query, limit, "directory", true);
         expect(images, `query=${query} limit=${limit}`).toEqual({

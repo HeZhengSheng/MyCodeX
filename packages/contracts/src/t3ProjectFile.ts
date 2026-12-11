@@ -82,15 +82,6 @@ export const T3ProjectFile = Schema.Struct({
       description: `URL of the JSON Schema for this file, typically "${T3_PROJECT_FILE_SCHEMA_URL}".`,
     }),
   ),
-  iconPath: Schema.optionalKey(
-    trimmedNonEmpty(
-      {
-        description:
-          'Workspace-relative path to the project icon (e.g. "assets/logo.svg"). Checked before MX Code\'s built-in icon locations.',
-      },
-      T3_PROJECT_FILE_PATH_MAX_LENGTH,
-    ),
-  ),
   defaultThreadEnvMode: Schema.optionalKey(
     ThreadEnvMode.annotate({
       description:

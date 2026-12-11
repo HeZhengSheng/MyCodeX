@@ -58,7 +58,7 @@ export const AssetResource = Schema.Union([
   }),
   Schema.TaggedStruct("project-favicon", {
     cwd: TrimmedNonEmptyString.check(Schema.isMaxLength(ASSET_PATH_MAX_LENGTH)),
-    // Cache-key hint only; the project projection supplies the authoritative path.
+    // Legacy project icon requests from older clients.
     path: Schema.optional(ProjectFaviconPath),
   }),
   Schema.TaggedStruct("native-app-icon", {
@@ -273,41 +273,6 @@ export class AssetAttachmentNotFoundError extends Schema.TaggedError<AssetAttach
   }
 }
 
-export class AssetProjectFaviconResolutionError extends Schema.TaggedError<AssetProjectFaviconResolutionError>()(
-  "AssetProjectFaviconResolutionError",
-  {
-    resource: AssetResource,
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return "Failed to resolve project favicon.";
-  }
-}
-
-export class AssetProjectFaviconInspectionError extends Schema.TaggedError<AssetProjectFaviconInspectionError>()(
-  "AssetProjectFaviconInspectionError",
-  {
-    resource: AssetResource,
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return "Failed to inspect the project favicon.";
-  }
-}
-
-export class AssetProjectFaviconNotFoundError extends Schema.TaggedError<AssetProjectFaviconNotFoundError>()(
-  "AssetProjectFaviconNotFoundError",
-  {
-    resource: AssetResource,
-  },
-) {
-  override get message(): string {
-    return "Project favicon was not found.";
-  }
-}
-
 export class AssetSigningKeyLoadError extends Schema.TaggedError<AssetSigningKeyLoadError>()(
   "AssetSigningKeyLoadError",
   {
@@ -340,9 +305,6 @@ export const AssetAccessError = Schema.Union([
   AssetWorkspaceAssetNotFoundError,
   AssetWorkspaceResolutionError,
   AssetAttachmentNotFoundError,
-  AssetProjectFaviconResolutionError,
-  AssetProjectFaviconInspectionError,
-  AssetProjectFaviconNotFoundError,
   AssetSourceControlMediaUrlValidationError,
   AssetSigningKeyLoadError,
 ]);

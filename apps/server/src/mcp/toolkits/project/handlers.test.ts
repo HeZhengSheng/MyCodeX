@@ -1640,7 +1640,7 @@ it.effect("reading a project shows the default model and actions saved in Settin
 it.effect("a project update or create that is refused tells the agent why", () =>
   Effect.gen(function* () {
     const harness = clientLaunchHarness({ runtimeModeCeiling: "full-access", launched: [] });
-    const detail = "Project monograms must contain at most two characters.";
+    const detail = "The destination workspace is already registered.";
     const dependencies = Layer.merge(
       harness.dependencies,
       Layer.mock(Project.ProjectService)({
@@ -1657,7 +1657,7 @@ it.effect("a project update or create that is refused tells the agent why", () =
     const refused = yield* toolkit
       .handle("t3_project_update", {
         projectId: harness.projectId,
-        projectIcon: { kind: "monogram", text: "ABC", color: "blue" },
+        workspaceRoot: "/projects/registered",
       })
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
 

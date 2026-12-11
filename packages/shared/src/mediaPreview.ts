@@ -19,7 +19,7 @@ export function fileIconPathForMimeType(path: string, mimeType?: string): string
   return extension ? `file.${extension}` : path;
 }
 
-export const WORKSPACE_IMAGE_PREVIEW_EXTENSIONS = [
+const WORKSPACE_IMAGE_PREVIEW_EXTENSIONS = [
   ".avif",
   ".bmp",
   ".gif",
@@ -34,6 +34,13 @@ export const WORKSPACE_IMAGE_PREVIEW_EXTENSIONS = [
   ".tiff",
   ".webp",
 ] as const;
+
+export const WORKSPACE_IMAGE_SEARCH_EXTENSIONS = [...WORKSPACE_IMAGE_PREVIEW_EXTENSIONS, ".icns"];
+
+export function isWorkspaceImageSearchPath(path: string): boolean {
+  const literalPath = path.toLowerCase();
+  return WORKSPACE_IMAGE_SEARCH_EXTENSIONS.some((extension) => literalPath.endsWith(extension));
+}
 
 const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
   [".avif", "image/avif"],

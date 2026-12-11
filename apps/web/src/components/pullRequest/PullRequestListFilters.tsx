@@ -29,7 +29,8 @@ import { type ElementType, useState } from "react";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 import { useDebouncedValue } from "~/state/queries";
 import { type EnvironmentQueryTarget, usePullRequestFilterOptions } from "~/state/pullRequests";
-import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
+import { ProjectFolderIcon } from "../ProjectFolderIcon";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Button } from "../ui/button";
 
@@ -69,7 +70,7 @@ export interface PullRequestFilterOption<Value extends string> {
   readonly value: Value;
   readonly label: string;
   readonly Icon: ElementType<{ className?: string }>;
-  readonly project?: ProjectFaviconProject;
+  readonly project?: Pick<EnvironmentProject, "environmentId" | "workspaceRoot" | "title">;
   readonly unavailable?: string | undefined;
 }
 
@@ -79,7 +80,7 @@ export function PullRequestFilterOptionIcon<Value extends string>({
   option: PullRequestFilterOption<Value>;
 }) {
   return option.project ? (
-    <ProjectFavicon project={option.project} className="size-3.5" />
+    <ProjectFolderIcon className="size-3.5" />
   ) : (
     <option.Icon aria-hidden className="size-3.5" />
   );
@@ -567,7 +568,11 @@ export function PullRequestFiltersMenu({
   server: EnvironmentId | undefined;
   serverOptions: ReadonlyArray<PullRequestFilterOption<string>>;
   onServer: (server: EnvironmentId | undefined) => void;
-  projects: ReadonlyArray<ProjectFaviconProject & { readonly id: ProjectId }>;
+  projects: ReadonlyArray<
+    Pick<EnvironmentProject, "environmentId" | "workspaceRoot" | "title"> & {
+      readonly id: ProjectId;
+    }
+  >;
   projectId: ProjectId | undefined;
   projectEnvironmentId: EnvironmentId | undefined;
   unavailable: ReadonlyMap<string, string>;

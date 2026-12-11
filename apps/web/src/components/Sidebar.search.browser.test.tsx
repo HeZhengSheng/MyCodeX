@@ -37,7 +37,6 @@ it("keeps the search query and results after opening a result", async () => {
   using _environment = installFakeEnvironment([first, second]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
-    boringSidebarEnabled: true,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   using _auth = vi

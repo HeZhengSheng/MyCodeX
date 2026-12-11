@@ -3,7 +3,6 @@ import {
   type EventId,
   MAX_SCRIPT_ID_LENGTH,
   type ModelSelection,
-  type ProjectIconOverride,
   ProjectId,
   type ProjectScript,
   type ProjectTrackedFolder,
@@ -36,8 +35,6 @@ export interface ProjectMetaUpdateCommand {
   readonly defaultModelSelection?: ModelSelection | null;
   readonly defaultThreadEnvMode?: ThreadEnvMode | null;
   readonly autoPull?: boolean;
-  readonly faviconPath?: string | null;
-  readonly projectIcon?: ProjectIconOverride | null;
   readonly scripts?: ReadonlyArray<ProjectScript>;
   readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
   readonly pinned?: boolean;
@@ -106,7 +103,6 @@ export interface ProjectCommandState {
   readonly workspaceOwner: ProjectRow | undefined;
 }
 
-const monogramSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const isScriptRunCommand = Schema.is(SCRIPT_RUN_COMMAND_PATTERN);
 
 /** Read state and commit the planned event under the project lock. */
@@ -163,8 +159,6 @@ export function planProjectCommand(input: {
           title: command.title,
           workspaceRoot: command.workspaceRoot,
           defaultModelSelection: null,
-          faviconPath: null,
-          projectIcon: null,
           scripts: command.scripts ?? [],
           ...(command.trackedFolders === undefined || command.trackedFolders.length === 0
             ? {}
@@ -178,12 +172,6 @@ export function planProjectCommand(input: {
     case "project.meta.update": {
       const project = activeProject;
       if (project === undefined) return missingProject();
-      if (
-        command.projectIcon?.kind === "monogram" &&
-        Array.from(monogramSegmenter.segment(command.projectIcon.text)).length > 2
-      ) {
-        return invariant("Project monograms must contain at most two characters.");
-      }
       if (command.scripts !== undefined) {
         // Allow editing or removing persisted invalid script ids, while rejecting new invalid ids.
         const existingIds = new Set(project.scripts.map((script) => script.id));
@@ -213,8 +201,6 @@ export function planProjectCommand(input: {
             ? {}
             : { defaultThreadEnvMode: command.defaultThreadEnvMode }),
           ...(command.autoPull === undefined ? {} : { autoPull: command.autoPull }),
-          ...(command.faviconPath === undefined ? {} : { faviconPath: command.faviconPath }),
-          ...(command.projectIcon === undefined ? {} : { projectIcon: command.projectIcon }),
           ...(command.scripts === undefined ? {} : { scripts: command.scripts }),
           ...(command.trackedFolders === undefined
             ? {}

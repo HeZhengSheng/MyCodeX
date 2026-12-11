@@ -1,5 +1,4 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { useComposerMenuState } from "../chat/useComposerMenuState";
 import { m as resolveMessage } from "../../i18n/messages";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
@@ -16,7 +15,7 @@ import {
 } from "../../hooks/useProjectGroupUpdate";
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
 import { InfoIcon, Trash2Icon } from "lucide-react";
-import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -30,11 +29,9 @@ import {
   type SidebarProjectGroupMember,
   type SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
-import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
+import { useEnvironments } from "../../state/environments";
 import { useThreadShells, waitForProjectRemoval } from "../../state/entities";
-import { refreshProjectFaviconUrl } from "../../state/assets";
 import { projectEnvironment } from "../../state/projects";
-import { ProjectFavicon } from "../ProjectFavicon";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -47,17 +44,11 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
-import {
-  canPickExternalProjectFavicon,
-  ProjectFaviconPickerDialog,
-} from "./ProjectFaviconPickerDialog";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ProjectRepositoriesSettings } from "./ProjectRepositoriesSettings";
 import { ProjectWorktreeLayoutSettings } from "./ProjectWorktreeLayoutSettings";
 import {
-  defaultProjectIcon,
-  hasDefaultProjectIcon,
   projectGroupTitleNeedsUpdate,
   SCRATCH_PROJECT_TITLE,
   scopeProjectSettingsGroup,
@@ -66,12 +57,6 @@ import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import { readUnloadedThreadCount } from "../../state/olderSettledShelf";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-
-const ProjectIconPickerDialog = lazy(() =>
-  import("./ProjectIconPickerDialog").then((module) => ({
-    default: module.ProjectIconPickerDialog,
-  })),
-);
 
 function isGroupingSelection(value: unknown): value is SidebarProjectGroupingMode | "inherit" {
   return (
@@ -272,7 +257,6 @@ function ProjectDetail({
 }) {
   const gt = useGT();
   const navigate = useNavigate({ from: "/settings" });
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
   const environmentById = new Map(
     environments.map((environment) => [environment.environmentId, environment]),
@@ -281,27 +265,11 @@ function ProjectDetail({
   const canEditGroup = group.memberProjects.every((member) =>
     editableIds.has(member.environmentId),
   );
-  const filePickerProject =
-    group.memberProjects.find(
-      (member) => environmentById.get(member.environmentId)?.serverConfig != null,
-    ) ?? group.memberProjects[0]!;
   const threads = useThreadShells();
   const deleteProject = useOrchestrationCommand(projectEnvironment.delete, {
     reportFailure: false,
   });
   const projectNameEditedRef = useRef(false);
-
-  const faviconPath = group.faviconPath ?? null;
-  const projectIcon = group.projectIcon ?? null;
-  const pickProjectFavicon =
-    typeof window !== "undefined" &&
-    group.memberProjects.every(
-      (member) =>
-        member.environmentId === primaryEnvironmentId &&
-        canPickExternalProjectFavicon(member.workspaceRoot, navigator.platform),
-    )
-      ? window.desktopBridge?.pickProjectFavicon
-      : undefined;
 
   const { updateProjectGroup, canOrganizeProjectGroup } = useProjectGroupUpdate();
   const updateAllMembers = (
@@ -327,28 +295,6 @@ function ProjectDetail({
     }
     if (!projectGroupTitleNeedsUpdate(group.memberProjects, title, wasEdited)) return;
     await updateAllMembers({ title }, gt("Failed to rename project"));
-  };
-
-  const [faviconPickerOpen, setFaviconPickerOpen] = useComposerMenuState(!canEditGroup);
-  const [iconPickerOpen, setIconPickerOpen] = useComposerMenuState(!canEditGroup);
-  const [isSavingFavicon, setIsSavingFavicon] = useState(false);
-  const savingFaviconRef = useRef(false);
-  const setProjectIcon = async (input: Parameters<typeof updateAllMembers>[0]) => {
-    if (savingFaviconRef.current) return;
-    savingFaviconRef.current = true;
-    setIsSavingFavicon(true);
-    await updateAllMembers(input, gt("Failed to update project icon"));
-    for (const member of group.memberProjects) {
-      const update = typeof input === "function" ? input(member) : input;
-      if (update.faviconPath === undefined || update.projectIcon) continue;
-      refreshProjectFaviconUrl({
-        environmentId: member.environmentId,
-        cwd: member.workspaceRoot,
-        faviconPath: update.faviconPath,
-      });
-    }
-    savingFaviconRef.current = false;
-    setIsSavingFavicon(false);
   };
 
   const hasMultipleCheckouts = group.memberProjects.length > 1;
@@ -596,52 +542,6 @@ function ProjectDetail({
               />
             }
           />
-          <SettingsRow
-            title={gt("Project icon")}
-            description={
-              projectIcon?.kind === "lucide"
-                ? `${projectIcon.name} · ${projectIcon.color}`
-                : projectIcon?.kind === "monogram"
-                  ? `${projectIcon.text} · ${projectIcon.color}`
-                  : projectIcon?.kind === "emoji"
-                    ? projectIcon.emoji
-                    : (faviconPath ?? gt("Automatic"))
-            }
-            resetAction={
-              group.memberProjects.some((member) => !hasDefaultProjectIcon(member)) ? (
-                <SettingResetButton
-                  ariaLabel={gt("Reset project icon to default")}
-                  disabled={isSavingFavicon || !canEditGroup}
-                  onClick={() => void setProjectIcon(defaultProjectIcon)}
-                />
-              ) : null
-            }
-            control={
-              <div className="flex items-center gap-2">
-                <ProjectFavicon project={group} className="size-6" />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  type="button"
-                  aria-label={gt("Choose a project icon")}
-                  disabled={isSavingFavicon || !canEditGroup}
-                  onClick={() => setIconPickerOpen(true)}
-                >
-                  <T>Choose icon</T>
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  type="button"
-                  aria-label={gt("Choose a project icon file")}
-                  disabled={isSavingFavicon || !canEditGroup}
-                  onClick={() => setFaviconPickerOpen(true)}
-                >
-                  <T>Choose file</T>
-                </Button>
-              </div>
-            }
-          />
           {canOrganize ? (
             <>
               <SettingsRow
@@ -735,30 +635,6 @@ function ProjectDetail({
           />
         </SettingsSection>
       </SettingsPageContainer>
-
-      <ProjectFaviconPickerDialog
-        key={`${filePickerProject.environmentId}:${filePickerProject.workspaceRoot}:${faviconPickerOpen}`}
-        cwd={filePickerProject.workspaceRoot}
-        environmentId={filePickerProject.environmentId}
-        onOpenChange={setFaviconPickerOpen}
-        {...(pickProjectFavicon
-          ? { onPickExternal: () => pickProjectFavicon(filePickerProject.workspaceRoot) }
-          : {})}
-        onSelect={(path) => void setProjectIcon({ faviconPath: path, projectIcon: null })}
-        open={faviconPickerOpen && canEditGroup}
-        projectName={group.displayName}
-      />
-      {iconPickerOpen && canEditGroup ? (
-        <Suspense fallback={null}>
-          <ProjectIconPickerDialog
-            current={projectIcon}
-            projectName={group.title}
-            open
-            onOpenChange={setIconPickerOpen}
-            onSelect={(icon) => void setProjectIcon({ faviconPath: null, projectIcon: icon })}
-          />
-        </Suspense>
-      ) : null}
     </>
   );
 }

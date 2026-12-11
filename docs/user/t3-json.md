@@ -18,7 +18,6 @@ Add `"$schema": "https://t3.codes/schema/t3.json"` for editor autocomplete and v
 ```json
 {
   "$schema": "https://t3.codes/schema/t3.json",
-  "iconPath": "assets/logo.svg",
   "defaultThreadEnvMode": "worktree",
   "worktreeSubmodules": "top-level",
   "worktreeSparsePatternsPath": ".t3/sparse-checkout",
@@ -53,7 +52,6 @@ Add `"$schema": "https://t3.codes/schema/t3.json"` for editor autocomplete and v
 
 | Field                        | Values / Description                                                                                                                                                                          |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `iconPath`                   | Workspace-relative path to a project icon (checked before auto-detected icons).                                                                                                               |
 | `defaultThreadEnvMode`       | `"local"` or `"worktree"` — default workspace mode for new threads.                                                                                                                           |
 | `worktreeSubmodules`         | `"recursive"` (default), `"top-level"`, or `"none"`.                                                                                                                                          |
 | `worktreeSparsePatternsPath` | Repo-relative path to a Git sparse-checkout pattern file (non-cone syntax; Git 2.35+).                                                                                                        |

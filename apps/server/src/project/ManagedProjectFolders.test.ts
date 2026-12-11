@@ -33,7 +33,6 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
-import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
@@ -46,15 +45,9 @@ const layerGitWorkflow = (vcsProcess?: Layer.Layer<VcsProcess.VcsProcess>) =>
 
 const layerEnrichment = ProjectEnrichmentService.layer.pipe(
   Layer.provide(
-    Layer.mergeAll(
-      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
-        resolve: () => Effect.succeed(null),
-      }),
-      Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
-        invalidate: () => Effect.void,
-        resolvePath: () => Effect.succeed(null),
-      }),
-    ),
+    Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+      resolve: () => Effect.succeed(null),
+    }),
   ),
 );
 
@@ -238,11 +231,6 @@ it.effect("creates one Scratch project, even for concurrent first requests", () 
       const scratchProjects = snapshot.projects.filter((project) => project.workspaceRoot === root);
       assert.lengthOf(scratchProjects, 1);
       assert.equal(scratchProjects[0]?.title, "No project");
-      assert.deepEqual(scratchProjects[0]?.projectIcon, {
-        kind: "lucide",
-        name: "message-square-dashed",
-        color: "gray",
-      });
     }),
   ),
 );

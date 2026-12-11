@@ -6,7 +6,7 @@ import { parseT3ProjectFile, T3ProjectFileFromJson } from "./t3ProjectFile.ts";
 const decodeJson = Schema.decodeUnknownSync(T3ProjectFileFromJson);
 
 describe("T3ProjectFileFromJson", () => {
-  it("decodes lenient JSONC with comments and trailing commas", () => {
+  it("decodes JSONC with comments and trailing commas and ignores legacy icons", () => {
     const decoded = decodeJson(`{
       // team scripts
       "iconPath": "assets/logo.svg",
@@ -15,7 +15,7 @@ describe("T3ProjectFileFromJson", () => {
       ],
     }`);
 
-    expect(decoded.iconPath).toBe("assets/logo.svg");
+    expect(decoded).not.toHaveProperty("iconPath");
     expect(decoded.scripts?.[0]).toEqual({ name: "Dev", command: "pnpm dev", stopOnSettle: true });
   });
 });

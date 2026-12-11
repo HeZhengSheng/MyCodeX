@@ -34,7 +34,10 @@ import type {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import { PROJECT_FAVICON_EXTENSIONS, isProjectFaviconPath } from "@t3tools/shared/projectFavicon";
+import {
+  WORKSPACE_IMAGE_SEARCH_EXTENSIONS,
+  isWorkspaceImageSearchPath,
+} from "@t3tools/shared/mediaPreview";
 import { scoreSubsequenceMatch } from "@t3tools/shared/searchRanking";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -45,7 +48,7 @@ const requireForFff = NodeModule.createRequire(import.meta.url);
 const { FileFinder } = requireForFff("@ff-labs/fff-node") as typeof import("@ff-labs/fff-node");
 
 // A glob intersects existing extension constraints; fff ORs bare `*.ext` constraints together.
-const IMAGE_SEARCH_CONSTRAINT = `**/*.{${PROJECT_FAVICON_EXTENSIONS.map((extension) =>
+const IMAGE_SEARCH_CONSTRAINT = `**/*.{${WORKSPACE_IMAGE_SEARCH_EXTENSIONS.map((extension) =>
   extension.slice(1).replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`),
 ).join(",")}}`;
 
@@ -210,7 +213,7 @@ function mapFileSearchResult(
 ): ProjectSearchEntriesResult {
   const entries = result.items.flatMap((item) => {
     const entry = toFileEntry(item, hostIsWindows);
-    return entry && (!imageOnly || isProjectFaviconPath(entry.path)) ? [entry] : [];
+    return entry && (!imageOnly || isWorkspaceImageSearchPath(entry.path)) ? [entry] : [];
   });
   return {
     entries: entries.slice(0, limit),
@@ -1391,7 +1394,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     const { entries: allSymlinks, linkPaths } = yield* listSymlinkEntries();
     const symlinks = allSymlinks.filter((entry) =>
       imageOnly
-        ? entry.kind === "file" && isProjectFaviconPath(entry.path)
+        ? entry.kind === "file" && isWorkspaceImageSearchPath(entry.path)
         : kind === undefined || entry.kind === kind,
     );
     // Index results that are filtered-out links get dropped in the merge, so fetch past them.

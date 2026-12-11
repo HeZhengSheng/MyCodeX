@@ -3,7 +3,6 @@ import { T, useGT } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
-import type { Project } from "../types";
 import {
   buildCommandPaletteProjectMetadata,
   buildProjectActionItems,
@@ -12,7 +11,7 @@ import {
   ITEM_ICON_CLASS,
 } from "./CommandPalette.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
-import { ProjectFavicon } from "./ProjectFavicon";
+import { ProjectFolderIcon } from "./ProjectFolderIcon";
 import { COMMAND_PALETTE_META_ICON_CLASS, CommandPaletteMetaDot } from "./ThreadCommandSubtitle";
 
 export interface CommandPaletteProjectLocation {
@@ -29,8 +28,8 @@ interface ProjectItemsInput {
   readonly pin?: (project: CommandPaletteProject) => CommandPaletteItemPin | null;
 }
 
-function projectFaviconIcon(project: Project) {
-  return <ProjectFavicon project={project} className={ITEM_ICON_CLASS} />;
+function projectFolderIcon() {
+  return <ProjectFolderIcon className={ITEM_ICON_CLASS} />;
 }
 
 /** Projects as root search results; a grouped project matches on every member. */
@@ -68,7 +67,7 @@ export function buildProjectSearchItems(input: ProjectItemsInput, resolve: Messa
         />
       );
     },
-    icon: projectFaviconIcon,
+    icon: projectFolderIcon,
     runProject: input.runProject,
     ...(input.pin ? { pin: input.pin } : {}),
   });
@@ -96,7 +95,7 @@ export function buildNewThreadInProjectItems(
         current={input.currentProjectKey === `${project.environmentId}:${project.id}`}
       />
     ),
-    icon: projectFaviconIcon,
+    icon: projectFolderIcon,
     runProject: input.runProject,
     ...(input.pin ? { pin: input.pin } : {}),
   });

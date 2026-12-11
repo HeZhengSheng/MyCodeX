@@ -135,7 +135,6 @@ vi.mock(import("../files/projectFilesQueryState"), async (original) => ({
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { assetEnvironment } from "../../state/assets";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { ProjectsSettings } from "./ProjectsSettings";
@@ -513,7 +512,6 @@ describe("project settings permissions", () => {
 });
 
 describe("project identity reset", () => {
-  const scratchIcon = { kind: "lucide", name: "message-square-dashed", color: "gray" } as const;
   const resetButton = (screen: Screen, label: string) =>
     screen.container.querySelector<HTMLButtonElement>(`[aria-label="Reset ${label} to default"]`);
   const asScratch = (project: Project): Project => ({
@@ -521,12 +519,11 @@ describe("project identity reset", () => {
     isScratch: true,
     title: "Notes",
     workspaceRoot: "/t3/scratch",
-    projectIcon: { kind: "emoji", emoji: "📝" },
   });
 
-  it("restores a renamed scratch project's built-in name and icon", async () => {
+  it("restores a renamed scratch project's built-in name", async () => {
     setup();
-    state.projects = [{ ...asScratch(state.projects[0]!), faviconPath: null, projectIcon: null }];
+    state.projects = [asScratch(state.projects[0]!)];
     await using screen = await mountPanel();
 
     await userEvent.click(resetButton(screen, "project name")!);
@@ -535,71 +532,6 @@ describe("project identity reset", () => {
         environmentId: primaryId,
         input: { projectId: state.projects[0]!.id, title: "No project" },
       }),
-    );
-    const iconReset = resetButton(screen, "project icon")!;
-    const iconRow = iconReset.closest('[data-slot="settings-row"]');
-    await userEvent.click(iconReset);
-    await vi.waitFor(() =>
-      expect(state.update).toHaveBeenLastCalledWith({
-        environmentId: primaryId,
-        input: { projectId: state.projects[0]!.id, faviconPath: null, projectIcon: scratchIcon },
-      }),
-    );
-    expect(document.activeElement).toBe(iconRow);
-  });
-
-  it("resets each member of a mixed group to its own default icon", async () => {
-    setup();
-    const [primary, remote] = state.projects;
-    state.projects = [asScratch(primary!), { ...remote!, faviconPath: "logo.png" }];
-    await using screen = await mountPanel();
-
-    expect(resetButton(screen, "project name")).toBeNull();
-    await userEvent.click(resetButton(screen, "project icon")!);
-    await vi.waitFor(() => expect(state.update).toHaveBeenCalledTimes(2));
-    expect(state.update.mock.calls.map(([request]) => request)).toEqual([
-      {
-        environmentId: primaryId,
-        input: { projectId: primary!.id, faviconPath: null, projectIcon: scratchIcon },
-      },
-      {
-        environmentId: remoteId,
-        input: { projectId: remote!.id, faviconPath: null, projectIcon: null },
-      },
-    ]);
-  });
-
-  it("refreshes a saved checkout's icon when a later checkout update fails", async () => {
-    setup();
-    state.projects = state.projects.map((project) => ({ ...project, faviconPath: "logo.png" }));
-    let iconExists = false;
-    const iconUrl = Atom.make(() =>
-      AsyncResult.success({
-        expiresAt: 4_000_000_000_000,
-        relativeUrl: iconExists ? "/restored-icon.svg" : "/project-favicon-missing",
-      }),
-    );
-    using _mount = { [Symbol.dispose]: appAtomRegistry.mount(iconUrl) };
-    const createUrl = assetEnvironment.createUrl;
-    using _createUrl = vi
-      .spyOn(assetEnvironment, "createUrl")
-      .mockImplementation((target) =>
-        target.environmentId === primaryId ? iconUrl : createUrl(target),
-      );
-    state.update
-      .mockResolvedValueOnce(AsyncResult.success(undefined))
-      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Save failed"))));
-    await using screen = await mountPanel();
-    expect(appAtomRegistry.get(iconUrl).value.relativeUrl).toBe("/project-favicon-missing");
-
-    iconExists = true;
-    await userEvent.click(resetButton(screen, "project icon")!);
-
-    await vi.waitFor(() =>
-      expect(appAtomRegistry.get(iconUrl).value.relativeUrl).toBe("/restored-icon.svg"),
-    );
-    expect(state.toast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Failed to update project icon on remote" }),
     );
   });
 });

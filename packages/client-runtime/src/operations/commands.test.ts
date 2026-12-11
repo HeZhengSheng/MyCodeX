@@ -111,7 +111,6 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
           workspaceRoot:
             mutation.type === "project.create" ? mutation.workspaceRoot : "/workspace/project",
           repositoryIdentity: null,
-          faviconPath: null,
           defaultModelSelection: null,
           scripts: [],
           createdAt: "2026-06-06T00:00:00.000Z",

@@ -408,16 +408,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
-    id: "sidebar-row-layout",
-    title: msg("Sidebar thread rows"),
-    to: "/settings/appearance",
-    searchTerms: [
-      msg(
-        "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
-      ),
-    ],
-  },
-  {
     id: "effort-display",
     title: msg("Effort display"),
     to: "/settings/appearance",
@@ -489,12 +479,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("combine matching repositories environments sidebar")],
   },
   {
-    id: "project-order",
-    title: msg("Project order"),
-    to: "/settings/general",
-    searchTerms: [msg("sort projects sidebar manual created recent")],
-  },
-  {
     id: "snooze-options",
     title: msg("Snooze options"),
     to: "/settings/threads",
@@ -513,26 +497,6 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: msg("Resume after usage limits"),
     to: "/settings/threads",
     searchTerms: [msg("usage quota rate limit reset recover continue")],
-  },
-  {
-    id: "working-shelf",
-    title: msg("Working section"),
-    to: "/settings/general",
-    searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
-  },
-  {
-    id: "boring-sidebar",
-    title: msg("Boring sidebar (group by project)"),
-    to: "/settings/labs",
-    searchTerms: [msg("beta folders project tree classic sidebar")],
-  },
-  {
-    id: "boring-sidebar-multiline",
-    title: msg("Two-line folder rows"),
-    to: "/settings/labs",
-    // Shown inside the boring sidebar row only while it is on, so search lands on the parent.
-    targetId: "boring-sidebar",
-    searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
   },
 
   {

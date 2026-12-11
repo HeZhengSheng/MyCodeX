@@ -26,7 +26,8 @@ import {
 } from "~/components/ui/menu";
 import { useIssueFilterCandidates } from "~/state/issues";
 
-import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
+import { ProjectFolderIcon } from "../ProjectFolderIcon";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 
 import {
   PullRequestFilterRadioSubmenu,
@@ -53,7 +54,11 @@ export function IssueFiltersMenu(props: {
   onLabels: (labels: ReadonlyArray<string>) => void;
   assignee: string | undefined;
   onAssignee: (assignee: string | undefined) => void;
-  projects: ReadonlyArray<ProjectFaviconProject & { readonly id: ProjectId }>;
+  projects: ReadonlyArray<
+    Pick<EnvironmentProject, "environmentId" | "workspaceRoot" | "title"> & {
+      readonly id: ProjectId;
+    }
+  >;
   hiddenProjects: ReadonlySet<string>;
   onHiddenProjects: (hidden: ReadonlyArray<readonly [EnvironmentId, ProjectId]>) => void;
 }) {
@@ -155,7 +160,11 @@ export function IssueFiltersMenu(props: {
 }
 
 function ProjectChoices(props: {
-  projects: ReadonlyArray<ProjectFaviconProject & { readonly id: ProjectId }>;
+  projects: ReadonlyArray<
+    Pick<EnvironmentProject, "environmentId" | "workspaceRoot" | "title"> & {
+      readonly id: ProjectId;
+    }
+  >;
   hidden: ReadonlySet<string>;
   onChange: (hidden: ReadonlyArray<readonly [EnvironmentId, ProjectId]>) => void;
 }) {
@@ -208,7 +217,7 @@ function ProjectChoices(props: {
             }}
           >
             <span className="flex min-w-0 items-center gap-2">
-              <ProjectFavicon project={project} className="size-3.5" />
+              <ProjectFolderIcon className="size-3.5" />
               <span className="min-w-0 flex-1 truncate">{project.title}</span>
             </span>
           </MenuCheckboxItem>

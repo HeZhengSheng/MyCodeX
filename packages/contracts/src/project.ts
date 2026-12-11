@@ -154,16 +154,6 @@ const fromLegacyMonogram = (icon: ProjectIconMember): ProjectIconOverride => {
     : { kind: "monogram", text, color: icon.color };
 };
 
-export const StoredProjectIcon = Schema.Union(projectIconMembers).pipe(
-  Schema.decodeTo(
-    Schema.toType(ProjectIconOverride),
-    SchemaTransformation.transform<ProjectIconOverride, ProjectIconMember>({
-      decode: fromLegacyMonogram,
-      encode: (icon) => icon,
-    }),
-  ),
-);
-
 export const ReceivedProjectIcon = ForwardCompatibleUnion(projectIconMembers, "kind").pipe(
   Schema.decodeTo(
     Schema.NullOr(Schema.toType(ProjectIconOverride)),
@@ -182,6 +172,7 @@ export const Project = Schema.Struct({
   title: TrimmedNonEmptyString,
   workspaceRoot: TrimmedNonEmptyString,
   repositoryIdentity: Schema.optional(Schema.NullOr(RepositoryIdentity)),
+  // Legacy server snapshots consumed by mobile clients.
   faviconPath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   projectIcon: Schema.optional(Schema.NullOr(ReceivedProjectIcon)),
   defaultModelSelection: Schema.NullOr(ModelSelection),
@@ -220,8 +211,6 @@ export const ProjectUpdatePayload = Schema.Struct({
   workspaceRoot: Schema.optional(TrimmedNonEmptyString),
   defaultModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
   autoPull: Schema.optional(Schema.Boolean),
-  projectIcon: Schema.optional(Schema.NullOr(ProjectIconOverride)),
-  faviconPath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   defaultThreadEnvMode: Schema.optional(Schema.NullOr(ThreadEnvMode)),
   scripts: Schema.optional(Schema.Array(ProjectScript)),
   trackedFolders: Schema.optional(

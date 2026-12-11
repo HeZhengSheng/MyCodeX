@@ -21,7 +21,6 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectEnrichment from "../project/ProjectEnrichmentService.ts";
-import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -344,15 +343,7 @@ const layerIdentityRefresh = <R>(
     Layer.provideMerge(
       Layer.mergeAll(
         Layer.effect(ProjectEnrichment.ProjectEnrichmentService, ProjectEnrichment.make()).pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              resolver,
-              Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
-                invalidate: () => Effect.void,
-                resolvePath: () => Effect.succeed(null),
-              }),
-            ),
-          ),
+          Layer.provide(resolver),
         ),
         Layer.mock(WorkspaceEntries.WorkspaceEntries)({ refresh: () => Effect.void }),
         Layer.mock(PullRequestService.PullRequestService)({ refreshAfterTurn: () => Effect.void }),

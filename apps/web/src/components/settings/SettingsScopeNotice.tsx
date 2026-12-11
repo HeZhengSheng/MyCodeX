@@ -8,7 +8,7 @@ import { cn } from "../../lib/utils";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import { ProjectFavicon } from "../ProjectFavicon";
+import { ProjectFolderIcon } from "../ProjectFolderIcon";
 import { ITEM_ROW_CLASSNAME } from "./itemRows";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
@@ -99,7 +99,7 @@ export function SettingsScopeNotice({
                 : []),
               group.workspaceRoot,
             ].join(" · "),
-            icon: <ProjectFavicon project={group} className="size-4 shrink-0" />,
+            icon: <ProjectFolderIcon className="size-4 shrink-0" />,
             search: selectProjectAxis(search, group.projectKey),
           }))
         : target === "environment"
