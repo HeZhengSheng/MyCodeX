@@ -283,7 +283,7 @@ describe("t3 pair", () => {
       ).pipe(Effect.provide(layerCliRuntime)),
   );
 
-  it.effect("mints a token and prints a QR pairing URL for a live server", () =>
+  it.effect("mints a token and prints a pairing URL for a live server", () =>
     withDescriptorServer((origin) =>
       Effect.gen(function* () {
         const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-test-"));
@@ -301,7 +301,6 @@ describe("t3 pair", () => {
 
         assert.include(output, `Pairing with pair-test (${origin})`);
         assert.include(output, `Pairing URL: ${origin}/pair#token=`);
-        assert.isTrue(output.includes("█") || output.includes("▀") || output.includes("▄"));
         assert.include(output, "only reachable from this machine");
 
         const token = /#token=([A-Z2-9]+)/.exec(output)?.[1];

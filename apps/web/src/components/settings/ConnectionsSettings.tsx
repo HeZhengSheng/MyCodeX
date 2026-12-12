@@ -1187,7 +1187,6 @@ function ConnectionsSettingsContent({
       isLoading={isLoadingDesktopAccessManagement}
       pairingLinks={pairingLinks}
       createdPairingCredentials={createdPairingCredentials}
-      sharedPairingLinkId={newestPairingLinkId}
       clientSessions={clientSessions}
       revokingPairingLinkId={revokingDesktopPairingLinkId}
       revokingClientSessionId={revokingDesktopClientSessionId}

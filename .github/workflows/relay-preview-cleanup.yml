@@ -53,7 +53,6 @@ jobs:
       RELAY_TUNNEL_ZONE_NAME: ${{ vars.RELAY_TUNNEL_ZONE_NAME }}
       CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PUBLISHABLE_KEY }}
       CLERK_JWT_AUDIENCE: ${{ vars.CLERK_JWT_AUDIENCE }}
-      APNS_ENABLED: "false"
       ALCHEMY_TELEMETRY_DISABLED: "1"
     steps:
       - name: Checkout default branch
@@ -151,7 +150,6 @@ jobs:
       RELAY_TUNNEL_ZONE_NAME: ${{ vars.RELAY_TUNNEL_ZONE_NAME }}
       CLERK_PUBLISHABLE_KEY: ${{ vars.CLERK_PUBLISHABLE_KEY }}
       CLERK_JWT_AUDIENCE: ${{ vars.CLERK_JWT_AUDIENCE }}
-      APNS_ENABLED: "false"
       ALCHEMY_TELEMETRY_DISABLED: "1"
     steps:
       # The lock above is taken before this runs, so the state read here is

@@ -10,7 +10,6 @@ import {
   resolveAccessEnvironmentId,
   resolveCurrentOriginPairingUrl,
   resolveTailscaleServeBaseUrl,
-  selectQrEndpointOption,
   togglePairingScopeSelection,
 } from "./ConnectionsSettings.logic";
 import { formatDesktopSshTarget } from "./EnvironmentRow";
@@ -55,7 +54,13 @@ describe("formatAccessTimestamp", () => {
 
   it("follows the Time format setting", () => {
     expect(formatAccessTimestamp(afternoon, "24-hour")).toContain("13:05");
-    expect(formatAccessTimestamp(afternoon, "12-hour")).toMatch(/1:05\s?PM/);
+    expect(formatAccessTimestamp(afternoon, "12-hour")).toBe(
+      new Intl.DateTimeFormat(undefined, {
+        dateStyle: "medium",
+        timeStyle: "short",
+        hour12: true,
+      }).format(new Date(afternoon)),
+    );
   });
 
   it("keeps a value it cannot parse", () => {
@@ -162,43 +167,6 @@ describe("applyWslEnableSelection", () => {
 
     expect(calls).toEqual(["setWslOnly:false", "setWslDistro:Debian", "setWslBackendEnabled:true"]);
     expect(state).toMatchObject({ enabled: true, distro: "Debian", wslOnly: false });
-  });
-});
-
-describe("selectQrEndpointOption", () => {
-  const options = [
-    {
-      id: "desktop-loopback:4780",
-      preferenceKey: "desktop-core:loopback:http",
-      qrShareable: false,
-    },
-    {
-      id: "tailscale-ip:http://100.84.12.7:4780",
-      preferenceKey: "tailscale:ip:http",
-      qrShareable: true,
-    },
-    {
-      id: "tailscale-ip:http://100.84.12.8:4780",
-      preferenceKey: "tailscale:ip:http",
-      qrShareable: true,
-    },
-    {
-      id: "desktop-lan:http://192.168.1.42:4780",
-      preferenceKey: "desktop-core:lan:http",
-      qrShareable: true,
-    },
-  ];
-
-  it("resolves an explicit selection by unique endpoint id, not the shared preference key", () => {
-    expect(selectQrEndpointOption(options, "tailscale-ip:http://100.84.12.8:4780", null)?.id).toBe(
-      "tailscale-ip:http://100.84.12.8:4780",
-    );
-  });
-
-  it("skips non-QR-shareable options in the fallback so the panel never opens on loopback", () => {
-    expect(selectQrEndpointOption(options, "tailscale-ip:gone", "nope")?.id).toBe(
-      "tailscale-ip:http://100.84.12.7:4780",
-    );
   });
 });
 

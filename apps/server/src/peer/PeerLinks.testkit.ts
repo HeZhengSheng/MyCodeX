@@ -131,7 +131,6 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
                     cloudUserId: null,
                     relayUrl: null,
                     relayIssuer: null,
-                    publishAgentActivity: false,
                   }),
               }),
             ),

@@ -39,8 +39,6 @@ import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
-  isAgentActivityPublishingEnabledValue,
-  PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
@@ -141,10 +139,6 @@ function bytesToString(value: Uint8Array): string {
   return new TextDecoder().decode(value);
 }
 
-function stringToBytes(value: string): Uint8Array {
-  return new TextEncoder().encode(value);
-}
-
 interface CloudCliStatus {
   readonly desired: boolean;
   readonly authenticated: boolean;
@@ -152,7 +146,6 @@ interface CloudCliStatus {
   readonly revoked: boolean;
   readonly cloudUserId: string | null;
   readonly relayUrl: string | null;
-  readonly publishAgentActivity: boolean;
   readonly relayClient: RelayClient.RelayClientStatus;
   readonly linkMode: CliState.CliDesiredLinkMode;
   /** `null` when no server answered the live check, or none ran because no tunnel is wanted. */
@@ -221,14 +214,13 @@ function formatCloudStatus(
     `  Authorization: ${status.authenticated ? "stored credential" : "missing"}`,
     `  Environment link: ${provisioned}`,
     `  Relay: ${status.relayUrl ?? "not provisioned"}`,
-    `  Publish agent activity: ${status.publishAgentActivity ? "enabled" : "disabled"}`,
     ...formatRelayClientStatus(status.relayClient),
     ...(!status.desired
       ? []
       : publishOnly
         ? [
             "",
-            "This link only publishes agent activity. Remote access through MX Connect is off, so other devices need their own route to this machine, such as LAN or Tailscale.",
+            "This legacy link has no tunnel. Remote access through MX Connect is off, so other devices need their own route to this machine, such as LAN or Tailscale.",
           ]
         : status.reachability === null
           ? [
@@ -573,40 +565,32 @@ function formatRelayClientReady(version: string): string {
 
 const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(function* (options: {
   readonly headless: boolean;
-  readonly publishOnly?: boolean;
   /** For `t3 up`, where the user already chose MX Connect: install it quietly, without asking. */
   readonly installRelayClient?: boolean;
 }) {
-  const publishOnly = options.publishOnly ?? false;
-  if (!publishOnly) {
-    const relayClient = yield* RelayClient.RelayClient;
-    const installed = yield* acquireRelayClientForLink(
-      relayClient,
-      options.installRelayClient === true ? () => Effect.succeed(true) : confirmRelayClientInstall,
-      options.installRelayClient === true
-        ? (event) =>
-            event.type === "progress" && event.stage === "downloading"
-              ? Console.log("Installing the MX Connect relay client...")
-              : Effect.void
-        : reportRelayClientInstallProgress,
-    );
-    if (Option.isNone(installed)) {
-      yield* Console.log("MX Connect setup cancelled. The relay client was not installed.");
-      return null;
-    }
-    if (options.installRelayClient !== true) {
-      yield* Console.log(formatRelayClientReady(installed.value.version));
-    }
+  const relayClient = yield* RelayClient.RelayClient;
+  const installed = yield* acquireRelayClientForLink(
+    relayClient,
+    options.installRelayClient === true ? () => Effect.succeed(true) : confirmRelayClientInstall,
+    options.installRelayClient === true
+      ? (event) =>
+          event.type === "progress" && event.stage === "downloading"
+            ? Console.log("Installing the MX Connect relay client...")
+            : Effect.void
+      : reportRelayClientInstallProgress,
+  );
+  if (Option.isNone(installed)) {
+    yield* Console.log("MX Connect setup cancelled. The relay client was not installed.");
+    return null;
+  }
+  if (options.installRelayClient !== true) {
+    yield* Console.log(formatRelayClientReady(installed.value.version));
   }
 
   const identity = yield* authorizeCli(options);
-  yield* CliState.setCliDesiredCloudLink(true, publishOnly ? "publish_only" : "managed");
+  yield* CliState.setCliDesiredCloudLink(true, "managed");
   if (yield* CliState.dropRevokedCloudLink) {
     yield* Console.log("Replacing the link MX Connect revoked.");
-  }
-  if (publishOnly) {
-    const secrets = yield* ServerSecretStore.ServerSecretStore;
-    yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, stringToBytes("true"));
   }
   return { identity } as const;
 });
@@ -633,12 +617,6 @@ const connectLoginCommand = Command.make("login", {
 const connectLinkCommand = Command.make("link", {
   ...projectLocationFlags,
   headless: headlessFlag,
-  publishOnly: Flag.Boolean("publish-only").pipe(
-    Flag.withDescription(
-      "Link to publish agent activity only, with no managed tunnel. Reach this environment out of band (e.g. Tailscale).",
-    ),
-    Flag.withDefault(false),
-  ),
 }).pipe(
   Command.withDescription("Authorize this environment for MX Connect on next start."),
   Command.withHandler((flags) =>
@@ -651,14 +629,10 @@ const connectLinkCommand = Command.make("link", {
         if (linked) {
           const config = yield* ServerConfig.ServerConfig;
           const running = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
-          const purpose = flags.publishOnly
-            ? "publish agent activity (no managed tunnel)"
-            : "make this machine reachable";
+          const purpose = "make this machine reachable";
           const next = Option.isSome(running)
             ? `A MX Code server is already running. Restart it to ${purpose}: run \`${yield* resolveHostCliHint("service restart", flags.baseDir)}\` for the background service, or stop the server and start it again.`
-            : flags.publishOnly
-              ? `Start T3 to ${purpose}.`
-              : `Start the server with \`${yield* resolveHostCliHint("serve", flags.baseDir)}\` to ${purpose}.`;
+            : `Start the server with \`${yield* resolveHostCliHint("serve", flags.baseDir)}\` to ${purpose}.`;
           yield* Console.log(`✓ Authorized${connectedAs(linked.identity)}\n\nNext\n  ${next}`);
         }
       }),
@@ -687,7 +661,6 @@ const connectStatusCommand = Command.make("status", {
           relayCredential,
           cloudUserId,
           relayUrl,
-          publishAgentActivity,
           revoked,
           executable,
           linkMode,
@@ -699,14 +672,13 @@ const connectStatusCommand = Command.make("status", {
             secrets.get(RELAY_ENVIRONMENT_CREDENTIAL_SECRET),
             secrets.get(CLOUD_LINKED_USER_ID),
             secrets.get(RELAY_URL_SECRET),
-            secrets.get(PUBLISH_AGENT_ACTIVITY_SECRET),
             secrets.get(CLOUD_LINK_REVOKED),
             relayClient.resolve,
             CliState.readCliDesiredLinkMode,
           ],
           { concurrency: "unbounded" },
         );
-        // A link made in the desktop, web, or mobile app saves the tunnel config but no CLI marker.
+        // A link made in the desktop or web app saves the tunnel config but no CLI marker.
         const desired = cliDesired || Option.isSome(managedTunnel);
         // Such a link authorizes the environment with its relay credential, not a CLI sign-in.
         const authenticated = cliAuthenticated || Option.isSome(relayCredential);
@@ -720,9 +692,6 @@ const connectStatusCommand = Command.make("status", {
           revoked: Option.isSome(cloudUserId) && Option.isSome(revoked),
           cloudUserId: Option.isSome(cloudUserId) ? bytesToString(cloudUserId.value) : null,
           relayUrl: Option.isSome(relayUrl) ? bytesToString(relayUrl.value) : null,
-          publishAgentActivity: isAgentActivityPublishingEnabledValue(
-            Option.isSome(publishAgentActivity) ? bytesToString(publishAgentActivity.value) : null,
-          ),
           relayClient: executable,
           linkMode,
           reachability,
@@ -736,69 +705,6 @@ const connectStatusCommand = Command.make("status", {
       {
         quietLogs: flags.json,
       },
-    ),
-  ),
-);
-
-const connectPublishCommand = Command.make("publish", {
-  ...projectLocationFlags,
-  disable: Flag.Boolean("disable").pipe(
-    Flag.withDescription("Stop publishing agent activity to your mobile clients."),
-    Flag.withDefault(false),
-  ),
-}).pipe(
-  Command.withDescription(
-    "Toggle publishing agent activity (push notifications and Live Activities) to your mobile clients.",
-  ),
-  Command.withHandler((flags) =>
-    runCloudCommand(
-      flags,
-      Effect.gen(function* () {
-        const secrets = yield* ServerSecretStore.ServerSecretStore;
-        const tokens = yield* CliTokenManager.CloudCliTokenManager;
-        const enabled = !flags.disable;
-        if (enabled) yield* requireConnectAllowed;
-        yield* secrets.set(
-          PUBLISH_AGENT_ACTIVITY_SECRET,
-          stringToBytes(enabled ? "true" : "false"),
-        );
-        if (!enabled) {
-          // Cancel unprovisioned publish-only links too, or the next start will recreate them.
-          // Managed links also serve the tunnel and must survive.
-          const linkedNow = Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID));
-          if (!linkedNow && (yield* CliState.readCliDesiredLinkMode) === "publish_only") {
-            yield* CliState.setCliDesiredCloudLink(false);
-            yield* Console.log("Cancelled the pending publish-only MX Connect link.");
-          }
-          yield* Console.log("Publishing agent activity disabled.");
-          return;
-        }
-
-        yield* Console.log("Publishing agent activity enabled.");
-        const linked = Option.isSome(yield* secrets.get(CLOUD_LINKED_USER_ID));
-        if (linked) {
-          return;
-        }
-
-        if (!(yield* tokens.hasCredential)) {
-          const loginCommand = yield* resolveHostCliHint("connect login", flags.baseDir);
-          yield* Console.log(
-            `Run \`${loginCommand}\` first so this environment can be authorized to publish.`,
-          );
-          return;
-        }
-        // A desired managed link already covers publishing and must not be downgraded.
-        if (yield* CliState.readCliDesiredCloudLink) {
-          yield* Console.log(
-            "A MX Connect link is already pending. Start T3 to finish provisioning it; publishing starts once it links.",
-          );
-          return;
-        }
-        yield* CliState.setCliDesiredCloudLink(true, "publish_only");
-        yield* Console.log(
-          "Restart T3 to finish authorizing this environment to publish (no managed tunnel is created).",
-        );
-      }),
     ),
   ),
 );
@@ -825,7 +731,6 @@ const connectLogoutCommand = Command.make("logout", {
 export const connectSubcommands = [
   connectLoginCommand,
   connectLinkCommand,
-  connectPublishCommand,
   connectStatusCommand,
   connectUnlinkCommand,
   connectLogoutCommand,

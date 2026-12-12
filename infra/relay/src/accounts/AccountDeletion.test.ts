@@ -225,10 +225,6 @@ describe("AccountDeletion", () => {
           "lock env-shared,key-b",
           "delete relay_environment_links user_1",
           "delete relay_environment_credentials env-own,key-a",
-          "delete relay_agent_activity_rows env-own,key-a",
-          "delete relay_live_activities user_1",
-          "delete relay_mobile_devices user_1",
-          "delete relay_delivery_attempts user_1",
           "delete relay_managed_tunnel_limits user_1",
           "unlink-t3chat user_1",
         ]);
@@ -295,7 +291,6 @@ describe("AccountDeletion", () => {
       yield* TestClock.setTime(Date.parse("2026-11-24T12:00:00.000Z"));
       const accounts = yield* AccountDeletion.AccountDeletion;
       expect(yield* accounts.processPending).toEqual({ completed: 1, failed: 1 });
-      expect(calls).toContain("delete relay_mobile_devices user_fresh");
       expect(calls.filter((call) => call.includes("relay_account_deletions"))).toEqual([
         "complete relay_account_deletions user_settled",
         "retry relay_account_deletions user_broken",

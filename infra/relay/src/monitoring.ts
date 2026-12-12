@@ -98,24 +98,6 @@ const relayMonitors: ReadonlyArray<RelayMonitor> = [
     triggerFromNRuns: 2,
   },
   {
-    id: "RelayPushFailureRateMonitor",
-    severity: "page",
-    name: "T3 Connect relay: push delivery failing",
-    description:
-      "Share of APNs and FCM delivery jobs failing over 15 min, e.g. an expired APNs key or FCM credential. Healthy: APNs under 0.3%, FCM under 4%.",
-    query: (dataset) =>
-      [
-        `['${dataset}']`,
-        `| where name in ("relay.apns_deliveries.process_signed_job", "relay.fcm.process")`,
-        `| summarize total = count(), failed = countif(error == true)`,
-        `| project failure_pct = iff(total >= 100, 100.0 * failed / total, 0.0)`,
-      ].join("\n"),
-    operator: "Above",
-    threshold: 10,
-    rangeMinutes: 15,
-    triggerFromNRuns: 2,
-  },
-  {
     id: "RelayCloudflareRateLimitedMonitor",
     severity: "page",
     name: "T3 Connect relay: Cloudflare API rate limited",
@@ -288,11 +270,6 @@ const relayDashboardCharts = (dataset: string): ReadonlyArray<QueryChart> => {
       `${source}\n| where name == "postgres"\n| summarize p50 = percentile(duration, 50), p90 = percentile(duration, 90) by bin_auto(_time)`,
     ),
     timeSeries(
-      "push",
-      "Push delivery jobs",
-      `${source}\n| where name in ("relay.apns_deliveries.process_signed_job", "relay.fcm.process")\n| summarize delivered = countif(error != true), failed = countif(error == true) by bin_auto(_time), service = iff(name == "relay.fcm.process", "fcm", "apns")`,
-    ),
-    timeSeries(
       "tunnel-cleanup",
       "Tunnel cleanup per sweep",
       `${source}\n| where ${SWEEP}\n| summarize deleted = sum(${sweepCounter("deleted")}), deleted_legacy = sum(${sweepCounter("deletedLegacy")}), would_delete = sum(${sweepCounter("wouldDelete")}), would_delete_legacy = sum(${sweepCounter("wouldDeleteLegacy")}), failed = sum(${sweepCounter("failed")}), sweeps_failed = countif(error == true) by bin_auto(_time)`,
@@ -317,7 +294,7 @@ const relayDashboardCharts = (dataset: string): ReadonlyArray<QueryChart> => {
         apl: `${source}\n| where name == "relay.environment_linker.link" and error == true\n| extend message = tostring(['status.message'])\n| summarize failures = count() by reason = case(message contains "failed during '", strcat("provisioning: ", extract("failed during '([^']+)'", 1, message)), message startswith "Managed tunnel limit reached", "managed tunnel limit reached", substring(message, 0, 80))\n| top 10 by failures`,
       },
     },
-    // Connecting, as users see it: web, desktop and mobile export their
+    // Connecting, as users see it: web and desktop export their
     // connection spans into this dataset, in the same traces as the relay's
     // and the host's spans. An attempt lasts until initial sync finishes.
     timeSeries(

@@ -62,11 +62,6 @@ export function canRevokeOtherClients(
 
 type WslEnableBridge = Pick<DesktopBridge, "setWslBackendEnabled" | "setWslDistro" | "setWslOnly">;
 
-/** Never offer loopback URLs as QR targets; scanning devices would connect to themselves. */
-export function isQrShareableEndpoint(endpoint: AdvertisedEndpoint): boolean {
-  return endpoint.status !== "unavailable" && endpoint.reachability !== "loopback";
-}
-
 /** Desktop skips Tailscale probing until network/Serve is enabled to avoid macOS prompts; absence then
  * means unchecked. */
 export function missingTailscaleEndpointDescription(
@@ -133,29 +128,6 @@ export function resolveLocalVersionStatusLabel(
       : resolve(msg("Update available"));
   }
   return resolve(msg("Up to date"));
-}
-
-export type QrEndpointOption = {
-  readonly id: string;
-  /** Unique for VPN addresses, shared by type otherwise; used only to match the saved default. */
-  readonly preferenceKey: string;
-  readonly qrShareable: boolean;
-};
-
-export function selectQrEndpointOption<T extends QrEndpointOption>(
-  options: ReadonlyArray<T>,
-  selectedId: string | null,
-  defaultPreferenceKey: string | null,
-): T | null {
-  return (
-    (selectedId !== null ? options.find((option) => option.id === selectedId) : undefined) ??
-    (defaultPreferenceKey !== null
-      ? options.find((option) => option.preferenceKey === defaultPreferenceKey)
-      : undefined) ??
-    options.find((option) => option.qrShareable) ??
-    options[0] ??
-    null
-  );
 }
 
 export async function applyWslEnableSelection(input: {
@@ -463,26 +435,6 @@ export function isHostedAppPairingUrl(value: string): boolean {
     return url.pathname === "/pair" && url.searchParams.has("host");
   } catch {
     return false;
-  }
-}
-
-export function endpointShareHint(
-  endpoint: AdvertisedEndpoint,
-  url: string,
-  resolve: MessageResolver = m,
-): string {
-  if (isHostedAppPairingUrl(url)) {
-    return resolve(msg("Opens the hosted app, no install needed"));
-  }
-  switch (endpoint.reachability) {
-    case "lan":
-      return resolve(msg("Devices on the same network"));
-    case "private-network":
-      return resolve(msg("Devices on your private network"));
-    case "public":
-      return resolve(msg("Reachable from anywhere"));
-    case "loopback":
-      return resolve(msg("Clients on this machine"));
   }
 }
 

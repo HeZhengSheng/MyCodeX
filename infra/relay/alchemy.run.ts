@@ -12,7 +12,7 @@ import * as Planetscale from "@alchemy.run/planetscale";
 
 import { PublishClientConfig, tokenDigest } from "./src/clientConfig.ts";
 import * as RelayDb from "./src/db.ts";
-import { MobileSourceMapsUploadCredentials, RelayObservability } from "./src/observability.ts";
+import { RelayObservability } from "./src/observability.ts";
 import { isPreviewStage } from "./src/previewStages.ts";
 import { PreviewTunnelSweep, PreviewTunnelSweepProvider } from "./src/previewTunnelSweep.ts";
 import { ManagedEndpointZone, RelayApiZone, RelayDeploymentConfig } from "./src/zone.ts";
@@ -51,9 +51,6 @@ export default Alchemy.Stack(
     const managedEndpointZone = yield* ManagedEndpointZone.pipe(Effect.orDie);
     const relayApiZone = yield* RelayApiZone.pipe(Effect.orDie);
     const observability = selfHosted ? undefined : yield* RelayObservability;
-    const mobileSourceMapsUploadCredentials = selfHosted
-      ? undefined
-      : yield* MobileSourceMapsUploadCredentials;
     const api = yield* RelayWorker.Api;
     if (isPreviewStage(stage)) {
       const { managedEndpointZoneName } = yield* RelayDeploymentConfig;
@@ -66,16 +63,10 @@ export default Alchemy.Stack(
     if (observability) {
       yield* PublishClientConfig({
         url: api.url,
-        mobileTracingUrl: observability.traces.otelTracesEndpoint,
-        mobileTracingDataset: observability.traces.name,
-        mobileTracingToken: observability.mobileIngestToken.token,
         clientTracingUrl: observability.traces.otelTracesEndpoint,
         clientTracingDataset: observability.traces.name,
         clientTracingToken: observability.clientIngestToken.token,
-        tokenDigest: Output.map(
-          Output.all(observability.mobileIngestToken.token, observability.clientIngestToken.token),
-          tokenDigest,
-        ),
+        tokenDigest: Output.map(Output.all(observability.clientIngestToken.token), tokenDigest),
       });
     }
 
@@ -87,17 +78,10 @@ export default Alchemy.Stack(
       url: api.url,
       relayApiZoneId: relayApiZone.zoneId,
       managedEndpointZoneId: managedEndpointZone.zoneId,
-      mobileTracingUrl: observability?.traces.otelTracesEndpoint,
-      mobileTracingDataset: observability?.traces.name,
-      mobileTracingToken: observability?.mobileIngestToken.token,
       clientTracingUrl: observability?.traces.otelTracesEndpoint,
       clientTracingDataset: observability?.traces.name,
       clientTracingToken: observability?.clientIngestToken.token,
-      mobileLogsDataset: observability?.mobileLogs.name,
-      mobileMetricsDataset: observability?.mobileMetrics.name,
-      mobileSourceMapsBucket: observability?.mobileSourceMaps.bucketName,
       // The MOBILE_SOURCEMAPS_R2 secret for GitHub Actions and EAS Build.
-      mobileSourceMapsUploadCredentials,
     };
   }).pipe(Effect.provide(RelayWorker.layer)),
 );

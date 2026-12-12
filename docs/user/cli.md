@@ -14,7 +14,7 @@ See [Install MX Code](./install.md#command-line) for installation (`curl -fsSL h
 | `t3 up`                  | Interactive setup for remote access (T3 Connect and/or LAN) plus background service (`--connect`, `--lan`, `--no-lan`, `--yes`). |
 | `t3 connect`             | Manage T3 Connect (`t3 connect`, `status`, `login`, `logout`, `link`, `unlink`).                                                 |
 | `t3 status`              | Show how other devices can reach this host (`--json`).                                                                           |
-| `t3 pair`                | Generate a one-time pairing URL / QR code (`--tailscale`, `--scope <scope>`).                                                    |
+| `t3 pair`                | Generate a one-time pairing URL (`--tailscale`, `--scope <scope>`).                                                              |
 
 ## Background service and updates
 

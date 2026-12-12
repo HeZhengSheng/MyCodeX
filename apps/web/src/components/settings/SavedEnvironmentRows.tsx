@@ -654,7 +654,6 @@ function ConfiguredCloudLinkRow({
     linkRevoked,
     managedTunnelActive,
     managedTunnelOutOfSync,
-    publishAgentActivity,
     holdWebhooksWhileOffline,
     operationError,
     tunnelLimit,
@@ -690,15 +689,7 @@ function ConfiguredCloudLinkRow({
   );
   const tunnelNeedsConfigure = needsRelayConfiguration({
     managedTunnel: !managedTunnelActive,
-    publish: publishAgentActivity,
   });
-  const publishNeedsConfigure = needsRelayConfiguration({
-    managedTunnel: managedTunnelActive,
-    publish: !publishAgentActivity,
-  });
-  // `isSignedIn` is undefined until Clerk loads. Signed out, one row shows a
-  // sign-in button instead of its switch; the onboarding dialog that opens after
-  // a fresh sign-in offers both linking and publishing.
   const signedOut = isSignedIn === false;
   const signInButton = (
     <Button size="sm" variant="outline" onClick={openAuthPrompt}>
@@ -742,46 +733,23 @@ function ConfiguredCloudLinkRow({
   const updateManagedTunnel = async (enabled: boolean) => {
     if (!readEnvironmentScope(environmentId, AuthRelayWriteScope)) return;
     setIsUpdating(true);
-    const ok = await reconcileCloudState({ managedTunnel: enabled, publish: publishAgentActivity });
+    const ok = await reconcileCloudState({ managedTunnel: enabled });
     if (ok) {
       toastManager.add({
         type: "success",
-        title: enabled
-          ? gt("MX Connect linked")
-          : publishAgentActivity
-            ? gt("MX Connect tunnel disabled")
-            : gt("MX Connect unlinked"),
+        title: enabled ? gt("MX Connect linked") : gt("MX Connect unlinked"),
         description: enabled
           ? gt("This environment is available through MX Connect.")
-          : publishAgentActivity
-            ? gt("The managed tunnel was removed. Agent activity publishing stays on.")
-            : gt("This environment is no longer available through MX Connect."),
+          : gt("This environment is no longer available through MX Connect."),
       });
     }
     setIsUpdating(false);
-  };
-
-  const updatePublishAgentActivity = async (enabled: boolean) => {
-    if (!readEnvironmentScope(environmentId, AuthRelayWriteScope)) return;
-    setIsUpdatingPreference(true);
-    const ok = await reconcileCloudState({ managedTunnel: managedTunnelActive, publish: enabled });
-    if (ok) {
-      toastManager.add({
-        type: "success",
-        title: enabled ? gt("Agent activity enabled") : gt("Agent activity disabled"),
-        description: enabled
-          ? gt("This environment publishes agent activity to your mobile clients.")
-          : gt("This environment will stop publishing agent activity."),
-      });
-    }
-    setIsUpdatingPreference(false);
   };
 
   const updateHoldWebhooks = async (enabled: boolean) => {
     setIsUpdatingPreference(true);
     const ok = await reconcileCloudState({
       managedTunnel: managedTunnelActive,
-      publish: publishAgentActivity,
       holdWebhooksWhileOffline: enabled,
     });
     if (ok) {
@@ -824,7 +792,7 @@ function ConfiguredCloudLinkRow({
                         : gt("MX Connect is on. Reachability has not been checked yet.")
                     : managedTunnelOutOfSync
                       ? gt(
-                          "MX Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn MX Connect on to repair it.",
+                          "MX Connect is out of sync. Reconnect this environment to restore remote access.",
                         )
                       : gt(
                           "Make this environment available to your other devices through MX Connect.",
@@ -860,30 +828,6 @@ function ConfiguredCloudLinkRow({
         <SettingsRow
           title={setting("t3-connect").title}
           description={gt("Run `t3 connect link` on the host, then restart MX Code there.")}
-        />
-      )}
-      {signedOut && showSwitch ? null : (
-        <SettingsRow
-          title={setting("publish-agent-activity").title}
-          description={
-            signedOut
-              ? gt("Sign in to send activity to mobile notifications and Live Activities.")
-              : gt("Send activity to mobile notifications and Live Activities without MX Connect.")
-          }
-          managed={connectDenial}
-          control={
-            signedOut ? (
-              signInButton
-            ) : (
-              <CloudLinkSwitch
-                ariaLabel={gt("Publish agent activity to mobile clients")}
-                checked={publishAgentActivity}
-                disabled={switchDisabled || publishNeedsConfigure}
-                disabledReason={disabledReason ?? (publishNeedsConfigure ? configureReason : null)}
-                onCheckedChange={(enabled) => void updatePublishAgentActivity(enabled)}
-              />
-            )
-          }
         />
       )}
       {managedTunnelActive && !signedOut ? (

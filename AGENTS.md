@@ -1,6 +1,6 @@
 # MX Code
 
-MX Code 是一个面向编程代理（coding agents）的极简 GUI。它通过 Node WebSocket 服务器封装各个提供商的 CLI 与代理（Codex、Claude Code、Cursor、Grok、OpenCode、Antigravity、Kiro、Pi、Muse Code、fx），并为 Web、桌面端和移动端客户端提供服务。
+MX Code 是一个面向编程代理（coding agents）的极简 GUI。它通过 Node WebSocket 服务器封装各个提供商的 CLI 与代理（Codex、Claude Code、Cursor、Grok、OpenCode、Antigravity、Kiro、Pi、Muse Code、fx），并为 Web 和桌面端客户端提供服务。
 
 你可以把 MX Code 看作 Claude Desktop、Codex App、Cursor Glass 和 Conductor 等应用的开源“自带订阅（bring-your-own-subscription）”替代方案。
 
@@ -29,13 +29,11 @@ MX Code 的 WebSocket 层（`t3`）架构支撑了许多强大的远程功能，
 
 ### 4. 多端覆盖
 
-MX Code 拥有 3 个核心应用端：**Web**、**桌面端（Desktop）**和**移动端（Mobile）**。
+MX Code 拥有 2 个核心应用端：**Web** 和**桌面端（Desktop）**。
 
 **Web** 可以算作两个形态：既有面向公众的 `app.t3.codes`，也有通过 `t3` 命令本地托管的 Web 应用。在合理范围内，所有新功能都需要同时支持这两种形态。
 
-**桌面端**是大多数用户最先安装的主要客户端。它是一个完整的 Electron 应用，同时内置了服务器运行器。桌面端应用也可以作为宿主服务器，允许来自 `app.t3.codes` 或移动端的远程连接。
-
-**移动端**是面向 iOS 和 Android 的 React Native 应用，已在 App Store 和 Google Play 上架。移动端应用可连接到任意 MX Code 服务器，实现远程控制工作流。
+**桌面端**是大多数用户最先安装的主要客户端。它是一个完整的 Electron 应用，同时内置了服务器运行器。桌面端应用也可以作为宿主服务器，允许来自 `app.t3.codes` 的远程连接。
 
 ## 来自 Theo 的寄语
 
@@ -63,13 +61,13 @@ MX Code 拥有 3 个核心应用端：**Web**、**桌面端（Desktop）**和**�
 本仓库中最常见的缺陷是：改动在你测试的那条路径上有效，但在其他地方全漏了。在宣布前端工作完成之前，请逐项检查以下清单，并说明哪些条目适用：
 
 - **入口点（Entry points）。** 聊天视图、设置（Settings）、命令面板和快捷键。只修一个入口不算修完功能。
-- **客户端（Clients）。** Web、桌面端（Electron shell/IPC）和移动端（React Native）。共享逻辑位于 `packages/client-runtime`。
+- **客户端（Clients）。** Web、桌面端（Electron shell/IPC）。共享逻辑位于 `packages/client-runtime`。
 - **提供商（Providers）。** 每个提供商适配器都需要明确处理决策，哪怕决策是“此处不支持”。
 - **代理能力（Agents）。** 用户触发的功能应封装为可被 MCP 工具和定时任务调用的服务方法，而不是内联在事件处理器中的代码。
-- **契约（Contracts）。** 通信协议变更放在 `packages/contracts`，以便服务端、Web、移动端和桌面端同步遵循。
+- **契约（Contracts）。** 通信协议变更放在 `packages/contracts`，以便服务端、Web和桌面端同步遵循。
 - **反向状态（Reverse states）。** 每个进入路径都需要对应的退出路径和查看状态的方式（如暂停提醒/取消暂停、关闭/重新打开）。单行道就是 Bug。
 - **连接模式（Connection modes）。** 本地、远程/中继（relay）和隧道（tunnel）；多设备与多环境。
-- **多语言（Languages）。** 翻译 `apps/{web,mobile}/src/i18n/translations`（使用 `vp run i18n:generate` / `vp run i18n:check`）和 `apps/marketing/src/i18n` 中的用户可见文案。详见 [14_i18n.md](docs/internals/14_i18n.md)。
+- **多语言（Languages）。** 翻译 `apps/web/src/i18n/translations`（使用 `vp run i18n:generate` / `vp run i18n:check`）和 `apps/marketing/src/i18n` 中的用户可见文案。详见 [14_i18n.md](docs/internals/14_i18n.md)。
 - **文档（Docs）。** 检查改动是否使现有指南不再准确。遵循[文档](#文档)规范。
 
 ## 开发服务器与测试数据
@@ -87,7 +85,7 @@ MX Code 拥有 3 个核心应用端：**Web**、**桌面端（Desktop）**和**�
 - 推送前运行 `vp run check:changed`。除非明确要求，否则**不要运行全仓库范围的检查**（`vp check`、`vp run -r test`、`vp run -r typecheck`）——完整测试套件由 CI 负责。
 - 迭代开发时使用 `vp test run <files>`（大文件可加 `-t "<name>"`）和 `vp run typecheck`（`effect-tsgo tsrs --noEmit`）。运行 `node -e` 代码片段时请在所属包目录下执行（`effect` 无法从仓库根目录解析）。
 - 遵循 [15_testing.md](docs/internals/15_testing.md) 中关于测试内容、Bug 修复证明、排空异步任务（禁止 sleep/轮询）、Web 浏览器测试（`await using screen = await render(...)`）以及真实应用[场景测试](docs/internals/15_testing.md#scenarios)（`vp run scenarios:prove`）的规范。
-- 对用户可见的前端改动，在真实客户端中走一遍集成验证：Web 端使用 `test-t3-app`，移动端使用 `test-t3-mobile`（仅限主代理执行；子代理不启动开发服务器）。检查渲染结果，并以使用该功能的真实用户视角完整走一遍流程——检查布局、视觉层级和交互体验——打磨到自己满意后再交付。除非改动依赖真实提供商（此时选择其最便宜的模型，如 Haiku 或 Luna），否则请使用免费的 `Replay (dev)` 提供商。在移动端上，启动 Metro 前请先运行 `vp run mobile:install <ios|android> [device-id]`，而不是从头重新构建。
+- 对用户可见的前端改动，在真实客户端中走一遍集成验证：Web 端使用 `test-t3-app`（仅限主代理执行；子代理不启动开发服务器）。检查渲染结果，并以使用该功能的真实用户视角完整走一遍流程——检查布局、视觉层级和交互体验——打磨到自己满意后再交付。除非改动依赖真实提供商（此时选择其最便宜的模型，如 Haiku 或 Luna），否则请使用免费的 `Replay (dev)` 提供商。
 
 ## 评估（Evals）
 
@@ -122,33 +120,32 @@ MX Code 拥有 3 个核心应用端：**Web**、**桌面端（Desktop）**和**�
 ## 代码目录结构
 
 - `apps/server` - WebSocket、事件溯源编排（`Orchestrator` → `EventSink` → `EffectWorker`）、提供商（providers）、检查点（checkpointing）。阅读 [02_effect-services.md](docs/internals/02_effect-services.md) 和 `.repos/effect/LLMS.md`。
-- `apps/web` - React/Vite UI。`apps/desktop` 对其进行包装；`apps/mobile` 是 React Native 应用；`apps/marketing` 是官网。
+- `apps/web` - React/Vite UI。`apps/desktop` 对其进行包装；`apps/marketing` 是官网。
 - `packages/contracts` - Effect/Schema 通信契约以及少量派生辅助函数。不包含繁重的运行时逻辑。
 - `packages/shared` - 共享运行时工具，采用子路径导出（subpath exports），不使用 barrel 文件。
-- `packages/client-runtime` - Web 和移动端共享的客户端连接与领域状态。
+- `packages/client-runtime` - Web 和桌面端共享的客户端连接与领域状态。
 - `.repos/` - 引入的只读参考仓库。绝不要编辑或从中导入（`vpr sync:repos` 用于更新它们；如果处于稀疏检出状态，可通过 `git show origin/main:.repos/<path>` 读取）。
 
 ### 按领域划分的内部文档
 
 在修改某个领域的代码前，请先阅读对应的文档；代码审查会严格检查这一点。
 
-| 领域                               | 必读文档                                                                                                                                                                                          |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 架构与编排                         | [00_glossary.md](docs/internals/00_glossary.md), [01_architecture.md](docs/internals/01_architecture.md)                                                                                          |
-| 服务端 Effect 服务与错误           | [02_effect-services.md](docs/internals/02_effect-services.md)                                                                                                                                     |
-| 提供商与 ACP                       | [03_providers.md](docs/internals/03_providers.md)                                                                                                                                                 |
-| 认证、MCP、访客链接、资产与安全    | [04_environment-auth.md](docs/internals/04_environment-auth.md)                                                                                                                                   |
-| 远程路由、对等链接与预览           | [05_remote.md](docs/internals/05_remote.md)                                                                                                                                                       |
-| T3 Connect 与中继                  | [06_t3-connect.md](docs/internals/06_t3-connect.md)                                                                                                                                               |
-| 服务端更新与崩溃恢复               | [07_server-updates.md](docs/internals/07_server-updates.md)                                                                                                                                       |
-| 遥测与数据分析                     | [08_product-analytics.md](docs/internals/08_product-analytics.md)                                                                                                                                 |
-| 客户端连接与同步运行时             | [09_connection-runtime.md](docs/internals/09_connection-runtime.md)                                                                                                                               |
-| Web UI 原语、样式与 React Compiler | [10_web-ui.md](docs/internals/10_web-ui.md)                                                                                                                                                       |
-| 移动端布局、导航与开发生命周期     | [11_mobile-layout.md](docs/internals/11_mobile-layout.md), [12_mobile-navigation.md](docs/internals/12_mobile-navigation.md), [13_mobile-development.md](docs/internals/13_mobile-development.md) |
-| 翻译与 UI 文案                     | [14_i18n.md](docs/internals/14_i18n.md)                                                                                                                                                           |
-| 编写与审查测试                     | [15_testing.md](docs/internals/15_testing.md)                                                                                                                                                     |
-| 通信带宽预算、服务端指标与性能     | [16_performance-regressions.md](docs/internals/16_performance-regressions.md)                                                                                                                     |
-| 仓库与包脚本                       | [17_scripts.md](docs/internals/17_scripts.md)                                                                                                                                                     |
+| 领域                               | 必读文档                                                                                                 |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| 架构与编排                         | [00_glossary.md](docs/internals/00_glossary.md), [01_architecture.md](docs/internals/01_architecture.md) |
+| 服务端 Effect 服务与错误           | [02_effect-services.md](docs/internals/02_effect-services.md)                                            |
+| 提供商与 ACP                       | [03_providers.md](docs/internals/03_providers.md)                                                        |
+| 认证、MCP、访客链接、资产与安全    | [04_environment-auth.md](docs/internals/04_environment-auth.md)                                          |
+| 远程路由、对等链接与预览           | [05_remote.md](docs/internals/05_remote.md)                                                              |
+| T3 Connect 与中继                  | [06_t3-connect.md](docs/internals/06_t3-connect.md)                                                      |
+| 服务端更新与崩溃恢复               | [07_server-updates.md](docs/internals/07_server-updates.md)                                              |
+| 遥测与数据分析                     | [08_product-analytics.md](docs/internals/08_product-analytics.md)                                        |
+| 客户端连接与同步运行时             | [09_connection-runtime.md](docs/internals/09_connection-runtime.md)                                      |
+| Web UI 原语、样式与 React Compiler | [10_web-ui.md](docs/internals/10_web-ui.md)                                                              |
+| 翻译与 UI 文案                     | [14_i18n.md](docs/internals/14_i18n.md)                                                                  |
+| 编写与审查测试                     | [15_testing.md](docs/internals/15_testing.md)                                                            |
+| 通信带宽预算、服务端指标与性能     | [16_performance-regressions.md](docs/internals/16_performance-regressions.md)                            |
+| 仓库与包脚本                       | [17_scripts.md](docs/internals/17_scripts.md)                                                            |
 
 ## 工程品味（Taste）
 

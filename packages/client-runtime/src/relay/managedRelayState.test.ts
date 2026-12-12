@@ -1,20 +1,14 @@
 import { EnvironmentId } from "@t3tools/contracts";
-import {
-  type RelayClientDeviceRecord,
-  type RelayClientEnvironmentRecord,
-} from "@t3tools/contracts/relay";
+import { type RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
-import * as Logger from "effect/Logger";
 import * as TestClock from "effect/testing/TestClock";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import { AtomRegistry } from "effect/reactivity";
 import { afterEach, vi } from "vite-plus/test";
 
 import * as ManagedRelay from "./managedRelay.ts";
 import {
-  createManagedRelayQueryManager,
   createManagedRelaySession,
   deregisterManagedRelayEnvironment,
   ManagedRelaySessionError,
@@ -35,25 +29,6 @@ const environment = {
   linkedAt: "2026-06-01T00:00:00.000Z",
 } satisfies RelayClientEnvironmentRecord;
 
-const device = {
-  deviceId: "device-1",
-  label: "Julius iPhone",
-  platform: "ios",
-  iosMajorVersion: 18,
-  appVersion: null,
-  notifications: {
-    enabled: true,
-    notifyOnApproval: true,
-    notifyOnInput: true,
-    notifyOnCompletion: true,
-    notifyOnFailure: true,
-  },
-  liveActivities: {
-    enabled: true,
-  },
-  updatedAt: "2026-06-01T00:00:00.000Z",
-} satisfies RelayClientDeviceRecord;
-
 function resetRegistry() {
   registry.dispose();
   registry = AtomRegistry.make();
@@ -63,7 +38,6 @@ function createClient(overrides?: Partial<ManagedRelay.ManagedRelayClient["Servi
   return ManagedRelay.ManagedRelayClient.of({
     relayUrl: "https://relay.example.test",
     listEnvironments: () => Effect.succeed([environment]),
-    listDevices: () => Effect.succeed([device]),
     createEnvironmentLinkChallenge: () => Effect.die("unused"),
     linkEnvironment: () => Effect.die("unused"),
     unlinkEnvironment: () => Effect.die("unused"),
@@ -78,10 +52,6 @@ function createClient(overrides?: Partial<ManagedRelay.ManagedRelayClient["Servi
         checkedAt: "2026-06-01T00:00:00.000Z",
       }),
     connectEnvironment: () => Effect.die("unused"),
-    registerDevice: () => Effect.die("unused"),
-    unregisterDevice: () => Effect.die("unused"),
-    registerLiveActivity: () => Effect.die("unused"),
-    getAgentActivitySnapshot: () => Effect.die("unused"),
     resetTokenCache: Effect.void,
     ...overrides,
   });
@@ -102,49 +72,6 @@ function clerkToken(expiresAtSeconds: number): string {
 
 describe("createManagedRelayQueryManager", () => {
   afterEach(resetRegistry);
-
-  it.effect("logs a failed device listing once however many readers mount it", () =>
-    Effect.gen(function* () {
-      const logs: Array<unknown> = [];
-      const runtime = Atom.runtime(
-        Layer.mergeAll(
-          Layer.succeed(
-            ManagedRelay.ManagedRelayClient,
-            createClient({
-              listDevices: () =>
-                Effect.fail(
-                  new ManagedRelay.ManagedRelayRequestFailedError({
-                    action: "list relay client devices",
-                    cause: new Error("relay down"),
-                  }),
-                ),
-            }),
-          ),
-          Logger.layer([Logger.make(({ message }) => logs.push(message))], {
-            mergeWithExisting: false,
-          }),
-        ),
-      );
-      const manager = createManagedRelayQueryManager(runtime);
-      setSession();
-      const atom = manager.devicesAtom("account-1");
-
-      const failed = Promise.withResolvers<void>();
-      const readers = [0, 1].map(() =>
-        registry.subscribe(
-          atom,
-          (result) => {
-            if (result._tag === "Failure") failed.resolve();
-          },
-          { immediate: true },
-        ),
-      );
-      yield* Effect.promise(() => failed.promise);
-      for (const unsubscribe of readers) unsubscribe();
-
-      expect(logs).toEqual([["[t3-cloud] Relay device listing failed"]]);
-    }),
-  );
 
   it.effect("rejects deregistration after the account changes", () =>
     Effect.gen(function* () {

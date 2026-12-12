@@ -45,7 +45,7 @@ const SIDEBAR_ROW_ITEM_FORMS: Partial<Record<SidebarRowItemId, ReadonlyArray<Sid
   };
 
 /** The forms an item can take, in their default-first order; empty for items with one look. */
-export function sidebarRowItemForms(id: SidebarRowItemId): ReadonlyArray<SidebarRowItemForm> {
+function sidebarRowItemForms(id: SidebarRowItemId): ReadonlyArray<SidebarRowItemForm> {
   return SIDEBAR_ROW_ITEM_FORMS[id] ?? [];
 }
 
@@ -175,7 +175,7 @@ function storedLines(layout: SidebarRowLayout): Record<SidebarRowLine | "keep", 
   };
 }
 
-export function isDefaultSidebarRowLayout(
+function isDefaultSidebarRowLayout(
   layout: SidebarRowLayout,
   defaults: DefaultStoredLayout = DEFAULT_STORED_LAYOUT,
 ) {
@@ -196,7 +196,7 @@ export function storedSidebarRowLayout(
   return isDefaultSidebarRowLayout(layout, defaults) ? {} : storedLines(layout);
 }
 
-export function findSidebarRowToken(layout: SidebarRowLayout, key: string) {
+function findSidebarRowToken(layout: SidebarRowLayout, key: string) {
   for (const line of SIDEBAR_ROW_LINES) {
     const index = layout[line].findIndex((token) => token.key === key);
     const token = layout[line][index];

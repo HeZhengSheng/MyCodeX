@@ -16,7 +16,6 @@ const tunnel: EnvironmentCloudLinkStateResult = {
   relayUrl: "https://relay.example.test",
   relayIssuer: "https://relay.example.test",
   managedTunnelActive: true,
-  publishAgentActivity: true,
   tunnelHostname: "prod-a1.mxcoderelay.com",
 };
 

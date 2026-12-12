@@ -64,7 +64,7 @@ MX Code 不绑定单一模型或厂商，只要本地安装并登录好对应工
 
 ## 从源码运行与构建
 
-仓库采用 Monorepo 结构（核心目录包括 `apps/desktop`、`apps/web`、`apps/server`、`apps/mobile`、`packages/*`）。
+仓库采用 Monorepo 结构（核心目录包括 `apps/desktop`、`apps/web`、`apps/server`、`packages/*`）。
 
 ### 环境准备
 

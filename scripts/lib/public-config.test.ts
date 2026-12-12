@@ -43,10 +43,8 @@ describe("loadRepoEnv", () => {
       MXCODE_CLERK_PUBLISHABLE_KEY: "pk_ci",
       MXCODE_CLERK_CLI_OAUTH_CLIENT_ID: "oauth_ci",
       VITE_CLERK_PUBLISHABLE_KEY: "pk_ci",
-      EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_ci",
       MXCODE_CLERK_JWT_TEMPLATE: "template_ci",
       VITE_CLERK_JWT_TEMPLATE: "template_ci",
-      EXPO_PUBLIC_CLERK_JWT_TEMPLATE: "template_ci",
       MXCODE_RELAY_URL: "https://ci.example.test",
       VITE_MXCODE_RELAY_URL: "https://ci.example.test",
     });

@@ -112,7 +112,6 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
         Effect.andThen(Ref.get(statusRequests)),
         Effect.flatMap((requests) => Deferred.await(requests.get(environmentId)!)),
       ),
-    listDevices: () => Effect.die("unused"),
     createEnvironmentLinkChallenge: () => Effect.die("unused"),
     linkEnvironment: () => Effect.die("unused"),
     unlinkEnvironment: () => Effect.die("unused"),
@@ -120,10 +119,6 @@ const makeHarness = Effect.fn("RelayDiscoveryTest.makeHarness")(function* () {
     createT3ChatLinkRequest: () => Effect.die("unused"),
     unlinkT3Chat: () => Effect.die("unused"),
     connectEnvironment: () => Effect.die("unused"),
-    registerDevice: () => Effect.die("unused"),
-    unregisterDevice: () => Effect.die("unused"),
-    registerLiveActivity: () => Effect.die("unused"),
-    getAgentActivitySnapshot: () => Effect.die("unused"),
     resetTokenCache: Effect.void,
   } satisfies ManagedRelay.ManagedRelayClient["Service"]);
   const connectivity = Connectivity.Connectivity.of({
@@ -364,7 +359,6 @@ describe("RelayEnvironmentDiscovery", () => {
             }),
           ),
         getEnvironmentStatus: () => Effect.die("unused"),
-        listDevices: () => Effect.die("unused"),
         createEnvironmentLinkChallenge: () => Effect.die("unused"),
         linkEnvironment: () => Effect.die("unused"),
         unlinkEnvironment: () => Effect.die("unused"),
@@ -372,10 +366,6 @@ describe("RelayEnvironmentDiscovery", () => {
         createT3ChatLinkRequest: () => Effect.die("unused"),
         unlinkT3Chat: () => Effect.die("unused"),
         connectEnvironment: () => Effect.die("unused"),
-        registerDevice: () => Effect.die("unused"),
-        unregisterDevice: () => Effect.die("unused"),
-        registerLiveActivity: () => Effect.die("unused"),
-        getAgentActivitySnapshot: () => Effect.die("unused"),
         resetTokenCache: Effect.void,
       } satisfies ManagedRelay.ManagedRelayClient["Service"]);
       const layer = RelayEnvironmentDiscovery.layer.pipe(

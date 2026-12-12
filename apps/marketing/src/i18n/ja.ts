@@ -12,8 +12,6 @@ export const ja: Messages = {
     githubStars: "GitHub スター {stars}",
     language: "言語",
     mitLicensed: "MIT ライセンス",
-    iosApp: "iOS アプリ",
-    androidApp: "Android アプリ",
     terms: "利用規約",
     privacy: "プライバシー",
     security: "セキュリティ",
@@ -27,10 +25,7 @@ export const ja: Messages = {
     downloadForMac: "macOS 版をダウンロード",
     downloadForWindows: "Windows 版をダウンロード",
     downloadForLinux: "Linux 版をダウンロード",
-    downloadForIos: "iOS 版をダウンロード",
-    downloadForAndroid: "Android 版をダウンロード",
     sourceLink: "コードを盗もう（合法的に）",
-    alsoOnPhone: "スマホでも使えます：",
     screenshotAlt:
       "ひとつのスレッドで Claude、Codex、Muse、Gemini のサブエージェントを動かす MX Code",
     endorsementsTitle: "{users}人以上の開発者たちが「悪くない」と言っています",
@@ -82,7 +77,7 @@ export const ja: Messages = {
   download: {
     title: "MX Code をダウンロード（macOS、Windows、Linux）| MX Code",
     description:
-      "公式の MX Code デスクトップアプリ（macOS、Windows、Linux）や、iOS・Android アプリをダウンロードできます。公式のダウンロードサイトは t3.codes だけです。",
+      "公式の MX Code デスクトップアプリ（macOS、Windows、Linux）をダウンロードできます。公式のダウンロードサイトは t3.codes だけです。",
     breadcrumb: "ダウンロード",
     heading: "MX Code をダウンロード",
     channelLabel: "リリースチャンネル",
@@ -91,8 +86,6 @@ export const ja: Messages = {
     intelNote: "Intel Mac をお使いですか？　{link}。",
     intelLink: "x64 版をダウンロード",
     armNote: "ARM をお使いですか？　arm64 版の {deb} または {appimage} をダウンロード。",
-    mobile: "モバイル",
-    iphoneIpad: "iPhone と iPad",
     terminal: "ターミナル",
     tryOnce: "インストールせずに試すなら：",
     allBuilds: "すべてのビルド：{link}",

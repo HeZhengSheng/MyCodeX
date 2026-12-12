@@ -54,7 +54,6 @@ const notLinked: EnvironmentCloudLinkStateResult = {
   cloudUserId: null,
   relayUrl: null,
   relayIssuer: null,
-  publishAgentActivity: false,
 };
 const makeLayerRoutes = (
   capture: (auth: EnvironmentAuth.EnvironmentAuth["Service"]) => void,

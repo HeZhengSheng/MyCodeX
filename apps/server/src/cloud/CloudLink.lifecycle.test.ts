@@ -28,7 +28,6 @@ import {
   type ServiceUpdateRecord,
 } from "./serviceProtocol.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as AgentAwarenessRelay from "../relay/AgentAwarenessRelay.ts";
 import { CLOUD_CLI_DESIRED_LINK_SECRET } from "./CliState.ts";
 import * as CliTokenManager from "./CliTokenManager.ts";
 import {
@@ -66,13 +65,6 @@ const storeFailure = (tag: "AlreadyExists" | "PermissionDenied") =>
   });
 
 const unusedSecretStoreOperation = () => Effect.die("unused secret-store operation");
-
-const idleAwarenessRelay = AgentAwarenessRelay.AgentAwarenessRelay.of({
-  publishThread: () => Effect.void,
-  drain: Effect.void,
-  requestCatchUp: () => Effect.void,
-  start: () => Effect.void,
-});
 
 const idleHttpServer = HttpServer.HttpServer.of({
   address: NetAddress.inetAddressFromIpStringUnsafe("127.0.0.1", 3773),
@@ -189,7 +181,6 @@ describe("releaseManagedTunnelOnShutdown", () => {
           address: harness.address ?? idleHttpServer.address,
         }),
         Effect.provideService(ServerSecretStore.ServerSecretStore, harness.store),
-        Effect.provideService(AgentAwarenessRelay.AgentAwarenessRelay, idleAwarenessRelay),
         Effect.provideService(
           ServerEnvironment.ServerEnvironment,
           ServerEnvironment.ServerEnvironment.of({
@@ -294,8 +285,6 @@ describe("releaseManagedTunnelOnShutdown", () => {
             jti: "challenge-jti",
             iat: relayNow,
             exp: relayNow + 300,
-            notificationsEnabled: true,
-            liveActivitiesEnabled: false,
             managedTunnelsEnabled: false,
           },
         });
@@ -327,7 +316,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
           exp: relayNow + 300,
           challenge,
           environmentId: "env_123",
-          scopes: ["agent_activity_notifications"],
+          scopes: [],
         });
       }).pipe(provideReleaseHarness({ store, applyConfigCalls: [], requests: [] }));
     },
@@ -393,7 +382,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     }).pipe(provideReleaseHarness({ store, applyConfigCalls, requests }));
   });
 
-  it.effect("leaves the tunnel of a web/mobile-installed link untouched", () => {
+  it.effect("leaves the tunnel of a web-installed link untouched", () => {
     const { store, values } = makeMemorySecretStore([
       [CLOUD_ENDPOINT_RUNTIME_CONFIG, "runtime-config"],
       [RELAY_URL_SECRET, "https://relay.example.test"],

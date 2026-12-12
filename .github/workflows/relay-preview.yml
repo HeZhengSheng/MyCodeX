@@ -37,7 +37,6 @@ jobs:
       CLERK_JWT_AUDIENCE: ${{ vars.CLERK_JWT_AUDIENCE }}
       # Previews take no alert notifier, no tunnel cleanup, and no custom
       # domain, so they stay silent and reap nothing outside their own stage.
-      APNS_ENABLED: "false"
       ALCHEMY_TELEMETRY_DISABLED: "1"
     steps:
       - name: Confirm the PR is still open and labeled

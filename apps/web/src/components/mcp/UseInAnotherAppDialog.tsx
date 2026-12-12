@@ -335,7 +335,6 @@ function useGate(environment: EnvironmentPresentation) {
     setConnecting(true);
     const ok = await controller.reconcileCloudState({
       managedTunnel: true,
-      publish: controller.publishAgentActivity,
     });
     if (!ok) setConnecting(false);
   };

@@ -50,7 +50,7 @@ export interface ManagedRelaySnapshotState<A> {
 }
 
 export interface ManagedRelayQueryEvent {
-  readonly operation: "environments" | "devices" | "t3chat-link";
+  readonly operation: "environments" | "t3chat-link";
   readonly stage: "clerk-token" | "relay-request";
   readonly phase: "start" | "success" | "failure";
   readonly accountId: string;
@@ -364,29 +364,6 @@ export function createManagedRelayQueryManager(
       ),
   );
 
-  const devicesAtom = Atom.family((accountId: string) =>
-    runtime
-      .atom((get) =>
-        Effect.gen(function* () {
-          const base = { operation: "devices" as const, accountId };
-          const clerkToken = yield* observe(
-            { ...base, stage: "clerk-token" },
-            requireClerkToken(get, accountId),
-          );
-          const relay = yield* ManagedRelay.ManagedRelayClient;
-          return yield* observe(
-            { ...base, stage: "relay-request" },
-            relay.listDevices({ clerkToken }),
-          );
-        }).pipe(logListingFailure("device")),
-      )
-      .pipe(
-        Atom.swr({ staleTime, revalidateOnMount: true }),
-        Atom.setIdleTTL(idleTtl),
-        Atom.withLabel(`managed-relay:devices:${accountId}`),
-      ),
-  );
-
   const t3ChatLinkAtom = Atom.family((accountId: string) =>
     runtime
       .atom((get) =>
@@ -412,13 +389,9 @@ export function createManagedRelayQueryManager(
 
   return {
     environmentsAtom,
-    devicesAtom,
     t3ChatLinkAtom,
     refreshEnvironments(registry: AtomRegistry.AtomRegistry, accountId: string): void {
       registry.refresh(environmentsAtom(accountId));
-    },
-    refreshDevices(registry: AtomRegistry.AtomRegistry, accountId: string): void {
-      registry.refresh(devicesAtom(accountId));
     },
     refreshT3ChatLink(registry: AtomRegistry.AtomRegistry, accountId: string): void {
       registry.refresh(t3ChatLinkAtom(accountId));

@@ -401,8 +401,6 @@ describe("ManagedRelayClient", () => {
           clerkToken: "clerk-token",
           payload: {
             proof: "link-proof",
-            notificationsEnabled: true,
-            liveActivitiesEnabled: true,
             managedTunnelsEnabled: true,
           },
         })

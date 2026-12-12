@@ -1,17 +1,10 @@
 import * as HttpServer from "effect/http/HttpServer";
-import {
-  RelayClientAuth,
-  RelayClientPrincipal,
-  type RelayClientDeviceRecord,
-} from "@t3tools/contracts/relay";
+import { RelayClientAuth, RelayClientPrincipal } from "@t3tools/contracts/relay";
 import * as EnvironmentLinker from "../environments/EnvironmentLinker.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
-import * as Devices from "../agentActivity/Devices.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync.
 import * as NodeCrypto from "node:crypto";
 import { createClerkClient, verifyToken } from "@clerk/backend";
-import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import * as Context from "effect/Context";
@@ -25,7 +18,6 @@ import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
-import * as Etag from "effect/http/Etag";
 import * as HttpEffect from "effect/http/HttpEffect";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -35,7 +27,6 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { EnvironmentId } from "@t3tools/contracts";
 import {
   RelayEnvironmentAuth,
-  RelayEnvironmentPrincipal,
   RelayApi,
   RelayEnvironmentLinkUnavailableError,
   RelayEnvironmentLinkRequest,
@@ -44,7 +35,6 @@ import { relayProtectedErrorMessage } from "@t3tools/client-runtime/relay";
 import { RELAY_MANAGED_TUNNEL_RECOVERY_TYP, signRelayJwt } from "@t3tools/shared/relayJwt";
 
 import {
-  RELAY_HTTP_ROUTER_CONFIG,
   recoverEnvironmentTunnelRecord,
   registerEnvironmentTunnelRecovery,
   relayDpopFailureReason,
@@ -58,14 +48,11 @@ import * as RelayHttpApi from "./Api.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as RelayDb from "../db.ts";
 import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.ts";
-import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
 import * as ManagedEndpointAllocations from "../environments/ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "../environments/ManagedEndpointProvider.ts";
 import * as ManagedTunnelLimits from "../environments/ManagedTunnelLimits.ts";
-import * as AgentActivityPublisher from "../agentActivity/AgentActivityPublisher.ts";
-import * as EnvironmentPublishSignatures from "../environments/EnvironmentPublishSignatures.ts";
 import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
 
 vi.mock("@clerk/backend", () => ({
@@ -75,17 +62,9 @@ vi.mock("@clerk/backend", () => ({
 
 const relaySettings: RelayConfiguration.RelayConfiguration["Service"] = {
   relayIssuer: "https://relay.example.test",
-  apns: {
-    teamId: "apns-team",
-    keyId: "apns-key",
-    privateKey: Redacted.make("apns-private-key"),
-    bundleId: "com.example.t3",
-    environment: "sandbox",
-  },
   clerkSecretKey: Redacted.make("clerk-secret-key"),
   clerkPublishableKey: "pk_test_test",
   clerkJwtAudience: "mx-code-relay",
-  apnsDeliveryJobSigningSecret: Redacted.make("apns-delivery-secret"),
   cloudMintPrivateKey: Redacted.make("cloud-mint-private-key"),
   cloudMintPublicKey: "cloud-mint-public-key",
   managedEndpointBaseDomain: undefined,
@@ -128,7 +107,6 @@ describe("managed endpoint provisioning errors", () => {
           }),
           Layer.mock(EnvironmentLinks.EnvironmentLinks, {}),
           Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {}),
-          Layer.mock(Devices.Devices, {}),
           Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
           Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
         ),
@@ -158,8 +136,6 @@ describe("managed endpoint provisioning errors", () => {
       );
       const payload = yield* encodeLinkRequest({
         proof: "test-proof",
-        notificationsEnabled: false,
-        liveActivitiesEnabled: false,
         managedTunnelsEnabled: true,
       });
       const response = yield* Effect.promise(() =>
@@ -187,102 +163,6 @@ describe("managed endpoint provisioning errors", () => {
       expect(relayProtectedErrorMessage(error)).toBe(
         "Relay cannot provision the managed endpoint (managed_endpoint_provisioning_failed). Failed stage: ensure-tunnel.",
       );
-    }).pipe(Effect.scoped);
-  });
-});
-
-describe("device listing compatibility", () => {
-  it.effect("keeps v1 iOS-only while v2 returns every platform for the same account", () => {
-    const iphone: RelayClientDeviceRecord = {
-      deviceId: "iphone",
-      label: "iPhone",
-      platform: "ios",
-      iosMajorVersion: 18,
-      appVersion: "1.0.0",
-      notifications: {
-        enabled: true,
-        notifyOnApproval: true,
-        notifyOnInput: true,
-        notifyOnCompletion: true,
-        notifyOnFailure: true,
-      },
-      liveActivities: { enabled: true },
-      updatedAt: "2026-09-09T00:00:00.000Z",
-    };
-    const android: RelayClientDeviceRecord = {
-      ...iphone,
-      deviceId: "android",
-      label: "Android",
-      platform: "android",
-      iosMajorVersion: null,
-      androidApiLevel: 36,
-    };
-    const layerHandlers = RelayHttpApi.layerClientApi.pipe(
-      HttpRouter.provideRequest(
-        Layer.mergeAll(
-          Layer.mock(EnvironmentCredentials.EnvironmentCredentials, {}),
-          Layer.mock(EnvironmentLinks.EnvironmentLinks, {}),
-          Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {}),
-          Layer.mock(RelayDb.RelayTransactions, {}),
-          Layer.mock(HookInbox.HookInbox, {}),
-        ),
-      ),
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.succeed(RelayConfiguration.RelayConfiguration, relaySettings),
-          NodeCryptoLayer.layer,
-          Layer.mock(RelayTokens.RelayTokens, { resolveDpopAccessTokenScopes: () => null }),
-          Layer.mock(EnvironmentLinker.EnvironmentLinker, {}),
-          Layer.mock(EnvironmentLinks.EnvironmentLinks, {}),
-          Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {}),
-          Layer.mock(Devices.Devices, {
-            listForUser: ({ userId }) => {
-              expect(userId).toBe("user-1");
-              return Effect.succeed([iphone, android]);
-            },
-          }),
-          Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
-          Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
-        ),
-      ),
-      Layer.provideMerge(
-        Layer.succeed(RelayClientAuth, {
-          clientBearer: (effect) =>
-            Effect.provideService(effect, RelayClientPrincipal, {
-              userId: "user-1",
-              token: "test-token",
-            }),
-        }),
-      ),
-    );
-    return Effect.gen(function* () {
-      const app = yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          HttpRouter.toWebHandler(
-            HttpApiBuilder.layer(HttpApi.make("RelayApi").add(RelayApi.groups.client)).pipe(
-              Layer.provide(layerHandlers),
-              Layer.provide(HttpServer.layerServices),
-            ),
-            { disableLogger: true },
-          ),
-        ),
-        (app) => Effect.promise(() => app.dispose()),
-      );
-      for (const [version, devices] of [
-        ["v1", [iphone]],
-        ["v2", [iphone, android]],
-      ] as const) {
-        const response = yield* Effect.promise(() =>
-          app.handler(
-            new Request(`https://relay.example.test/${version}/client/devices`, {
-              headers: { authorization: "Bearer test-token" },
-            }),
-          ),
-        );
-        expect(response.status).toBe(200);
-        expect(response.headers.get("cache-control")).toBe("no-store");
-        expect(yield* Effect.promise(() => response.json())).toEqual({ devices });
-      }
     }).pipe(Effect.scoped);
   });
 });
@@ -322,7 +202,6 @@ describe("Cloudflare rate-limit retry hint", () => {
           Layer.mock(EnvironmentLinker.EnvironmentLinker, { link: () => Effect.fail(failure) }),
           Layer.mock(EnvironmentLinks.EnvironmentLinks, {}),
           Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {}),
-          Layer.mock(Devices.Devices, {}),
           Layer.mock(T3ChatAccounts.T3ChatAccounts, { available: false }),
           Layer.mock(ManagedTunnelLimits.ManagedTunnelLimits, {}),
         ),
@@ -357,8 +236,6 @@ describe("Cloudflare rate-limit retry hint", () => {
               headers: { authorization: "Bearer test-token", "content-type": "application/json" },
               body: JSON.stringify({
                 proof: "signed-proof",
-                notificationsEnabled: true,
-                liveActivitiesEnabled: true,
                 managedTunnelsEnabled: true,
               }),
             }),
@@ -534,12 +411,9 @@ function layerRelayUnlinkTest(input?: {
       EnvironmentLinks.EnvironmentLinks,
       EnvironmentLinks.EnvironmentLinks.of({
         upsert: () => Effect.die("unused upsert"),
-        listDeliveryUsersForEnvironment: () => Effect.die("unused listDeliveryUsersForEnvironment"),
         listForUser: () => Effect.die("unused listForUser"),
         getForUser: input?.getForUser ?? (() => Effect.succeed(null)),
         findActiveManagedForEnvironment: () => Effect.die("unused findActiveManagedForEnvironment"),
-        updateLiveActivityPreference: () =>
-          Effect.die("unexpected Live Activity preference update"),
         setHoldWebhooksWhileOffline: () => Effect.die("unused setHoldWebhooksWhileOffline"),
         revokeForUser: input?.revokeForUser ?? (() => Effect.succeed(false)),
       }),
@@ -1364,7 +1238,7 @@ describe("relay request tracing", () => {
           ),
         ).pipe(Effect.provideService(Tracer.ParentSpan, ambientParent));
         const request = HttpServerRequest.fromWeb(
-          new Request("https://relay.test/v1/mobile/devices?client=mobile", {
+          new Request("https://relay.test/v1/environments?client=mobile", {
             method: "POST",
             headers: {
               authorization: "Bearer secret",
@@ -1379,7 +1253,7 @@ describe("relay request tracing", () => {
 
         expect(spans.map((span) => span.name)).toEqual(["POST", "relay.test.endpoint"]);
         expect(spans[0]?.kind).toBe("server");
-        expect(spans[0]?.attributes.get("url.path")).toBe("/v1/mobile/devices");
+        expect(spans[0]?.attributes.get("url.path")).toBe("/v1/environments");
         expect(spans[0]?.attributes.get("http.response.status_code")).toBe(204);
         expect(spans[0]?.attributes.get("http.request.header.authorization")).toBeUndefined();
         expect(spans[0]?.attributes.get("http.request.header.dpop")).toBeUndefined();
@@ -1408,7 +1282,7 @@ describe("relay request tracing", () => {
         return HttpServerResponse.empty({ status: 204 });
       });
       const request = HttpServerRequest.fromWeb(
-        new Request("https://relay.test/v1/mobile/devices", {
+        new Request("https://relay.test/v1/environments", {
           method: "POST",
           headers: { "user-agent": "MXCode/2.3.0 iPhone" },
         }),
@@ -1426,109 +1300,8 @@ describe("relay request tracing", () => {
 });
 
 describe("relay routing fallback", () => {
-  it.effect("publishes activity for escaped delegated thread IDs longer than 100 characters", () =>
-    Effect.gen(function* () {
-      const environmentId = "environment-1";
-      const environmentPublicKey = "environment-public-key";
-      const published: Array<
-        Parameters<AgentActivityPublisher.AgentActivityPublisher["Service"]["publish"]>[0]
-      > = [];
-      const verified: Array<
-        Parameters<
-          EnvironmentPublishSignatures.EnvironmentPublishSignatures["Service"]["verify"]
-        >[0]
-      > = [];
-      const layerPublisher = Layer.succeed(AgentActivityPublisher.AgentActivityPublisher, {
-        publish: (input) =>
-          Effect.sync(() => {
-            published.push(input);
-            return { ok: true as const, deliveries: [] };
-          }),
-        replayForLiveActivityRegistration: () => Effect.succeed(null),
-        endIdleLiveActivities: Effect.void,
-      });
-      const layerSignatures = Layer.succeed(
-        EnvironmentPublishSignatures.EnvironmentPublishSignatures,
-        {
-          verify: (input) =>
-            Effect.sync(() => {
-              verified.push(input);
-            }),
-        },
-      );
-      const layerAuth = Layer.succeed(RelayEnvironmentAuth, {
-        environmentBearer: (effect) =>
-          effect.pipe(
-            Effect.provideService(RelayEnvironmentPrincipal, {
-              environmentId,
-              environmentPublicKey,
-            }),
-          ),
-      });
-      const layerRoutes = HttpApiBuilder.layer(
-        HttpApi.make("RelayApi").add(RelayApi.groups.server),
-      ).pipe(
-        Layer.provide(
-          RelayHttpApi.layerServerApi.pipe(
-            HttpRouter.provideRequest(
-              Layer.mergeAll(
-                Layer.succeed(RelayConfiguration.RelayConfiguration, relaySettings),
-                Layer.mock(EnvironmentLinks.EnvironmentLinks, {}),
-                Layer.mock(ManagedEndpointAllocations.ManagedEndpointAllocations, {}),
-                Layer.mock(ManagedEndpointProvider.ManagedEndpointProvider, {}),
-              ),
-            ),
-            Layer.provide([layerPublisher, layerSignatures, Layer.mock(HeldHooks.HeldHooks, {})]),
-          ),
-        ),
-        Layer.provide(layerAuth),
-        Layer.provide([NodeServices.layer, NodeHttpPlatform.layer, Etag.layerWeak]),
-      );
-      const httpEffect = yield* HttpRouter.toHttpEffect(
-        Layer.mergeAll(layerRoutes, RelayHttpApi.layerNotFoundRoute, RelayHttpApi.layerCors),
-      ).pipe(Effect.provideService(HttpRouter.RouterConfig, RELAY_HTTP_ROUTER_CONFIG));
-      const threadIds = [
-        "b7c8c522-d244-43dc-875f-7224fce79912",
-        "t".repeat(512),
-        "thread:delegated-task:command%3Amcp%3Ab7c8c522-d244-43dc-875f-7224fce79912%3Adelegate-task%3Agreet-subagent-20260813",
-      ];
-      for (const threadId of threadIds) {
-        const request = HttpServerRequest.fromWeb(
-          new Request(
-            `https://relay.test/v1/environments/${environmentId}/threads/${encodeURIComponent(threadId)}/agent-activity`,
-            {
-              method: "POST",
-              headers: {
-                authorization: "Bearer environment-credential",
-                "content-type": "application/json",
-              },
-              body: '{"state":null,"proof":"signed-proof"}',
-            },
-          ),
-        );
-        const response = yield* httpEffect.pipe(
-          Effect.provideService(HttpServerRequest.HttpServerRequest, request),
-        );
-        expect(response.status).toBe(200);
-      }
-      expect(published).toEqual(
-        threadIds.map((threadId) => ({
-          environmentId,
-          environmentPublicKey,
-          threadId,
-          state: null,
-        })),
-      );
-      expect(verified.map((input) => input.threadId)).toEqual(threadIds);
-    }).pipe(Effect.scoped, Effect.provide(NodeCryptoLayer.layerSignature)),
-  );
-});
-
-describe("relay CORS", () => {
   const origin = "https://app.t3.codes";
-
   class HandlerFailed extends Schema.TaggedError<HandlerFailed>()("HandlerFailed", {}) {}
-
   it.effect("adds CORS headers to handler failures and defects", () =>
     Effect.gen(function* () {
       const httpEffect = yield* HttpRouter.toHttpEffect(

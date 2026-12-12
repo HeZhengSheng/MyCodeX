@@ -24,14 +24,10 @@ import * as HookInbox from "../hooks/HookInbox.ts";
 import { unlinkEnvironmentRecord } from "../http/Api.ts";
 import {
   relayAccountDeletions,
-  relayAgentActivityRows,
-  relayDeliveryAttempts,
   relayEnvironmentCredentials,
   relayEnvironmentLinks,
-  relayLiveActivities,
   relayManagedEndpointAllocations,
   relayManagedTunnelLimits,
-  relayMobileDevices,
 } from "../persistence/schema.ts";
 import * as T3ChatAccounts from "../t3chat/T3ChatAccounts.ts";
 
@@ -209,10 +205,7 @@ const make = Effect.gen(function* () {
           }
           for (const identity of identities) {
             const sameIdentity = (
-              table:
-                | typeof relayEnvironmentLinks
-                | typeof relayEnvironmentCredentials
-                | typeof relayAgentActivityRows,
+              table: typeof relayEnvironmentLinks | typeof relayEnvironmentCredentials,
             ) =>
               and(
                 eq(table.environmentId, identity.environmentId),
@@ -229,11 +222,7 @@ const make = Effect.gen(function* () {
             yield* db
               .delete(relayEnvironmentCredentials)
               .where(sameIdentity(relayEnvironmentCredentials));
-            yield* db.delete(relayAgentActivityRows).where(sameIdentity(relayAgentActivityRows));
           }
-          yield* db.delete(relayLiveActivities).where(eq(relayLiveActivities.userId, userId));
-          yield* db.delete(relayMobileDevices).where(eq(relayMobileDevices.userId, userId));
-          yield* db.delete(relayDeliveryAttempts).where(eq(relayDeliveryAttempts.userId, userId));
           yield* db
             .delete(relayManagedTunnelLimits)
             .where(eq(relayManagedTunnelLimits.userId, userId));

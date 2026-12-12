@@ -40,7 +40,6 @@ vi.mock(import("~/cloud/linkEnvironment"), async (original) => {
           relayUrl: "https://relay.example.com",
           relayIssuer: "https://relay.example.com",
           managedTunnelActive: server.managedTunnelActive,
-          publishAgentActivity: false,
         } satisfies EnvironmentCloudLinkStateResult;
       }).pipe(
         Effect.onInterrupt(() =>

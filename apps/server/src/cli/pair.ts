@@ -43,7 +43,6 @@ import {
 import {
   buildPairingUrl,
   isLoopbackHost,
-  renderTerminalQrCode,
   resolveHeadlessConnectionString,
 } from "../startupAccess.ts";
 import { authScopesFlag } from "./authScopes.ts";
@@ -222,7 +221,6 @@ const formatPairOutput = (input: {
   [
     `Pairing with ${input.serverLabel} (${input.origin}).`,
     "",
-    renderTerminalQrCode(input.pairingUrl),
     "",
     `Pairing URL: ${input.pairingUrl}`,
     `App link: ${buildPairingAppLink(input.pairingUrl)}`,
@@ -537,7 +535,7 @@ export const pairCommand = Command.make("pair", {
   tailscaleServePort: tailscaleServePortFlag,
 }).pipe(
   Command.withDescription(
-    "Mint a pairing token for a running MX Code server and print it as a QR code.",
+    "Mint a pairing token for a running MX Code server and print its pairing link.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {

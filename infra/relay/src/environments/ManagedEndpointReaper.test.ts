@@ -223,14 +223,6 @@ function harness(input?: {
   });
   const config = RelayConfiguration.RelayConfiguration.of({
     relayIssuer: "https://relay.example.test",
-    apns: {
-      environment: "sandbox",
-      teamId: "team-id",
-      keyId: "key-id",
-      privateKey: Redacted.make("private-key"),
-      bundleId: "com.t3tools.mxcode.dev",
-    },
-    apnsDeliveryJobSigningSecret: Redacted.make("job-secret"),
     clerkSecretKey: Redacted.make("clerk-secret"),
     clerkPublishableKey: "pk_test_test",
     clerkJwtAudience: "mx-code-relay",

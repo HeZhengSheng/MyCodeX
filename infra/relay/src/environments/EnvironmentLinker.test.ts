@@ -34,14 +34,6 @@ const environmentKeyPair = NodeCrypto.generateKeyPairSync("ed25519", {
 });
 const config = RelayConfiguration.RelayConfiguration.of({
   relayIssuer: "https://relay.example.test",
-  apns: {
-    environment: "sandbox",
-    teamId: "team-id",
-    keyId: "key-id",
-    privateKey: Redacted.make("private-key"),
-    bundleId: "com.t3tools.mxcode.dev",
-  },
-  apnsDeliveryJobSigningSecret: Redacted.make("job-secret"),
   clerkSecretKey: Redacted.make("clerk-secret"),
   clerkPublishableKey: "pk_test_test",
   clerkJwtAudience: "mx-code-relay",
@@ -66,8 +58,6 @@ const makeRequest = Effect.gen(function* () {
   const challenge = yield* relayTokens.issueLinkChallenge({
     userId: "user_123",
     request: {
-      notificationsEnabled: true,
-      liveActivitiesEnabled: true,
       managedTunnelsEnabled: true,
     },
     jti: "challenge-jti",
@@ -97,13 +87,11 @@ const makeRequest = Effect.gen(function* () {
       providerKind: "manual",
     },
     origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
-    scopes: ["agent_activity_notifications", "managed_tunnels"],
+    scopes: ["managed_tunnels"],
   } satisfies RelayEnvironmentLinkProofPayload;
   return {
     request: {
       proof: signTestJwt(payload, RELAY_LINK_PROOF_TYP, environmentKeyPair.privateKey),
-      notificationsEnabled: true,
-      liveActivitiesEnabled: true,
       managedTunnelsEnabled: false,
     } satisfies RelayEnvironmentLinkRequest,
     payload,
@@ -130,12 +118,9 @@ function layerTest(input?: {
         }),
         Layer.succeed(EnvironmentLinks.EnvironmentLinks, {
           upsert: input?.upsert ?? (() => Effect.void),
-          listDeliveryUsersForEnvironment: () => Effect.succeed([]),
           listForUser: () => Effect.succeed([]),
           getForUser: input?.getForUser ?? (() => Effect.succeed(null)),
           findActiveManagedForEnvironment: () => Effect.succeed([]),
-          updateLiveActivityPreference: () =>
-            Effect.die("unexpected Live Activity preference update"),
           setHoldWebhooksWhileOffline: () => Effect.void,
           revokeForUser: () => Effect.succeed(false),
         }),
@@ -197,8 +182,6 @@ describe("EnvironmentLinker", () => {
       const challenge = yield* relayTokens.issueLinkChallenge({
         userId: "user_123",
         request: {
-          notificationsEnabled: true,
-          liveActivitiesEnabled: true,
           managedTunnelsEnabled: false,
         },
         jti: "publish-only-challenge-jti",
@@ -228,12 +211,10 @@ describe("EnvironmentLinker", () => {
           providerKind: "manual",
         },
         origin: { localHttpHost: "127.0.0.1", localHttpPort: 3773 },
-        scopes: ["agent_activity_notifications"],
+        scopes: [],
       } satisfies RelayEnvironmentLinkProofPayload;
       const request = {
         proof: signTestJwt(payload, RELAY_LINK_PROOF_TYP, environmentKeyPair.privateKey),
-        notificationsEnabled: true,
-        liveActivitiesEnabled: true,
         managedTunnelsEnabled: false,
       } satisfies RelayEnvironmentLinkRequest;
       const linker = yield* EnvironmentLinker.EnvironmentLinker;
