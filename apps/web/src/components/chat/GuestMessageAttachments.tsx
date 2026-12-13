@@ -9,7 +9,7 @@ import { AttachmentImage } from "../media/AttachmentImage";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 
 const IMAGE_FRAME =
-  "aspect-[4/3] overflow-hidden rounded-lg border border-border/80 bg-background/70";
+  "size-22 shrink-0 overflow-clip rounded-xl border border-border/80 bg-background/70";
 const FILE_ROW = "flex min-w-0 items-center gap-2 py-1 text-sm";
 
 /**
@@ -34,7 +34,7 @@ export function GuestMessageAttachments(props: {
   return (
     <div className="flex flex-col items-end gap-2">
       {images.length > 0 ? (
-        <div className="grid w-[210px] grid-cols-2 gap-2">
+        <div className="flex max-w-full flex-wrap justify-end gap-2">
           {images.map((image) => {
             const src = props.imageUrl(image);
             return (
@@ -57,8 +57,8 @@ export function GuestMessageAttachments(props: {
                     />
                   </button>
                 ) : (
-                  <div className="flex size-full items-center justify-center px-2 text-center text-2xs text-muted-foreground/70">
-                    {image.name}
+                  <div className="flex size-full items-center justify-center p-2 text-center text-2xs text-muted-foreground/70">
+                    <span className="line-clamp-3 break-all">{image.name}</span>
                   </div>
                 )}
               </div>

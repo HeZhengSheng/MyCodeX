@@ -2372,6 +2372,54 @@ describe("MessagesTimeline attachments", () => {
     },
   );
 
+  it("renders user message image attachments as a compact horizontal row of square thumbnails", async () => {
+    const src =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    stubbedAsset.url = src;
+    onTestFinished(() => {
+      stubbedAsset.url = "";
+    });
+    const onImageExpand = vi.fn<ComponentProps<typeof MessagesTimeline>["onImageExpand"]>();
+    const attachments = ["one.png", "two.png", "three.png", "four.png"].map((name, index) => ({
+      type: "image" as const,
+      id: `img-${index}`,
+      name,
+      mimeType: "image/png",
+      sizeBytes: 100,
+    }));
+    await using screen = await renderTimeline([message("这是现在的情况", { attachments })], {
+      onImageExpand,
+    });
+
+    const buttons = await vi.waitFor(() => {
+      const items = [
+        ...screen.container.querySelectorAll<HTMLButtonElement>(
+          "[data-user-message-images] button",
+        ),
+      ];
+      expect(items).toHaveLength(4);
+      return items;
+    });
+    const rects = buttons.map((button) => button.getBoundingClientRect());
+    for (const rect of rects) {
+      expect(Math.round(rect.width)).toBe(88);
+      expect(Math.round(rect.height)).toBe(88);
+    }
+    // All four thumbnails sit on one horizontal row in a wide desktop viewport.
+    const topPositions = new Set(rects.map((rect) => Math.round(rect.top)));
+    expect(topPositions.size).toBe(1);
+
+    await click(buttons[2]!);
+    expect(onImageExpand).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        index: 2,
+        images: ["one.png", "two.png", "three.png", "four.png"].map((name) =>
+          expect.objectContaining({ name }),
+        ),
+      }),
+    );
+  });
+
   it.each(["loadedmetadata", "loadeddata", "canplay"])(
     "plays audio with unknown duration after %s and updates the total later",
     async (readyEvent) => {

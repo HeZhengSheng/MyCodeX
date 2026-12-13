@@ -320,19 +320,19 @@ export function BotMessageAttachments({
       {images.length > 0 ? (
         <div
           className={cn(
-            "grid gap-1.5",
-            images.length === 1 ? "max-w-xs grid-cols-1" : "max-w-sm grid-cols-2",
+            "flex max-w-full flex-wrap gap-2",
+            alignEnd ? "justify-end" : "justify-start",
           )}
         >
           {images.map((image) => (
             <div
               key={image.id}
-              className="overflow-hidden rounded-xl border border-border/70 bg-muted/40"
+              className="size-22 shrink-0 overflow-clip rounded-xl border border-border/70 bg-muted/40"
             >
               {image.previewUrl ? (
                 <button
                   type="button"
-                  className="block w-full cursor-zoom-in text-left"
+                  className="block size-full cursor-zoom-in text-left"
                   aria-label={gt("查看大图 {name}", { name: image.name })}
                   onClick={() => {
                     const preview = buildExpandedImagePreview(images, image.id);
@@ -344,15 +344,12 @@ export function BotMessageAttachments({
                     alt={image.name}
                     name={image.name}
                     mimeType={image.mimeType}
-                    className={cn(
-                      "block w-full object-cover",
-                      images.length === 1 ? "max-h-72 object-contain" : "h-36",
-                    )}
+                    className="block size-full object-cover"
                   />
                 </button>
               ) : (
-                <div className="flex h-28 w-36 flex-col items-center justify-center gap-1 px-2 text-center text-2xs text-muted-foreground">
-                  <ImageIcon aria-hidden="true" className="size-4" />
+                <div className="flex size-full flex-col items-center justify-center gap-1 p-2 text-center text-2xs text-muted-foreground">
+                  <ImageIcon aria-hidden="true" className="size-4 shrink-0" />
                   <span className="max-w-full truncate">{image.name}</span>
                 </div>
               )}
