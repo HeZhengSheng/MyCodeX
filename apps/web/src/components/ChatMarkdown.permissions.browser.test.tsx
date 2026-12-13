@@ -218,7 +218,14 @@ it("removes host actions after revocation while keeping file preview and copying
   using _setup = setup();
   await using screen = await renderMarkdown("[Readme](docs/readme.md)");
   await screen.openContextMenu();
-  expect(offeredActions()).toEqual(["open", "reveal", "download", "copy-relative", "copy-full"]);
+  expect(offeredActions()).toEqual([
+    "open",
+    "open-in-default-app",
+    "reveal",
+    "download",
+    "copy-relative",
+    "copy-full",
+  ]);
   await setAllowed(false);
   state.choose.mockResolvedValue("download");
   await screen.openContextMenu();
@@ -274,6 +281,41 @@ it("does not launch an editor after revocation during a native context menu", as
   await act(async () => {
     state.allowed = false;
     choose("open");
+  });
+  expect(state.openEditor).not.toHaveBeenCalled();
+});
+
+it("opens a file in the default app without reveal", async () => {
+  using _setup = setup();
+  state.choose.mockResolvedValue("open-in-default-app");
+  await using screen = await renderMarkdown("[Readme](docs/readme.md)");
+  await screen.openContextMenu();
+  await vi.waitFor(() =>
+    expect(state.openEditor).toHaveBeenCalledExactlyOnceWith({
+      environmentId: threadRef.environmentId,
+      input: { cwd: "/work/docs/readme.md", editor: "file-manager" },
+    }),
+  );
+});
+
+it("does not open a file in the default app after revocation during its workspace lookup", async () => {
+  using _setup = setup();
+  let finishLookup: () => void = () => {
+    throw new Error("Lookup not started");
+  };
+  state.search.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishLookup = () => resolve(AsyncResult.success({ entries: [] }));
+      }),
+  );
+  state.choose.mockResolvedValue("open-in-default-app");
+  await using screen = await renderMarkdown("[Readme](readme.md)");
+  await screen.openContextMenu();
+  expect(state.search).toHaveBeenCalledOnce();
+  await act(async () => {
+    state.allowed = false;
+    finishLookup();
   });
   expect(state.openEditor).not.toHaveBeenCalled();
 });

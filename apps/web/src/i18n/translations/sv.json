@@ -12783,5 +12783,8 @@
   "87b452ec83a325a8": "上传自定义头像",
   "8bb10c55e2e23f20": "MX Connect is out of sync. Reconnect this environment to restore remote access.",
   "76a8f66d44943999": "See your agents and import projects.",
-  "fad049e42a42e78d": "connections server backend local remote access administrative permissions scope pairing links authorized clients sessions revoke endpoint"
+  "fad049e42a42e78d": "connections server backend local remote access administrative permissions scope pairing links authorized clients sessions revoke endpoint",
+  "5a76422e347c98d4": "Öppna i standardapp",
+  "152f07b0897a95ea": "Det gick inte att öppna filen i standardappen",
+  "8ab876b185fdc9f3": "Den här anslutningen kan inte öppna filer i den här miljön."
 }
