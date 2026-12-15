@@ -39,6 +39,7 @@ import {
 import {
   getThreadSortTimestamp,
   planPinnedReorder,
+  resolveThreadActivityTimestamp,
   sortThreads,
   toSortableTimestamp,
   type ThreadSortInput,
@@ -1045,6 +1046,93 @@ export function resolveSidebarFolderDot(
   if (hasUnread) return "unread";
   if (statuses.has("working") || statuses.has("preparing")) return "working";
   return null;
+}
+
+export type SidebarBellFilterTier = "action" | "failed" | "unread" | "working" | "waiting";
+
+const SIDEBAR_BELL_FILTER_RANK: Record<SidebarBellFilterTier, number> = {
+  action: 0,
+  failed: 1,
+  unread: 2,
+  working: 3,
+  waiting: 4,
+};
+
+/**
+ * Classifies a thread for the sidebar bell filter (needs attention + running).
+ * Kept separate from `resolveSidebarFolderDot` so collapsed project folders
+ * continue leaving `waiting` threads quiet.
+ */
+export function resolveSidebarBellFilterTier(
+  thread: ThreadStatusInput & SidebarThreadStatusInput,
+): SidebarBellFilterTier | null {
+  const status = resolveSidebarRowStatus(thread);
+  if (status === "input" || status === "approval" || status === "request" || status === "limited") {
+    return "action";
+  }
+  if (status === "failed") return "failed";
+  if (status === "ready" && hasUnseenCompletion(thread)) return "unread";
+  if (status === "working" || status === "preparing") return "working";
+  if (status === "waiting") return "waiting";
+  return null;
+}
+
+function isSidebarBellAttentionTier(tier: SidebarBellFilterTier): boolean {
+  return tier === "action" || tier === "failed" || tier === "unread";
+}
+
+export function selectSidebarBellThreads<
+  T extends ThreadStatusInput &
+    SidebarThreadStatusInput &
+    Pick<
+      SidebarThreadSummary,
+      "id" | "environmentId" | "latestUserMessageAt" | "latestRun" | "updatedAt"
+    >,
+>(
+  threads: readonly T[],
+  resolveLastVisitedAt?: (thread: T) => string | undefined,
+): {
+  readonly threads: T[];
+  readonly attentionCount: number;
+  readonly runningCount: number;
+} {
+  const matched: Array<{
+    readonly thread: T;
+    readonly rank: number;
+    readonly activityMs: number;
+  }> = [];
+  let attentionCount = 0;
+  let runningCount = 0;
+
+  for (const thread of threads) {
+    const tier = resolveSidebarBellFilterTier(
+      resolveLastVisitedAt ? { ...thread, lastVisitedAt: resolveLastVisitedAt(thread) } : thread,
+    );
+    if (tier === null) continue;
+    if (isSidebarBellAttentionTier(tier)) attentionCount += 1;
+    else runningCount += 1;
+    const timestamp = resolveThreadActivityTimestamp(thread);
+    const activityMs = toSortableTimestamp(timestamp ?? undefined) ?? Number.NEGATIVE_INFINITY;
+    matched.push({
+      thread,
+      rank: SIDEBAR_BELL_FILTER_RANK[tier],
+      activityMs,
+    });
+  }
+
+  matched.sort(
+    (left, right) =>
+      left.rank - right.rank ||
+      right.activityMs - left.activityMs ||
+      left.thread.id.localeCompare(right.thread.id) ||
+      left.thread.environmentId.localeCompare(right.thread.environmentId),
+  );
+
+  return {
+    threads: matched.map((entry) => entry.thread),
+    attentionCount,
+    runningCount,
+  };
 }
 
 /**

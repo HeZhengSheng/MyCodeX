@@ -101,6 +101,7 @@ import {
   hasUnseenCompletion,
   resolveSidebarRowAccessibility,
   type SidebarDropVerb,
+  type SidebarThreadStatus,
   resolveSidebarRowStatus,
   resolveThreadLastVisitedAt,
   shouldRecedeSidebarThread,
@@ -646,6 +647,103 @@ function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: 
   return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
 }
 
+interface SidebarThreadTopStatus {
+  readonly label: string;
+  readonly icon: keyof typeof TOP_STATUS_ICONS;
+  readonly className: string;
+}
+
+function useSidebarThreadTopStatus(input: {
+  readonly thread: SidebarThreadSummary;
+  readonly status: SidebarThreadStatus;
+  readonly isUnread: boolean;
+  readonly isWoke?: boolean;
+}): SidebarThreadTopStatus | null {
+  const gt = useGT();
+  const { thread, status, isUnread, isWoke = false } = input;
+  if (status === "connecting" || status === "reconnecting" || status === "offline") {
+    return {
+      label:
+        status === "connecting"
+          ? gt("Connecting")
+          : status === "reconnecting"
+            ? gt("Reconnecting")
+            : gt("Offline"),
+      icon: "connection",
+      className: "text-muted-foreground",
+    };
+  }
+  if (status === "preparing" || status === "working") {
+    return {
+      label:
+        status === "preparing"
+          ? gt("Setting up")
+          : thread.goal?.status === "active"
+            ? gt("Goal", { $context: "thread status: working on a goal" })
+            : gt("Working", { $context: "thread status" }),
+      icon: "working",
+      className: "text-info-foreground",
+    };
+  }
+  if (status === "waiting") {
+    return {
+      label: gt("Waiting", { $context: "thread status" }),
+      icon: "waiting",
+      className: "text-muted-foreground",
+    };
+  }
+  if (status === "approval") {
+    return {
+      label: gt("Approval", { $context: "thread status: needs approval" }),
+      icon: "approval",
+      className: "text-warning-foreground",
+    };
+  }
+  if (status === "input") {
+    return {
+      label: gt("Input", { $context: "thread status: needs user input" }),
+      icon: "input",
+      className: "text-indigo-600 dark:text-indigo-300",
+    };
+  }
+  if (status === "request") {
+    return {
+      label: gt("Request", { $context: "thread status: guest request" }),
+      icon: "request",
+      className: "text-guest-foreground",
+    };
+  }
+  if (status === "limited") {
+    return {
+      label: gt("Limited", { $context: "thread status: usage limited" }),
+      icon: "failed",
+      className: "text-warning-foreground",
+    };
+  }
+  if (status === "failed") {
+    return {
+      label: gt("Failed", { $context: "thread status" }),
+      icon: "failed",
+      className: "text-error-foreground",
+    };
+  }
+  if (isWoke) {
+    return {
+      label: gt("Woke", { $context: "thread status: woke from snooze" }),
+      icon: "woke",
+      className: "text-warning-foreground",
+    };
+  }
+  if (isUnread) {
+    return {
+      label: gt("Done", { $context: "thread status" }),
+      icon: "done",
+      className: "text-success-foreground",
+    };
+  }
+  return null;
+}
+
 type SidebarThreadRowProps = {
   thread: SidebarThreadSummary;
   variant: "card" | "slim" | "folder";
@@ -872,80 +970,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     isActive: props.isActive,
     isSelected,
   });
-  const runStatus =
-    status === "preparing" || status === "working"
-      ? {
-          label:
-            status === "preparing"
-              ? gt("Setting up")
-              : thread.goal?.status === "active"
-                ? gt("Goal", { $context: "thread status: working on a goal" })
-                : gt("Working", { $context: "thread status" }),
-          icon: "working" as const,
-          className: "text-info-foreground",
-        }
-      : status === "waiting"
-        ? {
-            label: gt("Waiting", { $context: "thread status" }),
-            icon: "waiting" as const,
-            className: "text-muted-foreground",
-          }
-        : status === "approval"
-          ? {
-              label: gt("Approval", { $context: "thread status: needs approval" }),
-              icon: "approval" as const,
-              className: "text-warning-foreground",
-            }
-          : status === "input"
-            ? {
-                label: gt("Input", { $context: "thread status: needs user input" }),
-                icon: "input" as const,
-                className: "text-indigo-600 dark:text-indigo-300",
-              }
-            : status === "request"
-              ? {
-                  label: gt("Request", { $context: "thread status: guest request" }),
-                  icon: "request" as const,
-                  className: "text-guest-foreground",
-                }
-              : status === "limited"
-                ? {
-                    label: gt("Limited", { $context: "thread status: usage limited" }),
-                    icon: "failed" as const,
-                    className: "text-warning-foreground",
-                  }
-                : status === "failed"
-                  ? {
-                      label: gt("Failed", { $context: "thread status" }),
-                      icon: "failed" as const,
-                      className: "text-error-foreground",
-                    }
-                  : isWoke
-                    ? {
-                        label: gt("Woke", { $context: "thread status: woke from snooze" }),
-                        icon: "woke" as const,
-                        className: "text-warning-foreground",
-                      }
-                    : isUnread
-                      ? {
-                          label: gt("Done", { $context: "thread status" }),
-                          icon: "done" as const,
-                          className: "text-success-foreground",
-                        }
-                      : null;
-  const topStatus =
-    status === "connecting" || status === "reconnecting" || status === "offline"
-      ? {
-          label:
-            status === "connecting"
-              ? gt("Connecting")
-              : status === "reconnecting"
-                ? gt("Reconnecting")
-                : gt("Offline"),
-          icon: "connection" as const,
-          className: "text-muted-foreground",
-        }
-      : runStatus;
+  const topStatus = useSidebarThreadTopStatus({ thread, status, isUnread, isWoke });
   const isWokeStatus = topStatus?.icon === "woke";
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
@@ -2088,16 +2113,22 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   const messages = useMessages();
   const thread =
     useThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ?? props.thread;
+  const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+  const threadKey = scopedThreadKey(threadRef);
+  const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById[threadKey]);
+  const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
+  const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
+  const status = resolveSidebarRowStatus({ ...thread, lastVisitedAt });
+  const topStatus = useSidebarThreadTopStatus({ thread, status, isUnread });
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
-    statusLabel: null,
+    statusLabel: topStatus?.label ?? null,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isRouteActive,
   });
-  const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   // Results only drag out as chat context; the row keeps its own listbox attributes.
   const { listeners: dragListeners, setNodeRef: setDragNodeRef } = useDraggable({
-    id: scopedThreadKey(threadRef),
+    id: threadKey,
   });
   const { leaseLiveStatus, rowRef: leaseRowRef } = useSidebarRowSubscriptionLease(
     props.isHighlighted || props.isRouteActive,
@@ -2260,9 +2291,36 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
                 settled={props.isSettled}
               />
             </span>
-            <span className="min-w-8 shrink-0 text-right text-xs text-muted-foreground/55 tabular-nums">
-              <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
-            </span>
+            {topStatus ? (
+              <span
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1 text-xs font-medium tabular-nums",
+                  topStatus.className,
+                )}
+              >
+                <TopStatusIcon icon={topStatus.icon} className="size-3.5" />
+                <span>{topStatus.label}</span>
+                {status === "preparing" || status === "working" ? (
+                  <span aria-hidden>
+                    <WorkingDuration
+                      environmentId={thread.environmentId}
+                      startedAt={resolveWorkingStartedAt(thread)}
+                    />
+                  </span>
+                ) : status === "waiting" ? (
+                  <span aria-hidden>
+                    <WorkingDuration
+                      environmentId={thread.environmentId}
+                      startedAt={thread.latestRun?.completedAt ?? null}
+                    />
+                  </span>
+                ) : null}
+              </span>
+            ) : (
+              <span className="min-w-8 shrink-0 text-right text-xs text-muted-foreground/55 tabular-nums">
+                <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
+              </span>
+            )}
           </span>
           {props.searchMatch ? (
             <ThreadSearchMatchExcerpt

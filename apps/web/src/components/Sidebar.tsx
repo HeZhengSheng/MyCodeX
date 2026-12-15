@@ -200,11 +200,11 @@ import {
   resolveSidebarSweepKeys,
   resolveSidebarDropTarget,
   resolveSidebarDropVerb,
-  resolveSidebarFolderDot,
   resolveSidebarThreadSection,
   resolveSidebarReorderableThreadKeys,
   resolveThreadLastVisitedAt,
   searchSidebarThreads,
+  selectSidebarBellThreads,
   shouldCreateNewThreadInCurrentProject,
   shouldNavigateAfterThreadPark,
   sidebarListItemId,
@@ -1381,18 +1381,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   if (messageOrder !== shownMessageOrder) setShownMessageOrder(messageOrder);
   const { titleMatches: threadTitleResults, contentMatches: threadContentResults } =
     searchSidebarThreads(searchableThreads, threadSearchQuery, new Set(messageOrder.keys));
-  const attentionThreads = searchableThreads.filter((thread) => {
-    const status = resolveSidebarFolderDot([
-      {
-        ...thread,
-        lastVisitedAt: resolveThreadLastVisitedAt(
-          thread.lastVisitedAt,
-          localLastVisitedAt[threadShellKey(thread)],
-        ),
-      },
-    ]);
-    return status === "attention" || status === "failed" || status === "unread";
-  });
+  const {
+    threads: attentionThreads,
+    attentionCount,
+    runningCount,
+  } = selectSidebarBellThreads(searchableThreads, (thread) =>
+    resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt[threadShellKey(thread)]),
+  );
   const attentionKeys = new Set(attentionThreads.map(threadShellKey));
   const queryResults = [...threadTitleResults, ...threadContentResults];
   const threadSearchResults = !attentionOnly
@@ -3103,7 +3098,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 }
               }}
               attentionOnly={attentionOnly}
-              attentionCount={attentionThreads.length}
+              attentionCount={attentionCount}
+              runningCount={runningCount}
               onToggleAttention={() => {
                 clearSelection();
                 setProjectSectionExpanded(true);
@@ -3362,7 +3358,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   aria-label={
                     isSearchingThreads
                       ? gt("Thread search results")
-                      : gt("Threads that need attention")
+                      : gt("Threads that need attention or are running")
                   }
                   className="flex flex-col gap-px"
                 >
@@ -3420,7 +3416,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 className="px-2 py-6 text-center text-xs text-sidebar-muted-foreground"
               >
                 {!isSearchingThreads
-                  ? gt("No threads need attention")
+                  ? gt("No threads need attention or are running")
                   : threadSearch.isPending
                     ? gt("Searching thread messages…")
                     : threadSearch.failed

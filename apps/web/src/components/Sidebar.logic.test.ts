@@ -37,7 +37,9 @@ import {
   type SidebarSection,
   resolveSidebarDropVerb,
   groupSidebarThreadsByProject,
+  resolveSidebarBellFilterTier,
   resolveSidebarFolderDot,
+  selectSidebarBellThreads,
   sidebarFolderExpansionKeys,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
@@ -1805,6 +1807,162 @@ describe("resolveSidebarFolderDot", () => {
     expect(resolveSidebarFolderDot([idle, working])).toBe("working");
     expect(resolveSidebarFolderDot([working, unread])).toBe("unread");
     expect(resolveSidebarFolderDot([unread, limited])).toBe("attention");
+  });
+});
+
+describe("resolveSidebarBellFilterTier & selectSidebarBellThreads", () => {
+  it("classifies attention, failure, unread, working, and waiting tiers while excluding idle and offline", () => {
+    const base = {
+      id: ThreadId.make("t-base"),
+      environmentId: EnvironmentId.make("env-1"),
+      hasActionableProposedPlan: false,
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      interactionMode: "default" as const,
+      latestUserMessageAt: null,
+      latestRun: makeLatestRun(),
+      lastVisitedAt: "2026-03-09T10:06:00.000Z",
+      updatedAt: "2026-03-09T10:06:00.000Z",
+      runtime: null,
+    };
+    const runtime = {
+      status: "running" as const,
+      activeRunId: null,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerName: "Codex",
+      lastError: null,
+      updatedAt: "2026-03-09T10:00:00.000Z",
+    };
+
+    expect(resolveSidebarBellFilterTier(base)).toBeNull();
+    expect(resolveSidebarBellFilterTier({ ...base, hasPendingApprovals: true })).toBe("action");
+    expect(resolveSidebarBellFilterTier({ ...base, hasPendingUserInput: true })).toBe("action");
+    expect(resolveSidebarBellFilterTier({ ...base, pendingGuestMessageCount: 1 })).toBe("action");
+    expect(
+      resolveSidebarBellFilterTier({
+        ...base,
+        runtime: { ...runtime, status: "failed" as const, lastErrorClass: "usage_limit" as const },
+      }),
+    ).toBe("action");
+    expect(
+      resolveSidebarBellFilterTier({
+        ...base,
+        latestRun: {
+          ...makeLatestRun({ completedAt: "2026-03-09T10:07:00.000Z" }),
+          status: "failed" as const,
+        },
+        runtime: { ...runtime, status: "failed" as const },
+      }),
+    ).toBe("failed");
+    // A failure the user already opened settles out of the bell filter.
+    expect(
+      resolveSidebarBellFilterTier({
+        ...base,
+        latestRun: {
+          ...makeLatestRun({ completedAt: "2026-03-09T10:05:00.000Z" }),
+          status: "failed" as const,
+        },
+        runtime: { ...runtime, status: "failed" as const },
+      }),
+    ).toBeNull();
+    expect(
+      resolveSidebarBellFilterTier({ ...base, lastVisitedAt: "2026-03-09T10:04:00.000Z" }),
+    ).toBe("unread");
+    expect(resolveSidebarBellFilterTier({ ...base, runtime })).toBe("working");
+    expect(
+      resolveSidebarBellFilterTier({
+        ...base,
+        runtime: { ...runtime, status: "preparing" as const },
+      }),
+    ).toBe("working");
+    expect(resolveSidebarBellFilterTier({ ...base, runtime, blockedOnThreadWait: true })).toBe(
+      "waiting",
+    );
+    expect(
+      resolveSidebarBellFilterTier({
+        ...base,
+        runtime: { ...runtime, status: "idle" as const },
+      }),
+    ).toBe("waiting");
+    // Connection-loss states are not treated as running in the bell filter.
+    expect(
+      resolveSidebarBellFilterTier({
+        ...base,
+        runtime,
+        connectionPhase: "reconnecting" as const,
+      }),
+    ).toBeNull();
+  });
+
+  it("orders threads by urgency tier and then most recent activity, and splits counts", () => {
+    const runtime = {
+      status: "running" as const,
+      activeRunId: null,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      providerName: "Codex",
+      lastError: null,
+      updatedAt: "2026-03-09T10:00:00.000Z",
+    };
+    const makeItem = (id: string, updatedAt: string, overrides: Record<string, unknown> = {}) => ({
+      id: ThreadId.make(id),
+      environmentId: EnvironmentId.make("env-1"),
+      hasActionableProposedPlan: false,
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      interactionMode: "default" as const,
+      latestUserMessageAt: updatedAt,
+      latestRun: makeLatestRun({ completedAt: "2026-03-09T10:05:00.000Z" }),
+      lastVisitedAt: "2026-03-09T10:06:00.000Z",
+      updatedAt,
+      runtime: null,
+      ...overrides,
+    });
+
+    const waiting = makeItem("waiting", "2026-03-09T10:15:00.000Z", {
+      runtime: { ...runtime, status: "idle" as const },
+    });
+    const workingOld = makeItem("working-old", "2026-03-09T10:10:00.000Z", { runtime });
+    const workingNew = makeItem("working-new", "2026-03-09T10:12:00.000Z", { runtime });
+    const unread = makeItem("unread", "2026-03-09T10:08:00.000Z", {
+      lastVisitedAt: "2026-03-09T10:04:00.000Z",
+    });
+    const failed = makeItem("failed", "2026-03-09T10:07:00.000Z", {
+      latestRun: {
+        ...makeLatestRun({ completedAt: "2026-03-09T10:07:00.000Z" }),
+        status: "failed" as const,
+      },
+      runtime: { ...runtime, status: "failed" as const },
+    });
+    const approvalOld = makeItem("approval-old", "2026-03-09T10:01:00.000Z", {
+      hasPendingApprovals: true,
+    });
+    const inputNew = makeItem("input-new", "2026-03-09T10:09:00.000Z", {
+      hasPendingUserInput: true,
+    });
+    const idle = makeItem("idle", "2026-03-09T10:20:00.000Z");
+
+    const result = selectSidebarBellThreads([
+      waiting,
+      idle,
+      workingOld,
+      unread,
+      workingNew,
+      failed,
+      approvalOld,
+      inputNew,
+    ]);
+
+    expect(result.attentionCount).toBe(4);
+    expect(result.runningCount).toBe(3);
+    expect(result.threads.map((thread) => thread.id)).toEqual([
+      "input-new",
+      "approval-old",
+      "failed",
+      "unread",
+      "working-new",
+      "working-old",
+      "waiting",
+    ]);
   });
 });
 

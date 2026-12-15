@@ -24,6 +24,7 @@ export interface SidebarThreadHeaderProps {
   searchButtonRef: RefObject<HTMLButtonElement | null>;
   attentionOnly: boolean;
   attentionCount: number;
+  runningCount: number;
   onToggleAttention: () => void;
   onAddProject: () => void;
   onNewThread: (event: ReactMouseEvent) => void;
@@ -51,6 +52,7 @@ export function SidebarThreadHeader({
   searchButtonRef,
   attentionOnly,
   attentionCount,
+  runningCount,
   onToggleAttention,
   onAddProject,
   onNewThread,
@@ -74,23 +76,44 @@ export function SidebarThreadHeader({
   const newThreadLabel = newThreadShortcutLabel
     ? gt("New thread ({shortcut})", { shortcut: newThreadShortcutLabel })
     : gt("New thread");
+  const bellDotKind = attentionCount > 0 ? "attention" : runningCount > 0 ? "running" : null;
+  const bellTooltip =
+    attentionCount > 0 && runningCount > 0
+      ? gt(
+          "{attentionCount, plural, one {{attentionCount} needs attention} other {{attentionCount} need attention}}, {runningCount} running",
+          { attentionCount, runningCount },
+        )
+      : attentionCount > 0
+        ? gt(
+            "{count, plural, one {{count} thread needs attention} other {{count} threads need attention}}",
+            { count: attentionCount },
+          )
+        : runningCount > 0
+          ? gt("{count, plural, one {{count} thread running} other {{count} threads running}}", {
+              count: runningCount,
+            })
+          : gt("No threads need attention or are running");
 
   return (
     <>
       <SidebarSectionHeader title={gt("Projects")} expanded={expanded} onToggle={onToggle}>
         <SidebarHeaderIconButton
-          label={gt("Threads that need attention")}
+          label={gt("Threads that need attention or are running")}
           aria-pressed={attentionOnly}
-          tooltip={gt(
-            "{count, plural, one {{count} thread needs attention} other {{count} threads need attention}}",
-            { count: attentionCount },
-          )}
+          tooltip={bellTooltip}
           onClick={onToggleAttention}
           isActive={attentionOnly}
         >
           <BellIcon />
-          {attentionCount > 0 ? (
-            <span aria-hidden className="absolute right-1 top-1 size-1.5 rounded-full bg-warning" />
+          {bellDotKind !== null ? (
+            <span
+              aria-hidden
+              data-bell-dot={bellDotKind}
+              className={cn(
+                "absolute right-1 top-1 size-1.5 rounded-full",
+                bellDotKind === "attention" ? "bg-warning" : "bg-info",
+              )}
+            />
           ) : null}
         </SidebarHeaderIconButton>
         <SidebarHeaderIconButton

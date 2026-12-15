@@ -12521,7 +12521,6 @@
   "6b07ea34f850d8ac": "新建第一个 Bot",
   "2754b036858d4dda": "Filter bots",
   "ec5fcdd0a9f08b85": "{count, plural, one {{count} thread needs attention} other {{count} threads need attention}}",
-  "315c8dbd6f295a6b": "Threads that need attention",
   "ebbd3b0d5502f68c": "No matching bots",
   "54cec4740b8633b9": "撤销",
   "4afc5fae09124757": "Bot avatar",
@@ -12571,7 +12570,6 @@
   "d7b1a996560503a5": "描述这个 Bot 的职责范围、回答风格、常用口径",
   "1cad753808833daf": "恢复并执行",
   "085f3d64c434cafd": "Bots",
-  "e34906030e007e6e": "No threads need attention",
   "16a86d1317db9241": "操作失败，请刷新状态后重试。",
   "73f62413ee9b3303": "发送",
   "7bc64617dd541c97": "切换 {name} 运行状态",
@@ -12779,5 +12777,9 @@
   "fad049e42a42e78d": "connections server backend local remote access administrative permissions scope pairing links authorized clients sessions revoke endpoint",
   "5a76422e347c98d4": "Abrir no app padrão",
   "152f07b0897a95ea": "Não foi possível abrir o arquivo no app padrão",
-  "8ab876b185fdc9f3": "Esta conexão não pode abrir arquivos neste ambiente."
+  "8ab876b185fdc9f3": "Esta conexão não pode abrir arquivos neste ambiente.",
+  "a80ccd79c7ed892f": "Conversas que precisam de atenção ou estão em execução",
+  "6ea51b4e85b5897e": "Nenhuma conversa precisa de atenção ou está em execução",
+  "28300d7b11d7942b": "{count, plural, one {{count} conversa em execução} other {{count} conversas em execução}}",
+  "05197e7b19c33f8d": "{attentionCount, plural, one {{attentionCount} precisa de atenção} other {{attentionCount} precisam de atenção}}, {runningCount} em execução"
 }
