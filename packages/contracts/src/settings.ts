@@ -1,5 +1,10 @@
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
+  DEFAULT_DESKTOP_AGENT_SETTINGS,
+  DesktopAgentSettings,
+  DesktopAgentSettingsPatch,
+} from "./desktopAgent.ts";
+import {
   AuthOrchestrationOperateScope,
   AuthAccessWriteScope,
   AuthSettingsWriteScope,
@@ -1529,6 +1534,9 @@ export const ServerSettings = Schema.Struct({
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  desktopAgent: DesktopAgentSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_DESKTOP_AGENT_SETTINGS)),
+  ),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -1916,6 +1924,7 @@ export const ServerSettingsPatch = Schema.Struct({
    */
   mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  desktopAgent: Schema.optionalKey(DesktopAgentSettingsPatch),
   agentTools: Schema.optionalKey(
     Schema.Struct({
       skill: Schema.optionalKey(
@@ -1969,6 +1978,7 @@ export function requiredScopesForServerSettingsPatch(
       key === "usageLimitSources" ||
       key === "textGenerators" ||
       key === "secretProviders" ||
+      key === "desktopAgent" ||
       // A server is a command T3 runs for every agent, like a provider binary.
       key === "mcpServers"
     ) {

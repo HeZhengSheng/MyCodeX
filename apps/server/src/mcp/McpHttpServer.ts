@@ -106,6 +106,8 @@ import {
   DeviceScreenshotToolkit,
   DeviceStandardToolkit,
 } from "./toolkits/device/tools.ts";
+import * as DesktopHandlers from "./toolkits/desktop/handlers.ts";
+import { DesktopToolkit } from "./toolkits/desktop/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import { BotToolkit } from "./toolkits/bot/tools.ts";
@@ -1364,6 +1366,8 @@ export const layerDeviceToolkit = Layer.mergeAll(
   layerDeviceScreenshotRegistration,
 );
 
+const layerDesktopToolkit = toolkitRegistration(DesktopToolkit, DesktopHandlers.layer);
+
 /**
  * `McpServer` for in-process calls, which provide `McpInvocationContext`
  * around `callTool` as the auth middleware does for each /mcp request.
@@ -1409,6 +1413,7 @@ export const layerTools = Layer.mergeAll(
   layerPullRequestsToolkit,
   layerIssuesToolkit,
   layerDeviceToolkit,
+  layerDesktopToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
 );

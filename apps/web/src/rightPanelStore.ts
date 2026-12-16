@@ -26,6 +26,7 @@ const RIGHT_PANEL_KINDS = [
   "file",
   "preview",
   "device",
+  "desktop-agent",
   "terminal",
   "pull-request",
   "pull-requests",
@@ -48,6 +49,7 @@ export type RightPanelSurface =
   | { id: `browser:${string}`; kind: "preview"; resourceId: string }
   | { id: "browser:new"; kind: "preview"; resourceId: null }
   | { id: "device" | `device:${string}`; kind: "device"; target?: DeviceTabTarget; title?: string }
+  | { id: "desktop-agent"; kind: "desktop-agent" }
   | {
       id: `terminal:${string}`;
       kind: "terminal";
@@ -301,6 +303,8 @@ const singletonSurface = (
       return { id: "pull-requests", kind };
     case "device":
       return { id: "device", kind };
+    case "desktop-agent":
+      return { id: "desktop-agent", kind };
   }
 };
 

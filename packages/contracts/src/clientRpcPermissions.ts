@@ -116,6 +116,28 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
   // Send stores and sends a report from a thread's turn: the bar of running that thread.
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopAgentSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.desktopAgentRunTask]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopAgentAct]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopAgentStop]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopAgentConfirm]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopAgentSetMode]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopAgentClearDrawings]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopAgentListWindows]: AuthOrchestrationReadScope,
+  [WS_METHODS.desktopAgentListAppNotes]: AuthOrchestrationReadScope,
+  [WS_METHODS.desktopAgentAddAppNote]: AuthSettingsWriteScope,
+  [WS_METHODS.desktopAgentRemoveAppNote]: AuthSettingsWriteScope,
+  [WS_METHODS.desktopAgentClearAppNotes]: AuthSettingsWriteScope,
+  [WS_METHODS.desktopAgentListModels]: AuthOrchestrationReadScope,
+  [WS_METHODS.desktopAgentDoctor]: AuthOrchestrationReadScope,
+  [WS_METHODS.desktopAgentBench]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopAgentListSpeechModels]: AuthOrchestrationReadScope,
+  [WS_METHODS.desktopAgentInstallSpeechModel]: AuthSettingsWriteScope,
+  [WS_METHODS.desktopAgentRemoveSpeechModel]: AuthSettingsWriteScope,
+  [WS_METHODS.desktopAgentTranscribe]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopAgentLiveStart]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopAgentLiveStop]: AuthOrchestrationOperateScope,
+  [WS_METHODS.desktopAgentLiveAudio]: AuthOrchestrationOperateScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

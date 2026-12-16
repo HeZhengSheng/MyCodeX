@@ -2,6 +2,7 @@ import {
   AntigravitySettings,
   ClaudeSettings,
   CodexSettings,
+  DesktopAgentSettings,
   EasDeviceHostConfig,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
@@ -43,6 +44,7 @@ const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
 const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const easDeviceHostSecretFields = secretSettingsFields(EasDeviceHostConfig);
 const simlockDeviceHostSecretFields = secretSettingsFields(SimlockDeviceHostConfig);
+const desktopAgentSecretFields = secretSettingsFields(DesktopAgentSettings);
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
 
 export interface SettingsSecret {
@@ -239,6 +241,13 @@ function mapSecretFieldGroups(
       ) as SimlockDeviceHostConfig,
   );
 
+  const desktopAgent = mapFields(
+    settings.desktopAgent,
+    desktopAgentSecretFields,
+    (field, serverHost) =>
+      `desktop-agent-${encode(field)}${serverHost === null ? "" : `-${encode(serverHost)}`}`,
+  ) as DesktopAgentSettings;
+
   return {
     ...settings,
     providerInstances,
@@ -247,6 +256,7 @@ function mapSecretFieldGroups(
     textGenerators,
     easDeviceHosts,
     simlockDeviceHosts,
+    desktopAgent,
   };
 }
 

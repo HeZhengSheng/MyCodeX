@@ -36,6 +36,11 @@ const DiffPanel = lazy(() => import("../DiffPanel"));
 const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
+const DesktopAgentPanel = lazy(() =>
+  import("../desktopAgent/DesktopAgentPanel").then((module) => ({
+    default: module.DesktopAgentPanel,
+  })),
+);
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 
 type RightPanelTerminalProps = Omit<
@@ -262,6 +267,20 @@ export function RightPanelSurfaceContent(props: {
             surface={surface}
             visible={visible}
             onDismissSetup={() => {
+              props.onCloseSurface(surface);
+              useRightPanelStore.getState().show(threadRef);
+            }}
+          />
+        </Suspense>
+      );
+    case "desktop-agent":
+      return (
+        <Suspense fallback={null}>
+          <DesktopAgentPanel
+            key={surface.id}
+            threadRef={threadRef}
+            visible={visible}
+            onClose={() => {
               props.onCloseSurface(surface);
               useRightPanelStore.getState().show(threadRef);
             }}

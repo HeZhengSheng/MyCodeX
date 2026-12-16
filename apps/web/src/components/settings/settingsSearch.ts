@@ -35,6 +35,7 @@ export type SettingsPath =
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
+  | "/settings/desktop-agent"
   | "/settings/scheduled-tasks"
   | "/settings/bots"
   | "/settings/source-control"
@@ -115,6 +116,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
+  "/settings/desktop-agent": msg("Desktop agent"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/bots": msg("Bots"),
   "/settings/source-control": msg("Source control & issues"),
@@ -164,6 +166,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
+      "/settings/desktop-agent",
       "/settings/scheduled-tasks",
       "/settings/bots",
     ],
@@ -1047,6 +1050,50 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("simulator support xcode android studio sdk avd runtime")],
   },
   {
+    id: "desktop-agent-general",
+    title: msg("Windows Desktop Agent"),
+    to: "/settings/desktop-agent",
+    windowsOnly: true,
+    searchTerms: [
+      msg("freefall windows automation control dry-run background guide drive sendinput"),
+    ],
+  },
+  {
+    id: "desktop-agent-models",
+    title: msg("Desktop Agent planner & keys"),
+    to: "/settings/desktop-agent",
+    windowsOnly: true,
+    searchTerms: [msg("planner decider live dexter openrouter deepseek gemini claude openai")],
+  },
+  {
+    id: "desktop-agent-speech",
+    title: msg("Desktop Agent speech & voice"),
+    to: "/settings/desktop-agent",
+    windowsOnly: true,
+    searchTerms: [msg("stt tts whisper parakeet canary onnx push-to-talk")],
+  },
+  {
+    id: "desktop-agent-hotkeys",
+    title: msg("Desktop Agent global hotkeys"),
+    to: "/settings/desktop-agent",
+    windowsOnly: true,
+    searchTerms: [msg("alt space control space command bar shortcut")],
+  },
+  {
+    id: "desktop-agent-privacy",
+    title: msg("Desktop Agent privacy & excluded apps"),
+    to: "/settings/desktop-agent",
+    windowsOnly: true,
+    searchTerms: [msg("excluded apps password black mask private capture")],
+  },
+  {
+    id: "desktop-agent-app-notes",
+    title: msg("Desktop Agent per-app notes"),
+    to: "/settings/desktop-agent",
+    windowsOnly: true,
+    searchTerms: [msg("per app notes hints memory")],
+  },
+  {
     id: "browser-profiles",
     title: msg("Browser profiles"),
     to: "/settings/browser",
@@ -1422,6 +1469,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/threads": null,
   "/settings/browser": null,
   "/settings/devices": null,
+  "/settings/desktop-agent": "environment",
   "/settings/source-control": "environment-defaults",
   "/settings/worktrees": "project-defaults",
   "/settings/connections": "connections",
