@@ -46,6 +46,7 @@ import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 
 import { APP_VERSION } from "../branding";
+import { resolveCloudPublicConfig } from "../cloud/publicConfig";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
 import {
@@ -69,12 +70,27 @@ import { clientPresentationMetadata } from "./clientMetadata";
 import { m } from "../i18n/messages";
 
 let nextObservedRpcRequestId = 0;
+let verifiedOnlineDespiteNavigator = false;
 
 function currentNetworkStatus(): "unknown" | "offline" | "online" {
   if (typeof navigator === "undefined") {
     return "unknown";
   }
-  return navigator.onLine ? "online" : "offline";
+  return navigator.onLine || verifiedOnlineDespiteNavigator ? "online" : "offline";
+}
+
+const OFFLINE_PROBE_TIMEOUT_MS = 4_000;
+
+function connectivityProbeRequest(): {
+  readonly url: string;
+  readonly method: "GET" | "HEAD";
+} | null {
+  if (typeof window === "undefined") return null;
+  const relayUrl = resolveCloudPublicConfig().relayUrl;
+  if (relayUrl) {
+    return { url: new URL("/health", relayUrl).toString(), method: "GET" };
+  }
+  return { url: window.location.href, method: "HEAD" };
 }
 
 const layerConnectivity = Connectivity.layer({
@@ -82,14 +98,62 @@ const layerConnectivity = Connectivity.layer({
   changes: Stream.callback((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {
-        const online = () => Queue.offerUnsafe(queue, "online");
-        const offline = () => Queue.offerUnsafe(queue, "offline");
+        let probeAbort: AbortController | null = null;
+        const cancelProbe = () => {
+          probeAbort?.abort();
+          probeAbort = null;
+        };
+        const probeIfOffline = () => {
+          if (
+            typeof navigator === "undefined" ||
+            navigator.onLine ||
+            verifiedOnlineDespiteNavigator ||
+            typeof fetch !== "function"
+          ) {
+            return;
+          }
+          const request = connectivityProbeRequest();
+          if (!request || probeAbort !== null) return;
+          const controller = new AbortController();
+          probeAbort = controller;
+          const timer = setTimeout(() => controller.abort(), OFFLINE_PROBE_TIMEOUT_MS);
+          void fetch(request.url, {
+            method: request.method,
+            cache: "no-store",
+            signal: controller.signal,
+          })
+            .then(() => {
+              if (controller.signal.aborted || probeAbort !== controller) return;
+              verifiedOnlineDespiteNavigator = true;
+              Queue.offerUnsafe(queue, "online");
+            })
+            .catch(() => {})
+            .finally(() => {
+              clearTimeout(timer);
+              if (probeAbort === controller) {
+                probeAbort = null;
+              }
+            });
+        };
+        const online = () => {
+          verifiedOnlineDespiteNavigator = false;
+          cancelProbe();
+          Queue.offerUnsafe(queue, "online");
+        };
+        const offline = () => {
+          verifiedOnlineDespiteNavigator = false;
+          cancelProbe();
+          Queue.offerUnsafe(queue, "offline");
+          probeIfOffline();
+        };
         window.addEventListener("online", online);
         window.addEventListener("offline", offline);
-        return { online, offline };
+        probeIfOffline();
+        return { online, offline, cancelProbe };
       }),
-      ({ online, offline }) =>
+      ({ online, offline, cancelProbe }) =>
         Effect.sync(() => {
+          cancelProbe();
           window.removeEventListener("online", online);
           window.removeEventListener("offline", offline);
         }),

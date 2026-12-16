@@ -220,15 +220,10 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
   const refresh = refreshLock.withPermits(1)(
     Effect.gen(function* () {
       yield* Ref.set(hasRefreshed, true);
-      if ((yield* connectivity.status) === "offline") {
-        yield* SubscriptionRef.update(state, (current) => ({
-          ...current,
-          refreshing: false,
-          offline: true,
-        }));
-        return;
-      }
 
+      // Attempt the request even when the browser reports offline: mobile WebViews
+      // and browsers often misreport `navigator.onLine === false`, so only a failed
+      // transport attempt while offline should keep the view in offline state.
       let generation = yield* Ref.get(accountGeneration);
       yield* Ref.set(refreshGeneration, generation);
       yield* SubscriptionRef.set(state, {
@@ -314,9 +309,14 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* () {
           if ((yield* Ref.get(accountGeneration)) !== generation) {
             return;
           }
+          const offline =
+            (yield* connectivity.status) === "offline" &&
+            error._tag === "ConnectionTransientError" &&
+            error.httpStatus === undefined;
           yield* SubscriptionRef.update(state, (current) => ({
             ...current,
             refreshing: false,
+            offline,
             error: Option.some(error),
           }));
         }),

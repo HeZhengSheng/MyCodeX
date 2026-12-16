@@ -714,4 +714,59 @@ describe("RelayEnvironmentDiscovery", () => {
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
   );
+
+  it.effect(
+    "attempts relay listing on refresh even when connectivity reports offline and recovers if reachable",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* Effect.gen(function* () {
+          const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+          yield* SubscriptionRef.set(harness.networkStatus, "offline");
+          const requests = yield* Ref.get(harness.statusRequests);
+          for (const environment of environments) {
+            yield* Deferred.succeed(
+              requests.get(environment.environmentId)!,
+              status(environment, "online"),
+            );
+          }
+
+          yield* discovery.refresh;
+
+          const state = yield* SubscriptionRef.get(discovery.state);
+          expect(yield* Ref.get(harness.listCalls)).toBe(1);
+          expect(state.offline).toBe(false);
+          expect(state.listed).toBe(true);
+          expect(state.environments.size).toBe(environments.length);
+          expect(Option.isNone(state.error)).toBe(true);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect(
+    "marks state offline when a refresh transport fails while connectivity reports offline",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* Effect.gen(function* () {
+          const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+          yield* SubscriptionRef.set(harness.networkStatus, "offline");
+          yield* Ref.set(
+            harness.listFailure,
+            new ManagedRelay.ManagedRelayRequestFailedError({
+              action: "list relay-managed environments",
+              cause: new Error("Failed to fetch"),
+            }),
+          );
+
+          yield* discovery.refresh;
+
+          const state = yield* SubscriptionRef.get(discovery.state);
+          expect(yield* Ref.get(harness.listCalls)).toBe(1);
+          expect(state.refreshing).toBe(false);
+          expect(state.offline).toBe(true);
+          expect(Option.isSome(state.error)).toBe(true);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
 });
