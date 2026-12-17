@@ -164,6 +164,7 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
   const packagedAppDir = path.join(stageDistDir, "win-unpacked");
   const resourcesDir = path.join(packagedAppDir, "resources");
   yield* fs.makeDirectory(path.join(resourcesDir, "resource-monitor"), { recursive: true });
+  yield* fs.makeDirectory(path.join(resourcesDir, "desktop-agent"), { recursive: true });
   yield* fs.copyFile(generatedAsarPath, path.join(resourcesDir, WINDOWS_SERVER_ASAR_RESOURCE));
   if (input.copyUnpackedNatives) {
     yield* fs.copy(
@@ -174,6 +175,10 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
   yield* fs.writeFileString(
     path.join(resourcesDir, "resource-monitor/t3-resource-monitor.exe"),
     "monitor",
+  );
+  yield* fs.writeFileString(
+    path.join(resourcesDir, "desktop-agent/t3-desktop-agent.exe"),
+    "desktop-agent",
   );
   const appExecutableName = "mxcode.exe";
   yield* fs.writeFileString(path.join(packagedAppDir, appExecutableName), "electron");
@@ -1425,6 +1430,27 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.equal(resourceMonitorError.reason, "resource-monitor-missing");
         assert.deepStrictEqual(resourceMonitorError.missingFiles, [
           "resource-monitor/t3-resource-monitor.exe",
+        ]);
+
+        yield* fs.remove(resourceMonitorPath, { recursive: true });
+        yield* fs.writeFileString(resourceMonitorPath, "monitor");
+        const desktopAgentPath = path.join(
+          fixture.packagedAppDir,
+          "resources/desktop-agent/t3-desktop-agent.exe",
+        );
+        yield* fs.remove(desktopAgentPath);
+        yield* fs.makeDirectory(desktopAgentPath);
+
+        const desktopAgentError = yield* validateWindowsPackagedPayload({
+          stageDistDir: fixture.stageDistDir,
+          appExecutableName: fixture.appExecutableName,
+          targetArch: "x64",
+          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+        }).pipe(Effect.flip);
+        assert.instanceOf(desktopAgentError, WindowsPackagedPayloadValidationError);
+        assert.equal(desktopAgentError.reason, "desktop-agent-missing");
+        assert.deepStrictEqual(desktopAgentError.missingFiles, [
+          "desktop-agent/t3-desktop-agent.exe",
         ]);
       }),
     ),
