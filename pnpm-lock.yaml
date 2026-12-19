@@ -389,7 +389,7 @@ patchedDependencies:
   app-builder-lib@26.16.1: 74ad4b06d82aebe44ed3d82412f8412c6d45f5ddf429a105f41c8d142ab96ead
   dbus-next@0.10.2: aa55d10f7164a1719d2b8dda81d502a7ceb34f23c500ea0c0b305159db58384a
   effect@4.1.6: c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1
-  electron-updater@6.8.9: 91b5648a7eed42761523ef542ebb7e548b037eda41d66533c8152ac65ac72155
+  electron-updater@6.8.9: d1c36c39625c3e45c6f66ca4375a1e5eb6322f8fbbf2cebbe3a18d8c408aac56
   gt-i18n@1.0.40: 5126b6d63c869104ca0c002d982627211d0c6d246eb648e1e020227020c2343c
   knip@6.34.0: a65e8b6d7acb6001220f6d42bb35a45c21b8725803e676156abbd873a610dc7e
   mdast-util-math@3.0.0: afe6b2c89e1eaddfd3c90cf2723f12c9a17d513e65beff51653781486013251c
@@ -465,7 +465,7 @@ importers:
         version: 8.2.0
       electron-updater:
         specifier: 6.8.9
-        version: 6.8.9(patch_hash=91b5648a7eed42761523ef542ebb7e548b037eda41d66533c8152ac65ac72155)(supports-color@7.2.0)
+        version: 6.8.9(patch_hash=d1c36c39625c3e45c6f66ca4375a1e5eb6322f8fbbf2cebbe3a18d8c408aac56)(supports-color@7.2.0)
       electron-webauthn:
         specifier: 'catalog:'
         version: 1.3.1(typescript@6.0.3)
@@ -17840,7 +17840,7 @@ snapshots:
 
   electron-to-chromium@1.5.430: {}
 
-  electron-updater@6.8.9(patch_hash=91b5648a7eed42761523ef542ebb7e548b037eda41d66533c8152ac65ac72155)(supports-color@7.2.0):
+  electron-updater@6.8.9(patch_hash=d1c36c39625c3e45c6f66ca4375a1e5eb6322f8fbbf2cebbe3a18d8c408aac56)(supports-color@7.2.0):
     dependencies:
       builder-util-runtime: 9.7.0(supports-color@7.2.0)
       fs-extra: 10.1.0

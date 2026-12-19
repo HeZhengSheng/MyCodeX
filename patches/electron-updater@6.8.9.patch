@@ -1,3 +1,87 @@
+diff --git a/out/differentialDownloader/DifferentialDownloader.js b/out/differentialDownloader/DifferentialDownloader.js
+--- a/out/differentialDownloader/DifferentialDownloader.js
++++ b/out/differentialDownloader/DifferentialDownloader.js
+@@ -59,6 +59,23 @@
+         return this.downloadFile(operations);
+     }
+     downloadFile(tasks) {
++        // Bootstrap the GitHub asset redirect with a small range. Keep each subsequent
++        // read bounded, including when a release contains one very large changed region.
++        const github = this.options.newUrl.hostname === "github.com" && !this.options.isUseMultipleRangeRequest;
++        if (github) {
++            let limit = 256 * 1024;
++            tasks = tasks.flatMap(task => {
++                if (task.kind !== downloadPlanBuilder_1.OperationKind.DOWNLOAD) return [task];
++                const parts = [];
++                for (let start = task.start; start < task.end;) {
++                    const end = Math.min(start + limit, task.end);
++                    parts.push({ ...task, start, end });
++                    start = end;
++                    limit = 1024 * 1024;
++                }
++                return parts;
++            });
++        }
+         const fdList = [];
+         const closeFiles = () => {
+             return Promise.all(fdList.map(openedFile => {
+@@ -161,6 +178,21 @@
+             this.logger.info(`Differential download: ${this.options.newUrl}`);
+             const requestOptions = this.createRequestOptions();
+             requestOptions.redirect = "manual";
++            // Reuse the resolved asset URL. Only six buffers can be outstanding, and
++            // even out-of-order replies pass through the original progress and SHA-512 streams.
++            const pending = new Map();
++            let cursor = 0;
++            const readPart = async (part) => {
++                const buffer = Buffer.alloc(part.end - part.start);
++                const headers = { ...requestOptions.headers, range: `bytes=${part.start}-${part.end - 1}` };
++                let size = 0;
++                await this.request({ ...requestOptions, headers, redirect: "follow" }, chunk => {
++                    if (size < buffer.length) chunk.copy(buffer, size);
++                    size += chunk.length;
++                });
++                if (size !== buffer.length) throw new Error("Invalid GitHub update range length");
++                return buffer;
++            };
+             w = (index) => {
+                 var _a, _b;
+                 if (index >= tasks.length) {
+@@ -177,6 +209,34 @@
+                         downloadInfoTransform.beginFileCopy();
+                     }
+                     (0, DataSplitter_1.copyData)(operation, firstStream, oldFileFd, reject, () => w(index));
++                    return;
++                }
++                if (this.options.newUrl.hostname === "github.com" && actualUrl && new url_1.URL(actualUrl).hostname === "release-assets.githubusercontent.com") {
++                    if (this.options.cancellationToken.cancelled) return reject(new Error("cancelled"));
++                    cursor = Math.max(cursor, index - 1);
++                    while (pending.size < 6 && cursor < tasks.length) {
++                        const part = tasks[cursor++];
++                        if (part.kind === downloadPlanBuilder_1.OperationKind.DOWNLOAD) {
++                            // Observe failures immediately, even for parts not yet due for writing.
++                            pending.set(part, readPart(part).then(buffer => ({ buffer }), error => ({ error })));
++                        }
++                    }
++                    pending.get(operation).then(result => {
++                        pending.delete(operation);
++                        if ("error" in result) {
++                            // Retry this range through the original sequential path before a full download.
++                            pending.clear();
++                            cursor = 0;
++                            actualUrl = null;
++                            return w(index - 1);
++                        }
++                        downloadInfoTransform?.beginRangeDownload();
++                        firstStream.write(result.buffer, error => {
++                            if (error) return reject(error);
++                            downloadInfoTransform?.endRangeDownload();
++                            w(index);
++                        });
++                    }).catch(reject);
+                     return;
+                 }
+                 const range = `bytes=${operation.start}-${operation.end - 1}`;
 diff --git a/out/electronHttpExecutor.js b/out/electronHttpExecutor.js
 index 0ae9e1126e1dc136977914ef1bfd46709fc9db1b..e6fb0b8aafda6ae0797d3127b5aa661b0d202ca5 100644
 --- a/out/electronHttpExecutor.js
