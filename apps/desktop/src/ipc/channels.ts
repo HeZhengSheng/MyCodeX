@@ -137,16 +137,3 @@ export const COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL = "desktop:complete-legacy-lo
 export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";
 
 export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
-
-export const DESKTOP_AGENT_SYNC_SNAPSHOT_CHANNEL = "desktop:desktop-agent-sync-snapshot";
-export const DESKTOP_AGENT_SET_OVERLAY_VISIBLE_CHANNEL =
-  "desktop:desktop-agent-set-overlay-visible";
-export const DESKTOP_AGENT_TOGGLE_COMMAND_BAR_CHANNEL = "desktop:desktop-agent-toggle-command-bar";
-export const DESKTOP_AGENT_SET_SHORTCUTS_CHANNEL = "desktop:desktop-agent-set-shortcuts";
-export const DESKTOP_AGENT_SPEAK_CHANNEL = "desktop:desktop-agent-speak";
-export const DESKTOP_AGENT_STOP_SPEAKING_CHANNEL = "desktop:desktop-agent-stop-speaking";
-export const DESKTOP_AGENT_UI_ACTION_CHANNEL = "desktop:desktop-agent-ui-action";
-export const DESKTOP_AGENT_OVERLAY_SNAPSHOT_CHANNEL = "desktop:desktop-agent-overlay-snapshot";
-export const DESKTOP_AGENT_OVERLAY_INTERACTIVE_CHANNEL =
-  "desktop:desktop-agent-overlay-interactive";
-export const DESKTOP_AGENT_OVERLAY_ACTION_CHANNEL = "desktop:desktop-agent-overlay-action";

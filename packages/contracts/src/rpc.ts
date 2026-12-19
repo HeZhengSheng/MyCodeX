@@ -144,33 +144,6 @@ import {
   AttachmentUploadSigningKeyError,
 } from "./assets.ts";
 import {
-  DesktopAgentActInput,
-  DesktopAgentAppNoteMutationInput,
-  DesktopAgentAppNotesMap,
-  DesktopAgentBenchInput,
-  DesktopAgentBenchResult,
-  DesktopAgentCatalogModel,
-  DesktopAgentConfirmInput,
-  DesktopAgentDoctorInput,
-  DesktopAgentDoctorResult,
-  DesktopAgentError,
-  DesktopAgentLiveAudioInput,
-  DesktopAgentLiveStartInput,
-  DesktopAgentModelsInput,
-  DesktopAgentRunTaskInput,
-  DesktopAgentSetModeInput,
-  DesktopAgentSpeechAudioInput,
-  DesktopAgentSpeechModelInfo,
-  DesktopAgentSpeechModelInput,
-  DesktopAgentStateSnapshot,
-  DesktopAgentStreamEvent,
-  DesktopAgentTask,
-  DesktopAgentWindowSummary,
-  DesktopToolActResult,
-  DesktopToolSetModeResult,
-  DesktopToolStopResult,
-} from "./desktopAgent.ts";
-import {
   BotCreateSessionInput,
   BotDeleteSessionInput,
   BotDispatchActionInput,
@@ -653,30 +626,6 @@ export const WS_METHODS = {
   deviceShutdown: "device.shutdown",
   deviceDetail: "device.detail",
   deviceAction: "device.action",
-
-  desktopAgentGetState: "desktopAgent.getState",
-  desktopAgentSubscribe: "desktopAgent.subscribe",
-  desktopAgentRunTask: "desktopAgent.runTask",
-  desktopAgentAct: "desktopAgent.act",
-  desktopAgentStop: "desktopAgent.stop",
-  desktopAgentConfirm: "desktopAgent.confirm",
-  desktopAgentSetMode: "desktopAgent.setMode",
-  desktopAgentClearDrawings: "desktopAgent.clearDrawings",
-  desktopAgentListWindows: "desktopAgent.listWindows",
-  desktopAgentListAppNotes: "desktopAgent.listAppNotes",
-  desktopAgentAddAppNote: "desktopAgent.addAppNote",
-  desktopAgentRemoveAppNote: "desktopAgent.removeAppNote",
-  desktopAgentClearAppNotes: "desktopAgent.clearAppNotes",
-  desktopAgentListModels: "desktopAgent.listModels",
-  desktopAgentDoctor: "desktopAgent.doctor",
-  desktopAgentBench: "desktopAgent.bench",
-  desktopAgentListSpeechModels: "desktopAgent.listSpeechModels",
-  desktopAgentInstallSpeechModel: "desktopAgent.installSpeechModel",
-  desktopAgentRemoveSpeechModel: "desktopAgent.removeSpeechModel",
-  desktopAgentTranscribe: "desktopAgent.transcribe",
-  desktopAgentLiveStart: "desktopAgent.liveStart",
-  desktopAgentLiveStop: "desktopAgent.liveStop",
-  desktopAgentLiveAudio: "desktopAgent.liveAudio",
 
   serverProbe: "server.probe",
   serverGetConfig: "server.getConfig",
@@ -2771,151 +2720,6 @@ const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess, {
   stream: true,
 });
 
-const WsDesktopAgentGetStateRpc = Rpc.make(WS_METHODS.desktopAgentGetState, {
-  payload: Schema.Struct({}),
-  success: DesktopAgentStateSnapshot,
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-});
-
-const WsDesktopAgentSubscribeRpc = Rpc.make(WS_METHODS.desktopAgentSubscribe, {
-  payload: Schema.Struct({}),
-  success: DesktopAgentStreamEvent,
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-  stream: true,
-});
-
-const WsDesktopAgentRunTaskRpc = Rpc.make(WS_METHODS.desktopAgentRunTask, {
-  payload: DesktopAgentRunTaskInput,
-  success: DesktopAgentTask,
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-});
-
-const WsDesktopAgentActRpc = Rpc.make(WS_METHODS.desktopAgentAct, {
-  payload: DesktopAgentActInput,
-  success: DesktopToolActResult,
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-});
-
-const WsDesktopAgentStopRpc = Rpc.make(WS_METHODS.desktopAgentStop, {
-  payload: Schema.Struct({}),
-  success: DesktopToolStopResult,
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-});
-
-const WsDesktopAgentConfirmRpc = Rpc.make(WS_METHODS.desktopAgentConfirm, {
-  payload: DesktopAgentConfirmInput,
-  success: Schema.Struct({ ok: Schema.Boolean }),
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-});
-
-const WsDesktopAgentSetModeRpc = Rpc.make(WS_METHODS.desktopAgentSetMode, {
-  payload: DesktopAgentSetModeInput,
-  success: DesktopToolSetModeResult,
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-});
-
-const WsDesktopAgentClearDrawingsRpc = Rpc.make(WS_METHODS.desktopAgentClearDrawings, {
-  payload: Schema.Struct({}),
-  success: Schema.Struct({ cleared: Schema.Boolean }),
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-});
-
-const WsDesktopAgentListWindowsRpc = Rpc.make(WS_METHODS.desktopAgentListWindows, {
-  payload: Schema.Struct({}),
-  success: Schema.Struct({ windows: Schema.Array(DesktopAgentWindowSummary) }),
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-});
-
-const WsDesktopAgentListAppNotesRpc = Rpc.make(WS_METHODS.desktopAgentListAppNotes, {
-  payload: Schema.Struct({}),
-  success: Schema.Struct({ notes: DesktopAgentAppNotesMap }),
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-});
-
-const WsDesktopAgentAddAppNoteRpc = Rpc.make(WS_METHODS.desktopAgentAddAppNote, {
-  payload: DesktopAgentAppNoteMutationInput,
-  success: Schema.Struct({ notes: DesktopAgentAppNotesMap }),
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-});
-
-const WsDesktopAgentRemoveAppNoteRpc = Rpc.make(WS_METHODS.desktopAgentRemoveAppNote, {
-  payload: DesktopAgentAppNoteMutationInput,
-  success: Schema.Struct({ notes: DesktopAgentAppNotesMap }),
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-});
-
-const WsDesktopAgentClearAppNotesRpc = Rpc.make(WS_METHODS.desktopAgentClearAppNotes, {
-  payload: Schema.Struct({}),
-  success: Schema.Struct({ notes: DesktopAgentAppNotesMap }),
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-});
-
-const WsDesktopAgentListModelsRpc = Rpc.make(WS_METHODS.desktopAgentListModels, {
-  payload: DesktopAgentModelsInput,
-  success: Schema.Struct({
-    models: Schema.Array(DesktopAgentCatalogModel),
-    source: Schema.String,
-  }),
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-});
-
-const WsDesktopAgentDoctorRpc = Rpc.make(WS_METHODS.desktopAgentDoctor, {
-  payload: DesktopAgentDoctorInput,
-  success: DesktopAgentDoctorResult,
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-});
-
-const WsDesktopAgentBenchRpc = Rpc.make(WS_METHODS.desktopAgentBench, {
-  payload: DesktopAgentBenchInput,
-  success: DesktopAgentBenchResult,
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-});
-
-const WsDesktopAgentListSpeechModelsRpc = Rpc.make(WS_METHODS.desktopAgentListSpeechModels, {
-  payload: Schema.Struct({}),
-  success: Schema.Struct({ models: Schema.Array(DesktopAgentSpeechModelInfo) }),
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-});
-
-const WsDesktopAgentInstallSpeechModelRpc = Rpc.make(WS_METHODS.desktopAgentInstallSpeechModel, {
-  payload: DesktopAgentSpeechModelInput,
-  success: DesktopAgentSpeechModelInfo,
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-});
-
-const WsDesktopAgentRemoveSpeechModelRpc = Rpc.make(WS_METHODS.desktopAgentRemoveSpeechModel, {
-  payload: DesktopAgentSpeechModelInput,
-  success: Schema.Struct({ removed: Schema.Boolean }),
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-});
-
-const WsDesktopAgentTranscribeRpc = Rpc.make(WS_METHODS.desktopAgentTranscribe, {
-  payload: DesktopAgentSpeechAudioInput,
-  success: Schema.Struct({
-    text: Schema.String,
-    taskId: Schema.optionalKey(Schema.Int),
-  }),
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-});
-
-const WsDesktopAgentLiveStartRpc = Rpc.make(WS_METHODS.desktopAgentLiveStart, {
-  payload: DesktopAgentLiveStartInput,
-  success: Schema.Struct({ active: Schema.Boolean }),
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-});
-
-const WsDesktopAgentLiveStopRpc = Rpc.make(WS_METHODS.desktopAgentLiveStop, {
-  payload: Schema.Struct({}),
-  success: Schema.Struct({ active: Schema.Boolean }),
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-});
-
-const WsDesktopAgentLiveAudioRpc = Rpc.make(WS_METHODS.desktopAgentLiveAudio, {
-  payload: DesktopAgentLiveAudioInput,
-  success: Schema.Struct({ accepted: Schema.Boolean }),
-  error: Schema.Union([DesktopAgentError, EnvironmentAuthorizationError]),
-});
-
 const WsSubscribeResourceTelemetryRpc = Rpc.make(WS_METHODS.subscribeResourceTelemetry, {
   payload: Schema.Struct({}),
   success: ResourceTelemetrySnapshot,
@@ -3213,27 +3017,4 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsSetConversationArchivedRpc,
   WsBotsDispatchActionRpc,
   WsBotsAddKnowledgeRpc,
-  WsDesktopAgentGetStateRpc,
-  WsDesktopAgentSubscribeRpc,
-  WsDesktopAgentRunTaskRpc,
-  WsDesktopAgentActRpc,
-  WsDesktopAgentStopRpc,
-  WsDesktopAgentConfirmRpc,
-  WsDesktopAgentSetModeRpc,
-  WsDesktopAgentClearDrawingsRpc,
-  WsDesktopAgentListWindowsRpc,
-  WsDesktopAgentListAppNotesRpc,
-  WsDesktopAgentAddAppNoteRpc,
-  WsDesktopAgentRemoveAppNoteRpc,
-  WsDesktopAgentClearAppNotesRpc,
-  WsDesktopAgentListModelsRpc,
-  WsDesktopAgentDoctorRpc,
-  WsDesktopAgentBenchRpc,
-  WsDesktopAgentListSpeechModelsRpc,
-  WsDesktopAgentInstallSpeechModelRpc,
-  WsDesktopAgentRemoveSpeechModelRpc,
-  WsDesktopAgentTranscribeRpc,
-  WsDesktopAgentLiveStartRpc,
-  WsDesktopAgentLiveStopRpc,
-  WsDesktopAgentLiveAudioRpc,
 ).middleware(RpcScopeAuthorization);

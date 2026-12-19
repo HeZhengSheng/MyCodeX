@@ -263,7 +263,6 @@ import { RpcInstrumentation, rpcInstrumentationLayer } from "./observability/Rpc
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
 import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
-import * as DesktopAgentService from "./desktopAgent/DesktopAgentService.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
@@ -1567,7 +1566,6 @@ export const layerWsRpc = (
       const hostResources = yield* HostResources.HostResources;
       const processResourceMonitor = yield* ProcessResourceMonitor.ProcessResourceMonitor;
       const resourceTelemetry = yield* ResourceTelemetry.ResourceTelemetry;
-      const desktopAgent = yield* DesktopAgentService.DesktopAgentService;
       const relayClient = yield* RelayClient.RelayClient;
       // Webhook URLs start agents; expose them only to operate-scoped sessions while keeping tasks readable.
       const withVisibleWebhookUrls = (result: ScheduledTaskListResult): ScheduledTaskListResult =>
@@ -3825,46 +3823,6 @@ export const layerWsRpc = (
               Stream.concat(Stream.make(latest), changes),
             ),
           ),
-        [WS_METHODS.desktopAgentGetState]: (_input) => desktopAgent.getState,
-        [WS_METHODS.desktopAgentSubscribe]: (_input) => desktopAgent.subscribe,
-        [WS_METHODS.desktopAgentRunTask]: (input) => desktopAgent.runTask(input),
-        [WS_METHODS.desktopAgentAct]: (input) =>
-          desktopAgent.act({
-            lines: input.lines,
-            ...(input.mode !== undefined ? { mode: input.mode } : {}),
-            ...(input.targetApp ? { targetApp: input.targetApp } : {}),
-          }),
-        [WS_METHODS.desktopAgentStop]: (_input) => desktopAgent.stop,
-        [WS_METHODS.desktopAgentConfirm]: (input) => desktopAgent.confirm(input),
-        [WS_METHODS.desktopAgentSetMode]: (input) => desktopAgent.setMode(input),
-        [WS_METHODS.desktopAgentClearDrawings]: (_input) => desktopAgent.clearDrawings,
-        [WS_METHODS.desktopAgentListWindows]: (_input) =>
-          desktopAgent.listWindows.pipe(Effect.map((windows) => ({ windows }))),
-        [WS_METHODS.desktopAgentListAppNotes]: (_input) =>
-          desktopAgent.listAppNotes.pipe(Effect.map((notes) => ({ notes }))),
-        [WS_METHODS.desktopAgentAddAppNote]: (input) =>
-          desktopAgent
-            .addAppNote(input.app, input.note ?? "")
-            .pipe(Effect.map((notes) => ({ notes }))),
-        [WS_METHODS.desktopAgentRemoveAppNote]: (input) =>
-          desktopAgent.removeAppNote(input.app).pipe(Effect.map((notes) => ({ notes }))),
-        [WS_METHODS.desktopAgentClearAppNotes]: (_input) =>
-          desktopAgent.clearAppNotes.pipe(Effect.map((notes) => ({ notes }))),
-        [WS_METHODS.desktopAgentListModels]: (input) => desktopAgent.listModels(input.refresh),
-        [WS_METHODS.desktopAgentDoctor]: (input) => desktopAgent.doctor(input),
-        [WS_METHODS.desktopAgentBench]: (input) => desktopAgent.bench(input),
-        [WS_METHODS.desktopAgentListSpeechModels]: (_input) =>
-          desktopAgent.listSpeechModels.pipe(Effect.map((models) => ({ models }))),
-        [WS_METHODS.desktopAgentInstallSpeechModel]: (input) =>
-          desktopAgent.installSpeechModel(input.modelId),
-        [WS_METHODS.desktopAgentRemoveSpeechModel]: (input) =>
-          desktopAgent
-            .removeSpeechModel(input.modelId)
-            .pipe(Effect.map((removed) => ({ removed }))),
-        [WS_METHODS.desktopAgentTranscribe]: (input) => desktopAgent.transcribe(input),
-        [WS_METHODS.desktopAgentLiveStart]: (input) => desktopAgent.startLive(input),
-        [WS_METHODS.desktopAgentLiveStop]: (_input) => desktopAgent.stopLive,
-        [WS_METHODS.desktopAgentLiveAudio]: (input) => desktopAgent.sendLiveAudio(input),
       });
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
       const otherHandlers: Pick<typeof handlers, Exclude<ServerWsRpc, SplitWsRpc>["_tag"]> =

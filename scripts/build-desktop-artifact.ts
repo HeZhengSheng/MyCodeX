@@ -157,10 +157,6 @@ export function resourceMonitorExecutableName(platform: typeof BuildPlatform.Typ
   return platform === "win" ? "t3-resource-monitor.exe" : "t3-resource-monitor";
 }
 
-export function desktopAgentExecutableName(platform: typeof BuildPlatform.Type): string {
-  return platform === "win" ? "t3-desktop-agent.exe" : "t3-desktop-agent";
-}
-
 const PLATFORM_CONFIG: Record<typeof BuildPlatform.Type, PlatformConfig> = {
   mac: {
     cliFlag: "--mac",
@@ -753,7 +749,6 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "sidecar-invalid",
   "unpacked-native-missing",
   "resource-monitor-missing",
-  "desktop-agent-missing",
   "wsl-runtime-missing",
   "wsl-runtime-invalid",
   "file-limit-exceeded",
@@ -779,9 +774,6 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     }
     if (this.reason === "resource-monitor-missing") {
       return "Windows packaged payload is missing the resource monitor executable.";
-    }
-    if (this.reason === "desktop-agent-missing") {
-      return "Windows packaged payload is missing the Windows desktop agent executable.";
     }
     if (this.reason === "wsl-runtime-missing") {
       return "Windows packaged payload is missing the WSL runtime archive or SHA-256 sidecar.";
@@ -1004,8 +996,6 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/resources/browser-secret/**/*",
   "!apps/desktop/prod-resources/browser-secret",
   "!apps/desktop/prod-resources/browser-secret/**/*",
-  "!apps/desktop/prod-resources/desktop-agent",
-  "!apps/desktop/prod-resources/desktop-agent/**/*",
   "!apps/desktop/prod-resources/windows-server",
   "!apps/desktop/prod-resources/windows-server/**/*",
   "!apps/desktop/prod-resources/wsl-runtime.tar.gz",
@@ -1110,9 +1100,6 @@ export const DESKTOP_EXTRA_RESOURCES = [
 ] as const;
 export const LINUX_BROWSER_SECRET_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/browser-secret", to: "browser-secret" },
-] as const;
-const WINDOWS_DESKTOP_AGENT_EXTRA_RESOURCES = [
-  { from: "apps/desktop/prod-resources/desktop-agent", to: "desktop-agent" },
 ] as const;
 
 export interface MacPasskeySigningConfiguration {
@@ -2371,68 +2358,6 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
   }
 });
 
-export const stageDesktopAgent = Effect.fn("stageDesktopAgent")(function* (input: {
-  readonly repoRoot: string;
-  readonly stageResourcesDir: string;
-  readonly platform: typeof BuildPlatform.Type;
-  readonly arch: typeof BuildArch.Type;
-  readonly verbose: boolean;
-}) {
-  if (input.platform !== "win") return;
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const manifestPath = path.join(input.repoRoot, "native/desktop-agent/Cargo.toml");
-  const executableName = desktopAgentExecutableName(input.platform);
-  const rustTargets = resolveResourceMonitorRustTargets(input.platform, input.arch);
-  const reuseDesktopAgent = yield* Config.Boolean("MXCODE_DESKTOP_REUSE_DESKTOP_AGENT").pipe(
-    Config.withDefault(false),
-  );
-  const rustTarget = rustTargets[0]!;
-  if (!reuseDesktopAgent) {
-    const spawnCommand = yield* resolveSpawnCommand("cargo", [
-      "build",
-      "--locked",
-      "--release",
-      "--manifest-path",
-      manifestPath,
-      "--target",
-      rustTarget,
-    ]);
-    yield* runCommand(
-      ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-        cwd: input.repoRoot,
-        shell: spawnCommand.shell,
-      }),
-      {
-        label: `cargo build desktop agent (${rustTarget})`,
-        verbose: input.verbose,
-      },
-    );
-  }
-
-  const binaryPath = path.join(
-    input.repoRoot,
-    "native/desktop-agent/target",
-    rustTarget,
-    "release",
-    executableName,
-  );
-  if (!(yield* fs.exists(binaryPath))) {
-    return yield* new ResourceMonitorBuildOutputMissingError({
-      binaryPath,
-      rustTarget,
-      platform: input.platform,
-      arch: input.arch,
-    });
-  }
-
-  const destinationDirectory = path.join(input.stageResourcesDir, "desktop-agent");
-  const destinationPath = path.join(destinationDirectory, executableName);
-  yield* fs.remove(destinationDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
-  yield* fs.makeDirectory(destinationDirectory, { recursive: true });
-  yield* fs.copyFile(binaryPath, destinationPath);
-});
-
 export const stageBrowserSecret = Effect.fn("stageBrowserSecret")(function* (input: {
   readonly repoRoot: string;
   readonly stageResourcesDir: string;
@@ -2816,7 +2741,6 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     extraResources: [
       ...DESKTOP_EXTRA_RESOURCES,
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
-      ...(platform === "win" ? WINDOWS_DESKTOP_AGENT_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
@@ -3438,19 +3362,6 @@ export const validateWindowsPackagedPayload = Effect.fn(
     });
   }
 
-  const desktopAgentPath = path.join(
-    resourcesDir,
-    "desktop-agent",
-    desktopAgentExecutableName("win"),
-  );
-  if (!(yield* isFile(desktopAgentPath))) {
-    return yield* new WindowsPackagedPayloadValidationError({
-      reason: "desktop-agent-missing",
-      packagedAppDir,
-      missingFiles: ["desktop-agent/t3-desktop-agent.exe"],
-    });
-  }
-
   const wslArchivePath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_NAME);
   const wslArchiveHashPath = path.join(resourcesDir, WSL_RUNTIME_ARCHIVE_HASH_NAME);
   const [hasWslArchive, hasWslArchiveHash] = yield* Effect.all([
@@ -3825,13 +3736,6 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     yield* fs.copy(distDirs.serverDist, path.join(stageAppDir, "apps/server/dist"));
   }
   yield* stageResourceMonitor({
-    repoRoot,
-    stageResourcesDir,
-    platform: options.platform,
-    arch: options.arch,
-    verbose: options.verbose,
-  });
-  yield* stageDesktopAgent({
     repoRoot,
     stageResourcesDir,
     platform: options.platform,

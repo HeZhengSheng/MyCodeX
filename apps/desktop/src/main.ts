@@ -43,7 +43,6 @@ import * as DesktopClerk from "./app/DesktopClerk.ts";
 import * as DesktopCliCommand from "./app/DesktopCliCommand.ts";
 import * as DesktopApplicationMenu from "./window/DesktopApplicationMenu.ts";
 import * as DesktopTray from "./window/DesktopTray.ts";
-import * as DesktopAgentManager from "./desktopAgent/DesktopAgentManager.ts";
 import * as DesktopAutoStart from "./app/DesktopAutoStart.ts";
 import * as DesktopAssets from "./app/DesktopAssets.ts";
 import * as DesktopPrimaryPaste from "./app/DesktopPrimaryPaste.ts";
@@ -213,7 +212,7 @@ const layerDesktopApplication = Layer.mergeAll(
   layerDesktopAppActivation,
   DesktopWebLinks.layer,
   DesktopApplicationMenu.layer,
-  DesktopTray.layer.pipe(Layer.provideMerge(DesktopAgentManager.layer)),
+  DesktopTray.layer,
   DesktopAutoStart.layer,
   DesktopLinuxUrlHandler.layer,
   DesktopCliCommand.layer,

@@ -20,7 +20,6 @@ import type {
   DesktopAppActivationRequest,
   DesktopAppActivationResponse,
 } from "./desktopAppActivation.ts";
-import type { DesktopAgentMode, DesktopAgentStateSnapshot } from "./desktopAgent.ts";
 
 export interface ContextMenuItem<T extends string = string> {
   id: T;
@@ -1084,36 +1083,6 @@ export interface DesktopBridge {
     onRequest: (listener: (request: DesktopAppActivationRequest) => void) => () => void;
   };
   preview: DesktopPreviewBridge;
-  desktopAgent: DesktopAgentBridge;
-}
-
-export type DesktopAgentUiAction =
-  | { readonly type: "runTask"; readonly text: string }
-  | { readonly type: "stop" }
-  | { readonly type: "setMode"; readonly mode: DesktopAgentMode }
-  | { readonly type: "confirm"; readonly confirmationId: string; readonly approved: boolean }
-  | { readonly type: "clearDrawings" }
-  | { readonly type: "toggleTalk" }
-  | { readonly type: "toggleLive" }
-  | {
-      readonly type: "transcribeAudio";
-      readonly audioBase64: string;
-      readonly mimeType: string;
-      readonly runTask: boolean;
-    }
-  | { readonly type: "openMainPanel" };
-
-export interface DesktopAgentBridge {
-  syncSnapshot: (snapshot: DesktopAgentStateSnapshot) => Promise<void>;
-  setOverlayVisible: (visible: boolean) => Promise<void>;
-  toggleCommandBar: (open?: boolean) => Promise<boolean>;
-  setShortcuts: (input: {
-    readonly toggleCommandBar?: string;
-    readonly toggleTalk?: string;
-  }) => Promise<{ readonly ok: boolean; readonly error?: string }>;
-  speak: (text: string) => Promise<void>;
-  stopSpeaking: () => Promise<void>;
-  onAction: (listener: (action: DesktopAgentUiAction) => void) => () => void;
 }
 
 /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */

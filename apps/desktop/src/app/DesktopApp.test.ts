@@ -26,7 +26,6 @@ vi.mock("../updates/DesktopRemoteUpdates.ts", () => ({ listen: Effect.void }));
 vi.mock("./DesktopStartupRecovery.ts", () => ({ listen: Effect.void }));
 
 import * as DesktopApp from "./DesktopApp.ts";
-import * as DesktopAgentManager from "../desktopAgent/DesktopAgentManager.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
@@ -208,7 +207,6 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           DesktopClientSettings.layerTest(),
           Layer.mock(DesktopAutoStart.DesktopAutoStart, {}),
           Layer.succeed(DesktopTray.DesktopTray, { configure: Effect.void }),
-          Layer.mock(DesktopAgentManager.DesktopAgentManager, { configure: Effect.void }),
           Layer.mock(DesktopConnectionCatalogStore.DesktopConnectionCatalogStore, {}),
           Layer.mock(DesktopIpc.DesktopIpc, {}),
           Layer.mock(DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth, {

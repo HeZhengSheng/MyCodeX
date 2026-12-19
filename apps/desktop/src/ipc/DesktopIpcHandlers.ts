@@ -62,7 +62,6 @@ import {
   showContextMenu,
 } from "./methods/window.ts";
 import * as PreviewIpc from "./methods/preview.ts";
-import * as DesktopAgentIpc from "./methods/desktopAgent.ts";
 import * as AppActivationIpc from "./methods/appActivation.ts";
 import * as WebLinksIpc from "./methods/webLinks.ts";
 import {
@@ -163,10 +162,4 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   }
   yield* ipc.handle(PreviewIpc.listBrowserImportSources);
   yield* ipc.handle(PreviewIpc.importBrowserCookies);
-  yield* ipc.handle(DesktopAgentIpc.syncDesktopAgentSnapshot);
-  yield* ipc.handle(DesktopAgentIpc.setDesktopAgentOverlayVisible);
-  yield* ipc.handle(DesktopAgentIpc.toggleDesktopAgentCommandBar);
-  yield* ipc.handle(DesktopAgentIpc.setDesktopAgentShortcuts);
-  yield* ipc.handle(DesktopAgentIpc.speakDesktopAgentText);
-  yield* ipc.handle(DesktopAgentIpc.stopDesktopAgentSpeech);
 });

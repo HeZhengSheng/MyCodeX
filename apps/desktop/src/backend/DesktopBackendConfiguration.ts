@@ -175,47 +175,6 @@ function resourceMonitorBinaryName(platform: NodeJS.Platform): string {
   return platform === "win32" ? "t3-resource-monitor.exe" : "t3-resource-monitor";
 }
 
-function desktopAgentBinaryName(platform: NodeJS.Platform): string {
-  return platform === "win32" ? "t3-desktop-agent.exe" : "t3-desktop-agent";
-}
-
-const resolveDesktopAgentPath = Effect.fn("desktop.backendConfiguration.resolveDesktopAgentPath")(
-  function* () {
-    const environment = yield* DesktopEnvironment.DesktopEnvironment;
-    if (environment.platform !== "win32") {
-      return Option.none<string>();
-    }
-    const fileSystem = yield* FileSystem.FileSystem;
-    const binaryName = desktopAgentBinaryName(environment.platform);
-    const candidates = environment.isDevelopment
-      ? [
-          environment.path.join(
-            environment.rootDir,
-            "native/desktop-agent/target/release",
-            binaryName,
-          ),
-          environment.path.join(
-            environment.rootDir,
-            "native/desktop-agent/target/debug",
-            binaryName,
-          ),
-        ]
-      : environment.isPackaged
-        ? [environment.path.join(environment.resourcesPath, "desktop-agent", binaryName)]
-        : environment.resolveResourcePathCandidates(
-            environment.path.join("desktop-agent", binaryName),
-          );
-
-    for (const candidate of candidates) {
-      if (yield* fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
-        return Option.some(candidate);
-      }
-    }
-
-    return Option.none<string>();
-  },
-);
-
 const resolveResourceMonitorPath = Effect.fn(
   "desktop.backendConfiguration.resolveResourceMonitorPath",
 )(function* () {
@@ -569,7 +528,6 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
   function* (
     input: SharedBootstrapInput & {
       readonly resourceMonitorPath: Option.Option<string>;
-      readonly desktopAgentPath: Option.Option<string>;
       readonly cliPath: Option.Option<string>;
       readonly shellEnvironmentPrepared: boolean;
       readonly desktopAppUpdate: boolean;
@@ -602,10 +560,6 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       ...Option.match(input.resourceMonitorPath, {
         onNone: () => ({}),
         onSome: (resourceMonitorPath) => ({ resourceMonitorPath }),
-      }),
-      ...Option.match(input.desktopAgentPath, {
-        onNone: () => ({}),
-        onSome: (desktopAgentPath) => ({ desktopAgentPath }),
       }),
       ...buildObservabilityFragment(input.observabilitySettings),
     };
@@ -915,10 +869,6 @@ export const make = Effect.gen(function* () {
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
     );
-    const desktopAgentPath = yield* resolveDesktopAgentPath().pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
-    );
     const cliPath = yield* DesktopCliShim.install.pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
@@ -927,7 +877,6 @@ export const make = Effect.gen(function* () {
     return yield* resolvePrimaryStartConfig({
       ...shared,
       resourceMonitorPath,
-      desktopAgentPath,
       cliPath,
       shellEnvironmentPrepared,
       desktopAppUpdate: yield* Ref.get(desktopState.canInstallUpdates),

@@ -1,18 +1,6 @@
 {
   "customNotices": [
     {
-      "bundles": ["web", "desktop"],
-      "license": "MIT",
-      "name": "freefall",
-      "sourceUrl": "https://github.com/walidboulanouar/freefall",
-      "generatedNotices": [
-        {
-          "licenseId": "MIT",
-          "copyrights": ["Copyright (c) 2025 walidboulanouar"]
-        }
-      ]
-    },
-    {
       "bundles": ["desktop", "web"],
       "license": "MIT",
       "name": "GitHub gemoji alias data",

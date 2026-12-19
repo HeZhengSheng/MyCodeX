@@ -1,6 +1,4 @@
 import type {
-  DesktopAgentStateSnapshot,
-  DesktopAgentUiAction,
   DesktopBridge,
   DesktopPreviewFindResultEvent,
   DesktopPreviewOpenLinkEvent,
@@ -513,30 +511,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.on(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
       return () =>
         ipcRenderer.removeListener(IpcChannels.PREVIEW_FIND_RESULT_CHANNEL, wrappedListener);
-    },
-  },
-  desktopAgent: {
-    syncSnapshot: (snapshot: DesktopAgentStateSnapshot) =>
-      ipcRenderer.invoke(IpcChannels.DESKTOP_AGENT_SYNC_SNAPSHOT_CHANNEL, snapshot),
-    setOverlayVisible: (visible: boolean) =>
-      ipcRenderer.invoke(IpcChannels.DESKTOP_AGENT_SET_OVERLAY_VISIBLE_CHANNEL, { visible }),
-    toggleCommandBar: (open?: boolean) =>
-      ipcRenderer.invoke(
-        IpcChannels.DESKTOP_AGENT_TOGGLE_COMMAND_BAR_CHANNEL,
-        open === undefined ? {} : { open },
-      ),
-    setShortcuts: (input) =>
-      ipcRenderer.invoke(IpcChannels.DESKTOP_AGENT_SET_SHORTCUTS_CHANNEL, input),
-    speak: (text: string) => ipcRenderer.invoke(IpcChannels.DESKTOP_AGENT_SPEAK_CHANNEL, { text }),
-    stopSpeaking: () => ipcRenderer.invoke(IpcChannels.DESKTOP_AGENT_STOP_SPEAKING_CHANNEL),
-    onAction: (listener) => {
-      const wrappedListener = (_event: Electron.IpcRendererEvent, action: unknown) => {
-        if (typeof action !== "object" || action === null) return;
-        listener(action as DesktopAgentUiAction);
-      };
-      ipcRenderer.on(IpcChannels.DESKTOP_AGENT_UI_ACTION_CHANNEL, wrappedListener);
-      return () =>
-        ipcRenderer.removeListener(IpcChannels.DESKTOP_AGENT_UI_ACTION_CHANNEL, wrappedListener);
     },
   },
 } satisfies DesktopBridge);

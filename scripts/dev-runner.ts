@@ -729,46 +729,6 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
         );
       }
     }
-
-    if ((yield* HostProcess.Platform) === "win32") {
-      const desktopCrate = path.join(repoRoot, "native/desktop-agent");
-      const desktopBinary = "t3-desktop-agent.exe";
-      if (
-        !(yield* exists(path.join(desktopCrate, "target/release", desktopBinary))) &&
-        !(yield* exists(path.join(desktopCrate, "target/debug", desktopBinary)))
-      ) {
-        yield* Effect.logInfo(
-          "[dev-runner] building the Windows desktop agent (first start only).",
-        );
-        const exitCode = yield* ChildProcess.make(
-          "cargo",
-          [
-            "build",
-            "--locked",
-            "--release",
-            "--manifest-path",
-            path.join(desktopCrate, "Cargo.toml"),
-          ],
-          {
-            cwd: repoRoot,
-            stdin: "ignore",
-            stdout: "inherit",
-            stderr: "inherit",
-            env: input.env,
-            extendEnv: false,
-          },
-        ).pipe(
-          Effect.flatMap((child) => child.exitCode),
-          Effect.scoped,
-          Effect.orElseSucceed(() => -1),
-        );
-        if (exitCode !== 0) {
-          yield* Effect.logWarning(
-            "[dev-runner] could not build the desktop agent; starting without desktop agent binary. Install Rust and run `vp run build:desktop-agent`.",
-          );
-        }
-      }
-    }
   }
 
   if (

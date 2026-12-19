@@ -7,7 +7,6 @@ import * as Scope from "effect/Scope";
 import { msg } from "gt-i18n";
 
 import * as DesktopAssets from "../app/DesktopAssets.ts";
-import * as DesktopAgentManager from "../desktopAgent/DesktopAgentManager.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronTray from "../electron/ElectronTray.ts";
@@ -29,7 +28,6 @@ const make = Effect.gen(function* () {
   const electronTray = yield* ElectronTray.ElectronTray;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const windows = yield* DesktopWindow.DesktopWindow;
-  const desktopAgent = yield* DesktopAgentManager.DesktopAgentManager;
   const settings = yield* DesktopClientSettings.DesktopClientSettings;
   const context = yield* Effect.context<Effect.Services<typeof handleCheckForUpdatesMenuClick>>();
   const checkForUpdates = Effect.provideContext(handleCheckForUpdatesMenuClick, context);
@@ -70,19 +68,6 @@ const make = Effect.gen(function* () {
                 label: m(msg("Settings...")),
                 click: () => run(windows.dispatchMenuAction("open-settings")),
               },
-              ...(platform === "win32"
-                ? [
-                    { type: "separator" as const },
-                    {
-                      label: m(msg("Desktop Agent Bar")),
-                      click: () => run(desktopAgent.toggleCommandBar().pipe(Effect.asVoid)),
-                    },
-                    {
-                      label: m(msg("Stop Desktop Agent")),
-                      click: () => run(desktopAgent.dispatchAction({ type: "stop" })),
-                    },
-                  ]
-                : []),
               { label: m(msg("Check for Updates...")), click: () => run(checkForUpdates) },
               { type: "separator" },
               {
