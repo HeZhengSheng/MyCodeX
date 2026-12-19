@@ -1,9 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { BotRecord, EnvironmentId } from "@t3tools/contracts";
-import { Link } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT } from "gt-react";
-import { BotIcon, ExternalLinkIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { BotIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
@@ -15,7 +14,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Switch } from "../ui/switch";
-import { BotEditorDialog, formatBotModelDisplay } from "./BotEditorDialog";
+import { BotEditorDialog } from "./BotEditorDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useSearchableSetting } from "./settingsSearch";
@@ -56,7 +55,7 @@ function BotsSettingsContent({ environmentId }: { readonly environmentId: Enviro
     <>
       <SettingsSection
         id={searchableSetting("bots-list").id}
-        title={gt("数字员工 Bot 管理（纯本地工作区）")}
+        title={gt("Bots Management")}
         icon={<BotIcon className="size-4 text-muted-foreground" />}
         headerAction={
           <Button size="xs" onClick={() => setBotDialog({})}>
@@ -86,65 +85,50 @@ function BotsSettingsContent({ environmentId }: { readonly environmentId: Enviro
             </Empty>
           </div>
         ) : (
-          bots.map((bot) => {
-            const modelText = bot.fallbackModel
-              ? `${formatBotModelDisplay(bot.primaryModel)} → ${formatBotModelDisplay(bot.fallbackModel)}`
-              : formatBotModelDisplay(bot.primaryModel);
-            return (
-              <SettingsRow
-                key={bot.id}
-                title={
-                  <span className="flex flex-wrap items-center gap-2">
-                    <BotAvatar {...bot} />
-                    <span>{bot.name}</span>
-                    <Badge variant={bot.paused ? "secondary" : "success"} size="sm">
-                      {bot.paused ? <T>已暂停</T> : <T>运行中</T>}
-                    </Badge>
-                  </span>
-                }
-                description={gt("模型：{model} · 工作区：{dir}", {
-                  model: modelText,
-                  dir: bot.workspaceDir,
-                })}
-                control={
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Switch
-                      checked={!bot.paused}
-                      onCheckedChange={(checked) =>
-                        void setPaused({
-                          environmentId,
-                          input: { id: bot.id, paused: !checked },
-                        })
-                      }
-                      aria-label={gt("切换 {name} 运行状态", { name: bot.name })}
-                    />
-                    <Link to="/bots/$botId" params={{ botId: bot.id }}>
-                      <Button size="xs" variant="secondary">
-                        <ExternalLinkIcon className="size-3" />
-                        <T>工作台</T>
-                      </Button>
-                    </Link>
-                    <Button
-                      size="xs"
-                      variant="outline"
-                      onClick={() => setBotDialog({ editing: bot })}
-                    >
-                      <PencilIcon className="size-3" />
-                      <T>编辑</T>
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      aria-label={gt("删除 {name}", { name: bot.name })}
-                      onClick={() => void handleDeleteBot(bot)}
-                    >
-                      <Trash2Icon className="size-3.5 text-muted-foreground" />
-                    </Button>
-                  </div>
-                }
-              />
-            );
-          })
+          bots.map((bot) => (
+            <SettingsRow
+              key={bot.id}
+              title={
+                <span className="flex flex-wrap items-center gap-2">
+                  <BotAvatar {...bot} />
+                  <span>{bot.name}</span>
+                  <Badge variant={bot.paused ? "secondary" : "success"} size="sm">
+                    {bot.paused ? <T>已暂停</T> : <T>运行中</T>}
+                  </Badge>
+                </span>
+              }
+              control={
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Switch
+                    checked={!bot.paused}
+                    onCheckedChange={(checked) =>
+                      void setPaused({
+                        environmentId,
+                        input: { id: bot.id, paused: !checked },
+                      })
+                    }
+                    aria-label={gt("切换 {name} 运行状态", { name: bot.name })}
+                  />
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={() => setBotDialog({ editing: bot })}
+                  >
+                    <PencilIcon className="size-3" />
+                    <T>编辑</T>
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    aria-label={gt("删除 {name}", { name: bot.name })}
+                    onClick={() => void handleDeleteBot(bot)}
+                  >
+                    <Trash2Icon className="size-3.5 text-muted-foreground" />
+                  </Button>
+                </div>
+              }
+            />
+          ))
         )}
       </SettingsSection>
 
