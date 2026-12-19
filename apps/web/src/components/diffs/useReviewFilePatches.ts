@@ -49,7 +49,7 @@ export function useReviewFilePatches({
     baseRef,
     ignoreWhitespace,
   ]);
-  const files = sortedReviewFiles(source);
+  const { files, indicesByPath } = indexReviewFiles(source?.files);
   const automaticPaths = files.slice(0, INITIAL_FILE_COUNT).map((file) => file.path);
   const [requested, setRequested] = useState(() => ({ scope, paths: automaticPaths }));
   const previousPaths = requested.scope === scope ? requested.paths : [];
@@ -58,6 +58,8 @@ export function useReviewFilePatches({
     setRequested({ scope, paths });
   }
   const queries = reviewFileQueries({
+    files,
+    indicesByPath,
     environmentId,
     cwd,
     source,
@@ -72,8 +74,8 @@ export function useReviewFilePatches({
   );
   const patches = useAtomValue(queriedPatchesAtom);
   const retry = useStableCallback((path: string) => {
-    const files = sortedReviewFiles(source);
-    const query = queries.find(({ index }) => files[index]?.path === path)?.query;
+    const first = indicesByPath.get(path)?.[0];
+    const query = queries.find(({ index }) => index === first)?.query;
     if (query) registry.refresh(query);
   });
   const pendingIndex = files.findIndex((_, index) => {
@@ -101,8 +103,7 @@ export function useReviewFilePatches({
     if (queries.some(({ index }) => index === settledFileCount)) return;
     requestFiles(Array.from({ length: 4 }, (_, index) => settledFileCount + index));
   };
-  const requestFile = (path: string) =>
-    requestFiles([files.findIndex((file) => file.path === path)]);
+  const requestFile = (path: string) => requestFiles(indicesByPath.get(path) ?? []);
   const renderableFiles = source
     ? files.flatMap((file, index): FileDiffMetadata[] => {
         const result = patches.get(index);
@@ -163,6 +164,8 @@ export function useReviewFilePatches({
 }
 
 function reviewFileQueries({
+  files,
+  indicesByPath,
   environmentId,
   cwd,
   source,
@@ -180,8 +183,7 @@ function reviewFileQueries({
   previewInput: ReviewDiffPreviewInput | undefined;
   scope: string;
   requested: { scope: string; paths: string[] };
-}) {
-  const files = sortedReviewFiles(source);
+} & ReturnType<typeof indexReviewFiles>) {
   const paths = new Set([
     ...files.slice(0, INITIAL_FILE_COUNT).map((file) => file.path),
     ...(requested.scope === scope ? requested.paths : []),
@@ -189,9 +191,11 @@ function reviewFileQueries({
   const queries =
     !environmentId || !cwd || !source
       ? []
-      : files
-          .flatMap((file, index) => (paths.has(file.path) ? [{ file, index }] : []))
-          .map(({ file, index }) => {
+      : [...paths]
+          .flatMap((path) => indicesByPath.get(path) ?? [])
+          .sort((a, b) => a - b)
+          .map((index) => {
+            const file = files[index]!;
             const target: ReviewPatchTarget = {
               environmentId,
               input: {
@@ -217,8 +221,16 @@ function reviewFileQueries({
   return queries;
 }
 
-function sortedReviewFiles(source: ReviewDiffPreviewSource | null) {
-  return source?.files?.toSorted((a, b) => filePathCollator.compare(a.path, b.path)) ?? [];
+function indexReviewFiles(stats: ReviewDiffPreviewSource["files"]) {
+  const files = stats?.toSorted((a, b) => filePathCollator.compare(a.path, b.path)) ?? [];
+  // A replacement can have multiple entries at the same path. Keep them in display order.
+  const indicesByPath = new Map<string, number[]>();
+  files.forEach(({ path }, index) => {
+    const indices = indicesByPath.get(path);
+    if (indices) indices.push(index);
+    else indicesByPath.set(path, [index]);
+  });
+  return { files, indicesByPath };
 }
 
 type ReviewPatchTarget = Parameters<typeof reviewEnvironment.diffFilePatch>[0];

@@ -17,6 +17,18 @@ function createBufferLine(text: string, isWrapped = false): TerminalBufferLineLi
 }
 
 describe("extractTerminalLinks", () => {
+  it("keeps dense paths in order without matching paths inside other links", () => {
+    const paths = Array.from({ length: 2000 }, (_, i) => "src/file" + i + ".ts");
+    const links = extractTerminalLinks(
+      [...paths, '"my dir/a.ts"', "https://test.dev/a/b"].join(" "),
+    );
+    expect(links.map((link) => link.text)).toEqual([
+      ...paths,
+      "my dir/a.ts",
+      "https://test.dev/a/b",
+    ]);
+  });
+
   it.each([
     String.raw`C:\dev\ai-test\dir 1`,
     String.raw`C:\dev\ai-test\dir 1\test`,

@@ -114,6 +114,9 @@ function collectMatches(
   existing: TerminalLinkMatch[],
 ): TerminalLinkMatch[] {
   const matches: TerminalLinkMatch[] = [];
+  // matchAll yields disjoint candidates in order. Walk the earlier passes once.
+  const blockers = existing.toSorted((a, b) => a.start - b.start);
+  let cursor = 0;
   pattern.lastIndex = 0;
 
   for (const rawMatch of line.matchAll(pattern)) {
@@ -178,8 +181,8 @@ function collectMatches(
             : {}),
     };
 
-    const collides = [...existing, ...matches].some((other) => overlaps(candidate, other));
-    if (collides) continue;
+    while (cursor < blockers.length && blockers[cursor]!.end <= start) cursor++;
+    if (cursor < blockers.length && blockers[cursor]!.start < candidate.end) continue;
 
     matches.push(candidate);
   }
@@ -188,6 +191,7 @@ function collectMatches(
 }
 
 export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
+  if (!/[./\\]/u.test(line)) return [];
   const promptPath = POWERSHELL_PROMPT_PATH_PATTERN.exec(line)?.[1];
   const promptMatches: TerminalLinkMatch[] = promptPath
     ? [{ kind: "path", text: promptPath, start: 3, end: 3 + promptPath.length }]

@@ -38,7 +38,7 @@ export function getProjectionArrayReplacementIndex(
   return arrayReplacements.get(previous)?.get(next);
 }
 
-function replaceProjectionArrayItem<T>(
+export function replaceProjectionArrayItem<T>(
   items: ReadonlyArray<T>,
   index: number,
   item: T,
@@ -58,11 +58,9 @@ function upsertEntity<T extends { readonly id: unknown }>(
   items: ReadonlyArray<T>,
   item: T,
 ): ReadonlyArray<T> {
-  const index = items.findIndex((candidate) => candidate.id === item.id);
+  const index = items.findLastIndex((candidate) => candidate.id === item.id);
   if (index === -1) return [...items, item];
-  const next = [...items];
-  next[index] = item;
-  return next;
+  return replaceProjectionArrayItem(items, index, item);
 }
 
 // A deduped item repeats a record the stream just sent, so search newest first.

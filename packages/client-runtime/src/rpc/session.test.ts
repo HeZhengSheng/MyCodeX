@@ -292,6 +292,30 @@ const publishConfigEvents = Effect.fn("TestRpcSessionFactory.publishConfigEvents
 });
 
 describe("RpcSessionFactory", () => {
+  it.effect("groups staggered idle pings but skips a socket with recent traffic", () =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory();
+      const open = Effect.fnUntraced(function* (index: number) {
+        const session = yield* factory.connect(PREPARED);
+        const ready = yield* Effect.forkChild(session.ready);
+        const socket = yield* awaitSocket(sockets, index);
+        socket.open();
+        yield* completeInitialConfig(socket);
+        yield* Fiber.join(ready);
+        return socket;
+      });
+      const first = yield* open(0);
+      yield* TestClock.adjust("2 seconds");
+      const second = yield* open(1);
+      yield* TestClock.adjust("2500 millis");
+      const recent = yield* open(2);
+      yield* TestClock.adjust("500 millis");
+      const pings = (socket: TestWebSocket) =>
+        socket.sent.filter((frame) => frame === '{"_tag":"Ping"}').length;
+      expect([first, second, recent].map(pings)).toEqual([1, 1, 0]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect.each([
     { established: false, closedWith: { _tag: "ConnectionBlockedError", reason: "unsupported" } },
     {
