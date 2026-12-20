@@ -279,6 +279,17 @@ export const BotMutationResult = Schema.Struct({
 });
 export type BotMutationResult = typeof BotMutationResult.Type;
 
+export const BotBulkUpdateModelsInput = Schema.Struct({
+  botIds: Schema.Array(BotId),
+  primaryModel: Schema.optional(TrimmedNonEmptyString),
+  fallbackModel: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  reflectionModel: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+});
+export type BotBulkUpdateModelsInput = typeof BotBulkUpdateModelsInput.Type;
+
+export const BotBulkUpdateModelsResult = Schema.Struct({ updatedCount: Schema.Number });
+export type BotBulkUpdateModelsResult = typeof BotBulkUpdateModelsResult.Type;
+
 export const BotSetPausedInput = Schema.Struct({
   id: BotId,
   paused: Schema.Boolean,

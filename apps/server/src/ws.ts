@@ -2412,6 +2412,7 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.botsSubscribe]: (_input) => botService.subscribeList(),
         [WS_METHODS.botsUpsert]: (input) => botService.upsert(input),
+        [WS_METHODS.botsBulkUpdateModels]: (input) => botService.bulkUpdateModels(input),
         [WS_METHODS.botsSetPaused]: (input) => botService.setPaused(input),
         [WS_METHODS.botsDelete]: (input) => botService.remove(input),
         [WS_METHODS.botsUndoMemory]: (input) => botService.undoMemory(input),

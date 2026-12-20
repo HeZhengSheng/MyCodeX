@@ -56,6 +56,31 @@ it.effect("creates a non-git bot workspace with the supplied instructions and to
       assert.strictEqual(paused.bot.paused, true);
       assert.strictEqual(paused.bot.avatar, "mascot:E1");
 
+      const second = yield* bots.upsert({
+        name: "Second",
+        soul: "Helper",
+        primaryModel: "original",
+      });
+      const batch = yield* bots.bulkUpdateModels({
+        botIds: [created.bot.id, second.bot.id],
+        primaryModel: "new-model",
+        reflectionModel: "review",
+      });
+      assert.strictEqual(batch.updatedCount, 2);
+      assert.strictEqual((yield* bots.getStoredBot(created.bot.id)).fallbackModel, "deepseek-chat");
+      yield* bots.bulkUpdateModels({
+        botIds: [created.bot.id],
+        fallbackModel: null,
+        reflectionModel: null,
+      });
+      const changed = yield* bots.getStoredBot(created.bot.id);
+      assert.strictEqual(changed.primaryModel, "new-model");
+      assert.isTrue(changed.paused);
+      assert.isUndefined(changed.fallbackModel);
+      assert.isUndefined(changed.reflectionModel);
+      assert.strictEqual((yield* bots.getStoredBot(second.bot.id)).reflectionModel, "review");
+      yield* bots.remove({ id: second.bot.id });
+
       // Verify subscribeList emits initial snapshot + live changes
       const subscribed = yield* Deferred.make<void>();
       const collected = yield* bots.subscribeList().pipe(

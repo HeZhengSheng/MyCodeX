@@ -1,12 +1,14 @@
 import "~/index.css";
 
-import { EnvironmentId } from "@t3tools/contracts";
+import { BotId, EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 
-const upsertBotSpy = vi.hoisted(() => vi.fn(async () => ({ _tag: "Success" as const })));
+const upsertBotSpy = vi.hoisted(() =>
+  vi.fn(async () => ({ _tag: "Success" as const, value: { updatedCount: 1 } })),
+);
 
 vi.mock("@effect/atom-react", async (original) => ({
   ...(await original()),
@@ -27,6 +29,7 @@ vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: () => upsertBotSpy,
 }));
 
+import { BotBulkModelsDialog } from "./BotBulkModelsDialog";
 import { BotEditorDialog } from "./BotEditorDialog";
 
 async function createSampleImageFile(
@@ -46,6 +49,42 @@ async function createSampleImageFile(
   );
   return new File([blob], name, { type });
 }
+
+describe("BotBulkModelsDialog", () => {
+  it("only sends selected bots and explicitly changed fields", async () => {
+    upsertBotSpy.mockClear();
+    const environmentId = EnvironmentId.make("env-test");
+    const bots = ["Alpha", "Beta"].map((name) => ({
+      id: BotId.make(name),
+      name,
+      avatarColor: "blue",
+      soul: "",
+      primaryModel: "old",
+      fallbackModel: "backup",
+      paused: name === "Beta",
+      workspaceDir: "/test",
+      knowledgeFiles: [],
+      triggers: [],
+      memories: [],
+      messages: [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    }));
+    const onClose = vi.fn();
+    await using _screen = await render(
+      <BotBulkModelsDialog environmentId={environmentId} bots={bots} onClose={onClose} />,
+    );
+    await expect.element(page.getByRole("button", { name: "??? 2 ? Bot" })).toBeDisabled();
+    await page.getByRole("checkbox", { name: /Beta/ }).click();
+    await page.getByRole("combobox", { name: "???????" }).selectOptions("clear");
+    await page.getByRole("button", { name: "??? 1 ? Bot" }).click();
+    expect(upsertBotSpy).toHaveBeenCalledWith({
+      environmentId,
+      input: { botIds: [BotId.make("Alpha")], fallbackModel: null },
+    });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+});
 
 describe("BotEditorDialog", () => {
   it("shows selected avatar ring styling and switches between presets", async () => {

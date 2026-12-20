@@ -158,6 +158,8 @@ import {
   BotSetConversationArchivedInput,
   BotSendMessageInput,
   BotSessionMutationResult,
+  BotBulkUpdateModelsInput,
+  BotBulkUpdateModelsResult,
   BotSetPausedInput,
   BotUndoMemoryInput,
   BotUpsertMemoryInput,
@@ -711,6 +713,7 @@ export const WS_METHODS = {
 
   botsSubscribe: "bots.subscribe",
   botsUpsert: "bots.upsert",
+  botsBulkUpdateModels: "bots.bulkUpdateModels",
   botsSetPaused: "bots.setPaused",
   botsDelete: "bots.delete",
   botsUndoMemory: "bots.undoMemory",
@@ -2595,6 +2598,12 @@ const WsBotsUpsertRpc = Rpc.make(WS_METHODS.botsUpsert, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsBulkUpdateModelsRpc = Rpc.make(WS_METHODS.botsBulkUpdateModels, {
+  payload: BotBulkUpdateModelsInput,
+  success: BotBulkUpdateModelsResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsBotsSetPausedRpc = Rpc.make(WS_METHODS.botsSetPaused, {
   payload: BotSetPausedInput,
   success: BotMutationResult,
@@ -3002,6 +3011,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribePromptSuggestionRpc,
   WsBotsSubscribeRpc,
   WsBotsUpsertRpc,
+  WsBotsBulkUpdateModelsRpc,
   WsBotsSetPausedRpc,
   WsBotsDeleteRpc,
   WsBotsUndoMemoryRpc,

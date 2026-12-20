@@ -14,6 +14,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { Switch } from "../ui/switch";
+import { BotBulkModelsDialog, BotModelSummary } from "./BotBulkModelsDialog";
 import { BotEditorDialog } from "./BotEditorDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -30,6 +31,7 @@ function BotsSettingsContent({ environmentId }: { readonly environmentId: Enviro
   const setPaused = useAtomCommand(serverEnvironment.setBotPaused);
   const deleteBot = useAtomCommand(serverEnvironment.deleteBot);
 
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [botDialog, setBotDialog] = useState<{ editing?: BotRecord } | null>(null);
 
   const firstQuery = queries[0];
@@ -58,10 +60,20 @@ function BotsSettingsContent({ environmentId }: { readonly environmentId: Enviro
         title={gt("Bots Management")}
         icon={<BotIcon className="size-4 text-muted-foreground" />}
         headerAction={
-          <Button size="xs" onClick={() => setBotDialog({})}>
-            <PlusIcon className="size-3.5" />
-            <T>新建 Bot</T>
-          </Button>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={!bots.length}
+              onClick={() => setBulkOpen(true)}
+            >
+              <T>??????</T>
+            </Button>
+            <Button size="xs" onClick={() => setBotDialog({})}>
+              <PlusIcon className="size-3.5" />
+              <T>新建 Bot</T>
+            </Button>
+          </div>
         }
       >
         {bots.length === 0 ? (
@@ -97,6 +109,7 @@ function BotsSettingsContent({ environmentId }: { readonly environmentId: Enviro
                   </Badge>
                 </span>
               }
+              description={<BotModelSummary bot={bot} />}
               control={
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Switch
@@ -132,6 +145,14 @@ function BotsSettingsContent({ environmentId }: { readonly environmentId: Enviro
         )}
       </SettingsSection>
 
+      {bulkOpen && (
+        <BotBulkModelsDialog
+          key={environmentId}
+          environmentId={environmentId}
+          bots={bots}
+          onClose={() => setBulkOpen(false)}
+        />
+      )}
       {botDialog ? (
         <BotEditorDialog
           environmentId={environmentId}

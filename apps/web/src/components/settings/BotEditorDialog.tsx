@@ -41,11 +41,11 @@ import {
 } from "./BotAvatarCropDialog";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME } from "./settingsLayout";
 
-function encodeModelRef(instanceId: ProviderInstanceId, model: string): string {
+export function encodeModelRef(instanceId: ProviderInstanceId, model: string): string {
   return model ? `${instanceId}::${model}` : "";
 }
 
-function decodeModelRef(
+export function decodeModelRef(
   raw: string | undefined,
   entries: ReturnType<typeof providerInstanceEntriesFor>,
 ): { instanceId: ProviderInstanceId; model: string } {

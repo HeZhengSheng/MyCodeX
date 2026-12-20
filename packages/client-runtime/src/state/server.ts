@@ -2060,6 +2060,12 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
+    bulkUpdateBotModels: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:bulk-update-models",
+      tag: WS_METHODS.botsBulkUpdateModels,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
     setBotPaused: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:bot:set-paused",
       tag: WS_METHODS.botsSetPaused,

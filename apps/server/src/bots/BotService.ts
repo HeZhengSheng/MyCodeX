@@ -38,6 +38,8 @@ import {
   type BotSessionMutationResult,
   type BotSessionProviderState,
   type BotSetConversationArchivedInput,
+  type BotBulkUpdateModelsInput,
+  type BotBulkUpdateModelsResult,
   type BotSetPausedInput,
   type BotUndoMemoryInput,
   type BotUpsertMemoryInput,
@@ -231,6 +233,9 @@ export interface BotServiceShape {
   readonly list: Effect.Effect<BotListResult, BotError>;
   readonly subscribeList: () => Stream.Stream<BotListResult, BotError>;
   readonly upsert: (input: BotUpsertInput) => Effect.Effect<BotMutationResult, BotError>;
+  readonly bulkUpdateModels: (
+    input: BotBulkUpdateModelsInput,
+  ) => Effect.Effect<BotBulkUpdateModelsResult, BotError>;
   readonly setPaused: (input: BotSetPausedInput) => Effect.Effect<BotMutationResult, BotError>;
   readonly remove: (input: BotDeleteInput) => Effect.Effect<BotDeleteResult, BotError>;
   readonly undoMemory: (input: BotUndoMemoryInput) => Effect.Effect<BotMutationResult, BotError>;
@@ -688,6 +693,53 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           existing ? prev.map((item) => (item.id === bot.id ? bot : item)) : [...prev, bot],
         );
         return { bot };
+      }, stateLock.withPermit);
+
+      const bulkUpdateModels: BotServiceShape["bulkUpdateModels"] = Effect.fn(
+        "BotService.bulkUpdateModels",
+      )(function* (input) {
+        const ids = new Set(input.botIds);
+        if (
+          !ids.size ||
+          (input.primaryModel === undefined &&
+            input.fallbackModel === undefined &&
+            input.reflectionModel === undefined)
+        ) {
+          return yield* new BotError({ message: "Select bots and at least one model change." });
+        }
+        const current = yield* SubscriptionRef.get(stateRef);
+        const targets = current.filter((bot) => ids.has(bot.id));
+        if (targets.length !== ids.size) {
+          return yield* new BotError({
+            message: "Bot list changed. Check your selection and retry.",
+          });
+        }
+        const updatedAt = yield* nowIso();
+        const saved = new Map<BotRecord["id"], StoredBotRecord>();
+        for (const bot of targets) {
+          const { fallbackModel, reflectionModel, ...rest } = bot;
+          const fallback = input.fallbackModel === undefined ? fallbackModel : input.fallbackModel;
+          const reflection =
+            input.reflectionModel === undefined ? reflectionModel : input.reflectionModel;
+          const updated = {
+            ...rest,
+            updatedAt,
+            primaryModel: input.primaryModel ?? bot.primaryModel,
+            ...(fallback ? { fallbackModel: fallback } : {}),
+            ...(reflection ? { reflectionModel: reflection } : {}),
+          };
+          const result = yield* Effect.result(persistBot(updated));
+          if (result._tag === "Failure") {
+            if (saved.size)
+              yield* updateAndBroadcast((prev) => prev.map((item) => saved.get(item.id) ?? item));
+            return yield* new BotError({
+              message: `Saved ${saved.size}/${ids.size} bots. ${String(result.failure)}`,
+            });
+          }
+          saved.set(bot.id, updated);
+        }
+        yield* updateAndBroadcast((prev) => prev.map((item) => saved.get(item.id) ?? item));
+        return { updatedCount: saved.size };
       }, stateLock.withPermit);
 
       const setPaused: BotServiceShape["setPaused"] = Effect.fn("BotService.setPaused")(function* (
@@ -1628,6 +1680,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         list,
         subscribeList,
         upsert,
+        bulkUpdateModels,
         setPaused,
         remove,
         undoMemory: forgetMemory,
