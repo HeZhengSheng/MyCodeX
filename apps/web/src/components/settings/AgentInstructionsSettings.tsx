@@ -4,9 +4,11 @@ import {
   type EnvironmentId,
   type ServerAgentInstructions,
 } from "@t3tools/contracts";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
+import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -169,6 +171,7 @@ function AgentInstructionFileRow({
 
 export function AgentInstructionsSettings() {
   const gt = useGT();
+  const resolveMessage = useMessages();
   const { scope, connectedEnvironments } = useSettingsScope();
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
   const connectedIds = new Set(connectedEnvironments.map((env) => env.environmentId));
@@ -231,6 +234,18 @@ export function AgentInstructionsSettings() {
     const value = AsyncResult.getOrElse(entry.result, () => null);
     return value === null ? [] : [value];
   });
+  const failedEntry = entries.find((entry) => AsyncResult.isFailure(entry.result));
+  const hasLoadError = failedEntry !== undefined;
+  const loadErrorReason =
+    failedEntry && AsyncResult.isFailure(failedEntry.result)
+      ? Cause.squash(failedEntry.result.cause)
+      : null;
+  const loadErrorMessage =
+    loadErrorReason instanceof Error
+      ? (errorDisplayMessage(loadErrorReason, resolveMessage) ?? loadErrorReason.message)
+      : loadErrorReason === null
+        ? null
+        : String(loadErrorReason);
   const isLoading =
     instructionTargets.length > 0 &&
     loadedItems.length === 0 &&
@@ -242,7 +257,7 @@ export function AgentInstructionsSettings() {
   const soulPaths = [...new Set(loadedItems.map((item) => item.soulPath))];
 
   const persistField = async (field: "agents" | "soul", nextValue: string) => {
-    if (!canWrite || instructionTargets.length === 0) return;
+    if (!canWrite || hasLoadError || instructionTargets.length === 0) return;
     setSavingField(field);
     try {
       const results = await Promise.all(
@@ -287,7 +302,7 @@ export function AgentInstructionsSettings() {
         mixed={agentsSummary.mixed}
         paths={agentsPaths}
         rows={6}
-        canWrite={canWrite}
+        canWrite={canWrite && !hasLoadError}
         isLoading={isLoading}
         isSaving={savingField === "agents"}
         hasTargets={hasTargets}
@@ -321,7 +336,7 @@ export function AgentInstructionsSettings() {
         mixed={soulSummary.mixed}
         paths={soulPaths}
         rows={5}
-        canWrite={canWrite}
+        canWrite={canWrite && !hasLoadError}
         isLoading={isLoading}
         isSaving={savingField === "soul"}
         hasTargets={hasTargets}
@@ -346,6 +361,9 @@ export function AgentInstructionsSettings() {
         fileLabel={fileLabel}
         onSave={persistField}
       />
+      {loadErrorMessage ? (
+        <p className="px-3 pb-3 text-xs text-destructive sm:px-4">{loadErrorMessage}</p>
+      ) : null}
     </SettingsSection>
   );
 }

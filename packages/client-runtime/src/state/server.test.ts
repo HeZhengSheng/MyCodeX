@@ -2044,3 +2044,76 @@ describe("resource telemetry history", () => {
       }),
   );
 });
+
+describe("agentInstructions", () => {
+  it.effect("queries global and project instructions without requiring RpcPermissionGuard", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const client = {
+          [WS_METHODS.serverGetAgentInstructions]: (input: { readonly workspaceRoot?: string }) =>
+            Effect.succeed({
+              agentsPath: input.workspaceRoot
+                ? `${input.workspaceRoot}/.t3/AGENTS.md`
+                : "AGENTS.md",
+              soulPath: input.workspaceRoot ? `${input.workspaceRoot}/.t3/SOUL.md` : "SOUL.md",
+              agents: input.workspaceRoot ? "project agents" : "global agents",
+              soul: input.workspaceRoot ? "project soul" : "global soul",
+              agentsExists: true,
+              soulExists: true,
+            }),
+        } as unknown as WsRpcProtocolClient;
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: TARGET,
+          state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+            ...AVAILABLE_CONNECTION_STATE,
+            phase: "connected",
+          }),
+          session: yield* SubscriptionRef.make(Option.some(session(client))),
+          prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+        });
+        const environments = EnvironmentRegistry.EnvironmentRegistry.of({
+          run: (_id, effect) =>
+            Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          followStream: (_id, stream) =>
+            Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+        const runtime = Atom.runtime(
+          Layer.merge(
+            Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+            Layer.succeed(Persistence.EnvironmentCacheStore, {
+              loadServerConfig: () => Effect.succeedNone,
+            } as unknown as Persistence.EnvironmentCacheStore["Service"]),
+          ),
+        );
+        const atoms = createServerEnvironmentAtoms(runtime, {
+          initialConfigValueAtom: () => Atom.make(CONFIG),
+        });
+        const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (value) =>
+          Effect.sync(() => value.dispose()),
+        );
+
+        const globalResult = yield* AtomRegistry.getResult(
+          registry,
+          atoms.agentInstructions({ environmentId: TARGET.environmentId, input: {} }),
+          { suspendOnWaiting: true },
+        );
+        expect(globalResult.agents).toBe("global agents");
+        expect(globalResult.soul).toBe("global soul");
+
+        const projectResult = yield* AtomRegistry.getResult(
+          registry,
+          atoms.agentInstructions({
+            environmentId: TARGET.environmentId,
+            input: { workspaceRoot: "/repo" },
+          }),
+          { suspendOnWaiting: true },
+        );
+        expect(projectResult.agents).toBe("project agents");
+        expect(projectResult.soul).toBe("project soul");
+      }),
+    ),
+  );
+});
