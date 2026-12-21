@@ -969,17 +969,16 @@ describe("CursorAdapterV2", () => {
       const instanceId = ProviderInstanceId.make("cursor");
       const threadId = ThreadId.make("cursor-device-thread");
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-      const setDeviceAccess = (device: boolean) =>
-        mcpSessions.set({
-          environmentId: EnvironmentId.make("cursor-device-environment"),
-          threadId,
-          providerSessionId: "cursor-device-session",
-          providerInstanceId: instanceId,
-          endpoint: "http://127.0.0.1:43123/mcp",
-          authorizationHeader: "Bearer synthetic-cursor-token",
-          browserToolsAvailable: true,
-          capabilities: new Set(device ? ["device"] : []),
-        });
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("cursor-device-environment"),
+        threadId,
+        providerSessionId: "cursor-device-session",
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer synthetic-cursor-token",
+        browserToolsAvailable: true,
+        capabilities: new Set(),
+      });
       const modelSelection = { instanceId, model: "composer-2.5" };
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
         runtimeMode: "full-access",
@@ -1158,59 +1157,52 @@ describe("CursorAdapterV2", () => {
         const sent = sentMessages.at(-1)!;
         return {
           orchestration: sent.includes("## MX Code orchestration"),
-          devices: sent.includes("## MX Code devices"),
           runtime: sent.includes("<runtime_info>"),
         };
       });
-      const told = (orchestration: boolean, devices: boolean, runtime: boolean) => ({
+      const told = (orchestration: boolean, runtime: boolean) => ({
         orchestration,
-        devices,
         runtime,
       });
 
-      yield* setDeviceAccess(true);
-      assert.deepEqual(yield* send(), told(false, true, true));
-      assert.deepEqual(yield* send(), told(false, false, false));
+      assert.deepEqual(yield* send(), told(false, true));
+      assert.deepEqual(yield* send(), told(false, false));
       yield* send(true);
       assert.deepEqual(
         yield* send(),
-        told(true, true, true),
+        told(true, true),
         "compaction drops what the conversation was told",
       );
-      yield* setDeviceAccess(false);
-      assert.deepEqual(yield* send(), told(false, false, false));
-      yield* setDeviceAccess(true);
-      assert.deepEqual(yield* send(), told(false, true, false), "device access turned on later");
-      assert.deepEqual(yield* send(), told(false, false, false));
+      assert.deepEqual(yield* send(), told(false, false));
 
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon", status: "error" }),
-        told(false, false, true),
+        told(false, true),
         "a model change resends runtime instructions",
       );
       assert.deepEqual(
         yield* send(),
-        told(false, false, true),
+        told(false, true),
         "reverting after a failed model-change run resends runtime instructions",
       );
       assert.include(sentMessages.at(-1)!, "as composer-2.5");
       assert.deepEqual(
         yield* send(false, undefined, { status: "error" }),
-        told(false, false, false),
+        told(false, false),
         "an unchanged turn omits runtime instructions even when it fails",
       );
       assert.deepEqual(
         yield* send(),
-        told(false, false, false),
+        told(false, false),
         "a failed unchanged turn keeps delivered runtime instructions",
       );
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon", status: "error" }),
-        told(false, false, true),
+        told(false, true),
       );
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon" }),
-        told(false, false, true),
+        told(false, true),
         "a failed turn does not record runtime instructions as delivered",
       );
       assert.include(sentMessages.at(-1)!, "as gemini-4-neon");
@@ -1219,24 +1211,24 @@ describe("CursorAdapterV2", () => {
           model: "gemini-4-neon",
           summaryCompleted: { failed: true },
         }),
-        told(false, false, false),
+        told(false, false),
       );
       assert.deepEqual(
         yield* send(false, undefined, {
           model: "gemini-4-neon",
           summaryCompleted: {},
         }),
-        told(false, false, false),
+        told(false, false),
         "a failed auto-compaction keeps delivered instructions",
       );
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon" }),
-        told(true, true, true),
+        told(true, true),
         "auto-compaction drops what the conversation was told",
       );
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon" }),
-        told(false, false, false),
+        told(false, false),
       );
 
       const keptTurn = lastProviderTurn!;
@@ -1256,7 +1248,7 @@ describe("CursorAdapterV2", () => {
       rewindFails = false;
       assert.deepEqual(
         yield* send(false, true, { model: "gemini-4-neon" }),
-        told(false, false, false),
+        told(false, false),
         "a failed rewind leaves the conversation, and what it was told, unchanged",
       );
       const rewound = yield* rollbackToKept;
@@ -1270,7 +1262,7 @@ describe("CursorAdapterV2", () => {
       );
       assert.deepEqual(
         yield* send(false, true, { model: "gemini-4-neon" }),
-        told(true, true, true),
+        told(true, true),
         "the rewound conversation may have dropped instructions a later turn carried",
       );
 
@@ -1292,7 +1284,7 @@ describe("CursorAdapterV2", () => {
       providerThread = rolledBack.providerThread;
       assert.deepEqual(
         yield* send(false, false, { model: "gemini-4-neon" }),
-        told(true, true, true),
+        told(true, true),
         "the fresh agent after a rollback has been told nothing",
       );
 
@@ -1303,13 +1295,13 @@ describe("CursorAdapterV2", () => {
       yield* Effect.flip(send(false, false));
       assert.deepEqual(
         yield* send(false, false),
-        told(false, false, true),
+        told(false, true),
         "a turn without T3's server leaves out its instructions",
       );
       assert.isUndefined(sentServers.at(-1));
       assert.property(sentServers.at(-2), "mx-code");
       assert.equal(notices, 1);
-      assert.deepEqual(yield* send(), told(false, false, false));
+      assert.deepEqual(yield* send(), told(false, false));
       assert.isUndefined(sentServers.at(-1));
       assert.equal(notices, 0, "later turns skip the blocked server without another notice");
     }).pipe(

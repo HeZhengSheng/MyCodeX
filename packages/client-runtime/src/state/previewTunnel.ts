@@ -9,7 +9,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import type { PreparedConnection } from "../connection/model.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
-import { mintMediaTicket } from "./deviceHubAccess.ts";
+import { mintMediaTicket } from "./mediaStreamAccess.ts";
 
 const TICKET_REFRESH_MARGIN_MS = 30_000;
 

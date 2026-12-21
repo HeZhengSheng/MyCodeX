@@ -1,9 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server-browser-stream";
 import {
-  type DeviceHubAccess,
-  resolveDeviceHubAccess,
-} from "@t3tools/client-runtime/state/deviceHubAccess";
+  type MediaStreamAccess,
+  resolveMediaStreamAccess,
+} from "@t3tools/client-runtime/state/mediaStreamAccess";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -22,7 +22,7 @@ const previewStreamAccessAtom = Atom.family((environmentId: EnvironmentId) =>
         get(environmentSession.preparedConnectionValueAtom(environmentId)),
       );
       if (prepared === null) return Effect.never;
-      return resolveDeviceHubAccess({ prepared, hubBasePath: PREVIEW_STREAM_BASE_PATH });
+      return resolveMediaStreamAccess({ prepared, basePath: PREVIEW_STREAM_BASE_PATH });
     })
     .pipe(Atom.setIdleTTL(60_000), Atom.withLabel(`preview-stream-access:${environmentId}`)),
 );
@@ -44,7 +44,7 @@ const retryingPreviewStreamAccessAtom = Atom.family((environmentId: EnvironmentI
 export function usePreviewStreamAccess(
   environmentId: EnvironmentId,
   options?: { readonly retry: boolean },
-): DeviceHubAccess | null {
+): MediaStreamAccess | null {
   const result = useAtomValue(
     options?.retry
       ? retryingPreviewStreamAccessAtom(environmentId)
@@ -60,7 +60,7 @@ export function refreshPreviewStreamAccess(environmentId: EnvironmentId): void {
 export function readPreviewStreamAccess(
   environmentId: EnvironmentId,
   refresh: boolean,
-): Promise<DeviceHubAccess | null> {
+): Promise<MediaStreamAccess | null> {
   const atom = previewStreamAccessAtom(environmentId);
   if (refresh) appAtomRegistry.refresh(atom);
   return Effect.runPromise(

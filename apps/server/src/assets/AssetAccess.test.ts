@@ -69,7 +69,7 @@ const screenshotItem = {
   ordinal: 1,
   status: "completed" as const,
   title: null,
-  toolName: "mcp__mx-code__device_screenshot",
+  toolName: "mcp__mx-code__preview_snapshot",
   input: { deviceId: "phone" },
   output: {
     content: [

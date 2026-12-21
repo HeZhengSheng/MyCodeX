@@ -22,7 +22,6 @@ const ALL_MCP_CAPABILITIES = [
   "preview",
   "orchestration",
   "worktree",
-  "device",
   "pull-requests",
   "issues",
   "background-wait",
@@ -304,14 +303,29 @@ export const requireMcpCapability = <const C extends McpCapability>(
     Effect.withSpan("mcp.requireCapability"),
   );
 
-export const requireThreadMcpCapability = <const C extends "preview" | "device">(
+export const requireThreadMcpCapability = <const C extends "preview">(
   capability: C,
-): Effect.Effect<McpThreadInvocationScope, McpCapabilityError<C>, McpInvocationContext> =>
+): Effect.Effect<
+  McpThreadInvocationScope,
+  PreviewAutomationUnavailableError,
+  McpInvocationContext
+> =>
   McpInvocationContext.pipe(
     Effect.filterOrFail(
       (invocation): invocation is McpThreadInvocationScope =>
         invocation.capabilities.has(capability) && invocation.thread !== undefined,
-      (invocation) => missingCapability(invocation, capability) as McpCapabilityError<C>,
+      (invocation) =>
+        new PreviewAutomationUnavailableError({
+          capability,
+          environmentId: invocation.environmentId,
+          ...(invocation.thread === undefined
+            ? {}
+            : {
+                threadId: invocation.thread.threadId,
+                providerSessionId: invocation.thread.providerSessionId,
+                providerInstanceId: invocation.thread.providerInstanceId,
+              }),
+        }),
     ),
     Effect.withSpan("mcp.requireCapability"),
   );

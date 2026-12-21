@@ -59,7 +59,6 @@ MX Code is an open-source control plane for coding agents. It gives the coding a
 - [Built-in browser](./browser.md) — Preview tabs, profiles, viewports, element picker, annotations, recordings, and agent browser access.
 - [Import browser sessions](./browser-import.md) — Copying cookies from Chrome, Safari, Firefox, Zen, or Helium into the desktop preview browser.
 - [Use MX Code as your default browser](./default-browser.md) — Opening links and HTML files in MX Code on macOS.
-- [Devices](./devices.md) — Live iOS Simulators, Android Emulators, physical Android devices, SSH device hosts, and Simlock pools.
 - [Visual replies and MCP apps](./html-renders.md) — Inline HTML charts/diagrams/mockups and interactive MCP Apps.
 - [Prompt links](./prompt-links.md) — Shareable prefilled draft links and thread links.
 

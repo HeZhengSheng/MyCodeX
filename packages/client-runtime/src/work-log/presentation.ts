@@ -124,7 +124,6 @@ export type ToolGroupAction =
   | "command"
   | "thread-create"
   | "browser"
-  | "device"
   | "file-search"
   | "code-search"
   | "search"
@@ -440,7 +439,6 @@ function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
   const presentation = resolveWorkEntryToolPresentation(entry);
   if (presentation?.action !== undefined) return presentation.action;
   if (presentation?.icon === "browser") return "browser";
-  if (presentation?.icon === "device") return "device";
   if (entry.requestKind === "file-read" || entry.viewedImagePath !== undefined) return "read";
   if (entry.itemType === "approval_request" || entry.itemType === "user_input_request") {
     return workLogEntryIsToolLike(entry) ? "other" : "update";
@@ -671,13 +669,6 @@ function toolGroupActionLabel(
         msg("{count, plural, one {Created {count} thread} other {Created {count} threads}}", {
           count,
         }),
-      );
-    case "device":
-      return resolve(
-        msg(
-          "{count, plural, one {Used device controls {count} time} other {Used device controls {count} times}}",
-          { count },
-        ),
       );
     case "browser":
       return resolve(

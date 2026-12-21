@@ -123,7 +123,6 @@ const BUNDLE_LABELS: Readonly<Record<string, string>> = {
   android: "Android",
   assets: msg("Assets"),
   desktop: msg("Desktop"),
-  "device-tools": msg("Device tools"),
   ios: "iOS",
   mobile: msg("Mobile"),
   server: msg("Server"),

@@ -1,11 +1,11 @@
-export interface DeviceHubAccess {
+export interface MediaStreamAccess {
   readonly httpBase: string;
   readonly wsBase: string;
   readonly query: Readonly<Record<string, string>>;
   readonly credentials: boolean;
 }
 
-export const withDeviceHubQuery = (url: string, access: DeviceHubAccess): string => {
+export const withMediaStreamQuery = (url: string, access: MediaStreamAccess): string => {
   const entries = Object.entries(access.query);
   if (entries.length === 0) return url;
   const separator = url.includes("?") ? "&" : "?";

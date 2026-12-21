@@ -6,8 +6,6 @@ import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
-  DeviceId,
-  DeviceOperationError,
   EnvironmentId,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
@@ -48,7 +46,6 @@ import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 
-import * as DeviceService from "../device/DeviceService.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReviewGuideService.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
@@ -198,95 +195,6 @@ const callTool = (name: string, args: Record<string, unknown>) =>
   });
 
 const callSnapshot = (args: Record<string, unknown>) => callTool("preview_snapshot", args);
-
-it.effect.each([
-  { input: {}, open: false, message: "No device is open in this thread. Call device_open first." },
-  {
-    input: { deviceId: "missing" },
-    open: false,
-    message: "Device missing is not open in this thread. Call device_open first.",
-  },
-  {
-    input: {},
-    open: true,
-    message:
-      "Device screenshot failed: Could not communicate with device support. Try refreshing devices.",
-  },
-  {
-    input: {},
-    open: true,
-    rejected: true,
-    message:
-      "Device screenshot failed: The device hub could not complete the request. Call device_list to check the device state, and device_open if it needs to be reopened.",
-  },
-])(
-  "preserves actionable screenshot failure text: $message",
-  ({ input, open, message, ...options }) =>
-    Effect.gen(function* () {
-      const server = yield* McpServer.McpServer;
-      const traced = recordSpans();
-      const result = yield* server.callTool({ name: "device_screenshot", arguments: input }).pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, {
-          ...invocation,
-          capabilities: new Set(["device"] as const),
-        }),
-        Effect.provideService(McpSchema.McpServerClient, client),
-        Effect.withTracer(traced.tracer),
-      );
-      expect(result.isError).toBe(true);
-      expect(result.content).toEqual([{ type: "text", text: message }]);
-      expect(result.structuredContent).toMatchObject({
-        error: { message, operation: "screenshot" },
-      });
-      expect(JSON.stringify(result)).not.toContain("private hub output");
-      // The tool's span names it, never its arguments.
-      expect(
-        traced.spans
-          .filter((span) => span.name.startsWith("mcp.tool."))
-          .map((span) => Object.fromEntries(span.attributes)),
-      ).toEqual([
-        { "rpc.system": "mcp", "rpc.method": "tools/call", "mcp.tool.name": "device_screenshot" },
-      ]);
-    }).pipe(
-      Effect.provide(
-        McpHttpServer.layerDeviceToolkit.pipe(
-          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-          Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
-          Layer.provide(
-            Layer.mock(DeviceService.DeviceService)({
-              locateSession: () => Effect.succeedNone,
-              sessionsForThread: () =>
-                Effect.succeed(
-                  open
-                    ? [
-                        {
-                          threadId,
-                          hostId: "local",
-                          deviceId: DeviceId.make("phone"),
-                          platform: "ios",
-                          openedAt: "2026-10-23T00:00:00Z",
-                        },
-                      ]
-                    : [],
-                ),
-              screenshot: () =>
-                Effect.fail(
-                  new DeviceOperationError({
-                    operation: "screenshot",
-                    reason:
-                      "rejected" in options && options.rejected ? "hub_rejected" : "request_failed",
-                    cause: new Error("private hub output"),
-                  }),
-                ),
-            }),
-          ),
-          Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
-          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-device-mcp-test-" })),
-          Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-        ),
-      ),
-    ),
-);
 
 it.effect("rejects a metadata-only response when the screenshot is saved", () =>
   Effect.scoped(
@@ -1038,7 +946,7 @@ it.effect("terminates HTTP MCP sessions with DELETE", () =>
           providerInstanceId: ProviderInstanceId.make("codex"),
         },
         client: undefined,
-        capabilities: new Set(["orchestration"]),
+        capabilities: new Set(["orchestration", "preview"]),
         issuedAt: 1,
       };
       const layerServer = McpHttpServer.layerMcpTransport(Layer.empty).pipe(
@@ -1246,7 +1154,7 @@ it.effect("answers 2026-07-28 discovery and keeps 2025-06-18 as the initialize f
           providerInstanceId: ProviderInstanceId.make("codex"),
         },
         client: undefined,
-        capabilities: new Set(["orchestration"]),
+        capabilities: new Set(["orchestration", "preview"]),
         issuedAt: 1,
       };
       const ProbeToolkit = Toolkit.make(
@@ -1396,7 +1304,7 @@ it.effect("admits provider and OAuth client credentials and points only clients 
           providerInstanceId: ProviderInstanceId.make("codex"),
         },
         client: undefined,
-        capabilities: new Set(["orchestration"]),
+        capabilities: new Set(["orchestration", "preview"]),
         issuedAt: 1,
       };
       const clientScope: McpInvocationContext.McpInvocationScope = {
@@ -1404,7 +1312,7 @@ it.effect("admits provider and OAuth client credentials and points only clients 
         requestNamespace: "client:session-1",
         thread: undefined,
         client: { sessionId: "session-1", label: "Claude Code", access: "auto" },
-        capabilities: new Set(["orchestration"]),
+        capabilities: new Set(["orchestration", "preview"]),
         issuedAt: 1,
       };
       const seen: Array<McpInvocationContext.McpInvocationScope> = [];
@@ -1674,7 +1582,7 @@ it.effect("gives outside clients an upload URL on the origin their request reach
         requestNamespace: `client:${token}`,
         thread: undefined,
         client: { sessionId: token, label: "Hosted agent", access: "full-access" },
-        capabilities: new Set(["orchestration"]),
+        capabilities: new Set(["orchestration", "preview"]),
         issuedAt: 1,
       };
       const serverLayer = McpHttpServer.layerMcpTransport(
@@ -1779,7 +1687,7 @@ it.effect("hides tools for links and refuses another environment while the beta 
           providerInstanceId: ProviderInstanceId.make("codex"),
         },
         client: undefined,
-        capabilities: new Set(["orchestration"]),
+        capabilities: new Set(["orchestration", "preview"]),
         issuedAt: 1,
       };
       const LinksToolkit = Toolkit.make(
@@ -1900,7 +1808,7 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
           providerInstanceId: ProviderInstanceId.make("codex"),
         },
         client: undefined,
-        capabilities: new Set(["orchestration"]),
+        capabilities: new Set(["orchestration", "preview"]),
         issuedAt: 1,
       };
       // Any OAuth client can register under the label `t3 feedback` signs in with.
@@ -1909,7 +1817,7 @@ it.effect("offers agent feedback tools only while the setting is on, to every cl
         requestNamespace: "cliToken",
         thread: undefined,
         client: { sessionId: "cli", label: FEEDBACK_CLI_CLIENT_LABEL, access: "full-access" },
-        capabilities: new Set(["orchestration"]),
+        capabilities: new Set(["orchestration", "preview"]),
         issuedAt: 1,
       };
       const settingsContext = yield* Layer.build(ServerSettings.layerTest());
@@ -2368,7 +2276,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           providerInstanceId: ProviderInstanceId.make("copilot"),
         },
         client: undefined,
-        capabilities: new Set(["orchestration", "device"]),
+        capabilities: new Set(["orchestration", "preview"]),
         issuedAt: 1,
       });
       const scopes = new Map([
@@ -2376,7 +2284,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         ["proxyToken", scopeFor("proxyToken")],
         ["otherToken", scopeFor("otherToken")],
       ]);
-      const tool = (name: string, description: string) =>
+      const tool = <const Name extends string>(name: Name, description: string) =>
         Tool.make(name, {
           description,
           parameters: Schema.Struct({ url: Schema.optional(Schema.String) }),
@@ -2431,38 +2339,24 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
               disabled_secret: reads,
             }),
           ),
-          McpHttpServer.layerDeviceToolkit,
+          McpHttpServer.layerPreviewSnapshot,
           McpHttpServer.layerToolSearch,
         ),
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
         Layer.provide(
-          Layer.mock(DeviceService.DeviceService)({
-            locateSession: () => Effect.succeedNone,
-            sessionsForThread: (tid) =>
-              Effect.succeed([
-                {
-                  threadId: tid,
-                  hostId: "local",
-                  deviceId: DeviceId.make("phone"),
-                  platform: "ios",
-                  openedAt: "2026-10-23T00:00:00Z",
-                },
-              ]),
-            screenshot: () =>
+          Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({
+            invoke: <A>() =>
               Effect.succeed({
-                device: {
-                  hostId: "local",
-                  id: DeviceId.make("phone"),
-                  platform: "ios" as const,
-                  name: "iPhone",
-                  version: "18.0",
-                  booted: true,
-                  physical: false,
+                ...snapshotResult,
+                screenshot: {
+                  mimeType: "image/png",
+                  data: Buffer.from(pngBytes).toString("base64"),
+                  width: 1,
+                  height: 1,
                 },
-                png: pngBytes,
-              }),
+              }) as unknown as Effect.Effect<A>,
           }),
         ),
         Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
@@ -2472,6 +2366,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
             resolve: (token) => Effect.succeed(scopes.get(token)),
           }),
         ),
+        Layer.provide(NodeCrypto.layer),
       );
       yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
         Layer.build,
@@ -2554,12 +2449,9 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
       expect(yield* other.listed).toEqual([
         "delegate_task",
-        "device_close",
-        "device_list",
-        "device_open",
-        "device_screenshot",
         "oversized_budget_tool",
         "preview_open",
+        "preview_snapshot",
         "schedule_task",
         "small_budget_tool",
       ]);
@@ -2568,11 +2460,22 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         ok: true,
       });
 
+      const previewSnapshotDescription = Tool.getDescription(PreviewToolkit.tools.preview_snapshot);
       // Dynamic deferred mode (Copilot): omits inputSchema and adds matches to tools/list.
       expect(
         (yield* deferring.call("tool_search", { query: "browser" })).result?.structuredContent,
-      ).toEqual({ tools: [{ name: "preview_open", description: "Opens a browser preview." }] });
-      expect(yield* deferring.listed).toEqual(["delegate_task", "preview_open", "tool_search"]);
+      ).toEqual({
+        tools: [
+          { name: "preview_open", description: "Opens a browser preview." },
+          { name: "preview_snapshot", description: previewSnapshotDescription },
+        ],
+      });
+      expect(yield* deferring.listed).toEqual([
+        "delegate_task",
+        "preview_open",
+        "preview_snapshot",
+        "tool_search",
+      ]);
 
       // Proxy deferred mode (Antigravity): returns inputSchema, skips disabled tools and list_changed, keeps fixed list.
       const proxySearchRaw = yield* proxying.callRaw("tool_search", { query: "browser" });
@@ -2585,6 +2488,11 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
             description: "Opens a browser preview.",
             inputSchema: expect.objectContaining({ type: "object" }),
           },
+          {
+            name: "preview_snapshot",
+            description: previewSnapshotDescription,
+            inputSchema: expect.objectContaining({ type: "object" }),
+          },
         ],
       });
       expect(yield* proxying.listed).toEqual(["delegate_task", "tool_call", "tool_search"]);
@@ -2593,13 +2501,13 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         (yield* proxying.call("tool_search", { query: "remind me tomorrow" })).result
           ?.structuredContent,
       ).toEqual({
-        tools: [
+        tools: expect.arrayContaining([
           {
             name: "schedule_task",
             description: "Schedules a task.",
             inputSchema: expect.objectContaining({ type: "object" }),
           },
-        ],
+        ]),
       });
 
       // An oversized schema falls back to name + description so the whole response stays <= 8 KB, while small matches keep schemas.
@@ -2635,8 +2543,8 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           ?.structuredContent,
       ).toEqual({ ok: true });
       const imageCall = yield* proxying.call("tool_call", {
-        name: "device_screenshot",
-        arguments: {},
+        name: "preview_snapshot",
+        arguments: { includeImage: true },
       });
       expect(imageCall.result?.content).toEqual(
         expect.arrayContaining([expect.objectContaining({ type: "image", mimeType: "image/png" })]),
@@ -2656,12 +2564,9 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       expect(badArgs.result?.content?.[0]?.text).toContain("Expected inputSchema:");
       expect(yield* other.listed).toEqual([
         "delegate_task",
-        "device_close",
-        "device_list",
-        "device_open",
-        "device_screenshot",
         "oversized_budget_tool",
         "preview_open",
+        "preview_snapshot",
         "schedule_task",
         "small_budget_tool",
       ]);

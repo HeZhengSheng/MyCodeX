@@ -8,7 +8,6 @@ import type { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/serv
 
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   t3CodeOrchestrationSections,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 
@@ -17,23 +16,17 @@ export const CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES = 4_000;
 
 export interface MXCodeToolAvailability {
   readonly browser: boolean;
-  readonly device: boolean;
   readonly nativeSubagents?: boolean;
 }
 
 const normalizeAvailability = (
   availability: boolean | MXCodeToolAvailability,
 ): MXCodeToolAvailability =>
-  typeof availability === "boolean" ? { browser: availability, device: false } : availability;
+  typeof availability === "boolean" ? { browser: availability } : availability;
 
 /** Instructions for unavailable tools would steer the model away from its remaining automation. */
 const toolInstructions = (tools: MXCodeToolAvailability): string =>
-  [
-    tools.browser ? T3_CODE_BROWSER_TOOL_INSTRUCTIONS : "",
-    tools.device ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS : "",
-  ]
-    .filter(Boolean)
-    .join("\n\n");
+  tools.browser ? T3_CODE_BROWSER_TOOL_INSTRUCTIONS : "";
 
 export interface CodexRuntimeInfo {
   readonly agentFeedback?: AgentFeedbackMode;
