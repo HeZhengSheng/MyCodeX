@@ -184,6 +184,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
      lib/utils.ts so cn() treats them as font sizes, not colours. */
   --text-2xs: 0.6875rem;
   --text-2xs--line-height: calc(1 / 0.6875);
+  --text-compact: 0.8125rem;
+  --text-compact--line-height: calc(1.125 / 0.8125);
   --text-3xs: 0.625rem;
   --text-3xs--line-height: calc(0.875 / 0.625);
   --text-4xs: 0.5rem;
@@ -293,6 +295,27 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-sidebar-row-active: var(--sidebar-row-active);
   --color-sidebar-row-selected: var(--sidebar-row-selected);
   --color-sidebar-border: var(--contrast-sidebar-border);
+  --color-sidebar-section-foreground: color-mix(
+    in srgb,
+    var(--contrast-sidebar-foreground) 72%,
+    var(--sidebar)
+  );
+  --color-sidebar-folder-foreground: color-mix(
+    in srgb,
+    var(--contrast-sidebar-foreground) 88%,
+    var(--sidebar)
+  );
+  --color-sidebar-thread-foreground: color-mix(
+    in srgb,
+    var(--contrast-sidebar-foreground) 80%,
+    var(--sidebar)
+  );
+  --color-sidebar-thread-receded: color-mix(
+    in srgb,
+    var(--contrast-sidebar-foreground) 66%,
+    var(--sidebar)
+  );
+  --color-sidebar-row-tint: var(--sidebar-row-tint);
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -1846,6 +1869,11 @@ html[data-theme-id="t3-chat"] [data-app-sidebar] {
     color-mix(in srgb, var(--sidebar-border) var(--appearance-contrast-base), transparent),
     var(--sidebar-foreground) var(--appearance-contrast-border-boost)
   );
+  --sidebar-row-tint: color-mix(in srgb, var(--primary) 10%, var(--sidebar));
+}
+
+:is(.dark, .dark *) {
+  --sidebar-row-tint: color-mix(in srgb, var(--primary) 18%, var(--sidebar));
 }
 
 body {

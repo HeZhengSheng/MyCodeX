@@ -73,17 +73,12 @@ it("keeps the search query and results after opening a result", async () => {
   await expect.element(search).not.toBeInTheDocument();
   await expect.element(searchToggle).toHaveFocus();
 
-  const divider = screen.getByRole("separator", { name: "Resize Bots section" });
-  divider.element().focus();
-  await userEvent.keyboard("{Home}{ArrowDown}");
-  await expect.element(divider).toHaveAttribute("aria-valuenow", "45");
-  const botToggle = screen.getByRole("button", { name: "Bots", exact: true });
-  await botToggle.click();
-  await expect.element(divider).not.toBeInTheDocument();
-  await botToggle.click();
-  await expect.element(divider).toHaveAttribute("aria-valuenow", "45");
-  divider.element().focus();
-  await userEvent.keyboard("{Home}");
+  const botsTab = screen.getByRole("tab", { name: "Bots", exact: true });
+  const projectsTab = screen.getByRole("tab", { name: "Projects", exact: true });
+  await expect.element(projectsTab).toHaveAttribute("aria-selected", "true");
+  await botsTab.click();
+  await expect.element(botsTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByText("No bots yet")).toBeVisible();
 
   await screen.getByRole("button", { name: "New bot" }).click();
   const dialog = page.getByRole("dialog");
@@ -91,4 +86,10 @@ it("keeps the search query and results after opening a result", async () => {
   const mascot = dialog.getByRole("button", { name: "Mascot E1" });
   await mascot.click();
   await expect.element(mascot).toHaveAttribute("aria-pressed", "true");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+
+  await projectsTab.click();
+  await expect.element(projectsTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByText(worktree.branch, { exact: true })).toBeVisible();
 });

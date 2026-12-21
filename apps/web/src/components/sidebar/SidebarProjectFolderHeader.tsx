@@ -73,7 +73,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
     <li
       data-testid="sidebar-project-folder"
       data-sidebar-project-section={props.sectionDropTarget}
-      className="group/project-folder relative mt-2 list-none rounded-(--control-radius) first:mt-0 data-[project-section-drop]:bg-sidebar-row-selected"
+      className="group/project-folder relative mt-1 list-none rounded-(--control-radius) first:mt-0 data-[project-section-drop]:bg-sidebar-row-selected"
     >
       <button
         type="button"
@@ -94,12 +94,12 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           );
         }}
         className={cn(
-          "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          "flex h-8 w-full cursor-pointer items-center gap-2 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           props.sectionRowId !== undefined && "ps-4",
         )}
       >
-        <ProjectFolderIcon open={!collapsed} className="size-4" />
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-sidebar-foreground">
+        <ProjectFolderIcon open={!collapsed} className="size-3.5" />
+        <span className="min-w-0 flex-1 truncate text-compact font-normal text-sidebar-folder-foreground">
           {group.displayName}
         </span>
         {dot ? (
@@ -112,11 +112,11 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           className={cn(
             "flex min-w-0 shrink-0 justify-end group-hover/project-folder:min-w-7 group-has-[[data-sidebar-action-for]:focus]/project-folder:min-w-7 pointer-coarse:min-w-7 sm:group-hover/project-folder:min-w-6 sm:group-has-[[data-sidebar-action-for]:focus]/project-folder:min-w-6 sm:pointer-coarse:min-w-6",
             !hasCount &&
-              "-ml-2.5 group-hover/project-folder:ml-0 group-has-[[data-sidebar-action-for]:focus]/project-folder:ml-0 pointer-coarse:ml-0",
+              "-ml-2 group-hover/project-folder:ml-0 group-has-[[data-sidebar-action-for]:focus]/project-folder:ml-0 pointer-coarse:ml-0",
           )}
         >
           {hasCount ? (
-            <span className="text-xs tabular-nums text-sidebar-muted-foreground group-hover/project-folder:invisible group-has-[[data-sidebar-action-for]:focus]/project-folder:invisible pointer-coarse:invisible">
+            <span className="text-2xs font-normal tabular-nums text-sidebar-muted-foreground group-hover/project-folder:invisible group-has-[[data-sidebar-action-for]:focus]/project-folder:invisible pointer-coarse:invisible">
               {hiddenThreads.length}
             </span>
           ) : null}

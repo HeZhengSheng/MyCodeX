@@ -253,6 +253,7 @@ const LINE_BADGE_ROOM_CLASS_NAME = "-mr-0.75 pr-0.75";
 function SidebarProviderStack(props: {
   thread: SidebarThreadSummary;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
+  single?: boolean;
 }) {
   const stack = resolveThreadProviderStack(props.thread);
   const currentInstanceId = stack[stack.length - 1]!;
@@ -271,11 +272,17 @@ function SidebarProviderStack(props: {
       acpRegistryIconUrl={currentEntry.acpRegistryIconUrl}
       showBadge={showInstanceBadge}
       size="compact"
-      iconClassName="opacity-60"
+      iconClassName={props.single ? "opacity-90" : "opacity-60"}
     />
   );
-  if (stack.length === 1) {
-    return <span className="inline-flex shrink-0 items-center">{current}</span>;
+  if (props.single || stack.length === 1) {
+    return (
+      <span
+        className={cn("inline-flex shrink-0 items-center", props.single && "w-4 justify-center")}
+      >
+        {current}
+      </span>
+    );
   }
   return (
     <span className="inline-flex shrink-0 items-center">
@@ -1138,12 +1145,15 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
   };
 
   const rowSurfaceClassName = cn(
-    "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-lg text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+    "group/sidebar-row relative w-full cursor-pointer overflow-hidden text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+    variant === "folder" ? "rounded-md" : "rounded-lg",
     variantAction === "unsettle" &&
       !props.isActive &&
       "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label",
     props.isActive
-      ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
+      ? variant === "folder"
+        ? "bg-sidebar-row-tint text-update-foreground"
+        : "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
       : isSelected || props.sweepAction !== null
         ? "bg-sidebar-row-selected text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
         : hasUnsentDraft
@@ -1223,30 +1233,40 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     <span
       ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
       className={cn(
-        "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
+        "min-w-0 text-start transition-opacity motion-reduce:transition-none",
+        variant === "card" ? "text-sm" : "text-xs",
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
-        shouldRecede ? "font-normal" : "font-medium",
+        variant === "folder" || shouldRecede ? "font-normal" : "font-medium",
         isRegeneratingTitle
           ? "relative truncate text-muted-foreground"
-          : variant !== "slim"
+          : variant === "folder"
             ? cn(
-                titleWraps ? "line-clamp-2 break-words whitespace-normal" : "truncate",
-                shouldRecede
-                  ? "text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground"
-                  : status === "failed" && !isUnread && !isWoke
-                    ? "text-foreground/95"
-                    : "text-foreground",
+                "truncate",
+                props.isActive
+                  ? "text-update-foreground"
+                  : shouldRecede
+                    ? "text-sidebar-thread-receded group-hover/sidebar-row:text-sidebar-foreground group-focus-visible/sidebar-row:text-sidebar-foreground"
+                    : "text-sidebar-thread-foreground group-hover/sidebar-row:text-sidebar-foreground group-focus-visible/sidebar-row:text-sidebar-foreground",
               )
-            : cn(
-                "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
-                shouldRecede
-                  ? "text-secondary-label"
-                  : props.isActive || isWoke || status === "input" || status === "request"
-                    ? "text-foreground"
-                    : isUnread
-                      ? "text-muted-foreground"
-                      : "text-secondary-label/70",
-              ),
+            : variant !== "slim"
+              ? cn(
+                  titleWraps ? "line-clamp-2 break-words whitespace-normal" : "truncate",
+                  shouldRecede
+                    ? "text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground"
+                    : status === "failed" && !isUnread && !isWoke
+                      ? "text-foreground/95"
+                      : "text-foreground",
+                )
+              : cn(
+                  "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
+                  shouldRecede
+                    ? "text-secondary-label"
+                    : props.isActive || isWoke || status === "input" || status === "request"
+                      ? "text-foreground"
+                      : isUnread
+                        ? "text-muted-foreground"
+                        : "text-secondary-label/70",
+                ),
       )}
       dir={textDirection(thread.title)}
     >
@@ -1450,6 +1470,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     <SidebarProviderStack
       thread={thread}
       providerEntryByInstanceId={props.providerEntryByInstanceId}
+      single={variant === "folder"}
     />
   );
   const activityTime = <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />;
@@ -1685,10 +1706,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
         className={cn(
-          "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
-          inFolder && "ms-3",
+          "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(8)]",
+          inFolder && "ms-3.5",
           props.inWorktree && "ms-5 border-s border-sidebar-border ps-1",
-          inFolder && props.isActive && "rounded-xl bg-sidebar-row-selected p-0.5",
           sortable?.isDragging && "relative z-20",
         )}
       >
@@ -1708,7 +1728,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               aria-busy={isRegeneratingTitle || undefined}
               className={cn(
                 rowSurfaceClassName,
-                "flex h-9 items-center gap-2.5 px-2.5",
+                "flex h-8 items-center gap-2 px-2",
                 inFolder && "ps-2",
               )}
               onClick={handleClick}
@@ -1722,7 +1742,14 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           }
         >
           {inFolder ? (
-            <span aria-hidden className="flex shrink-0 items-center gap-0.5">
+            <span
+              aria-hidden
+              className={cn(
+                "flex w-4 shrink-0 items-center justify-center transition-[filter,opacity]",
+                !props.isActive &&
+                  "opacity-75 grayscale-75 group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
+              )}
+            >
               {providerIcon}
             </span>
           ) : (
@@ -1738,11 +1765,6 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           )}
           {draftIndicator}
           {title}
-          {inFolder ? (
-            <span className="max-w-[28%] shrink truncate text-2xs text-sidebar-muted-foreground">
-              {modelLabel}
-            </span>
-          ) : null}
           {pinIndicator}
           {hostPressureIcon}
           {!shows("terminals") ? null : terminalStatusIcon}
@@ -1757,7 +1779,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           ) : (
             <span
               className={cn(
-                "relative ml-auto flex h-6 min-w-8 shrink-0 items-center justify-end",
+                "relative ml-auto flex h-6 min-w-7 shrink-0 items-center justify-end",
                 props.sweepAction !== null && "hidden",
                 jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
               )}
@@ -1769,11 +1791,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                 )}
               >
                 {pendingSync ? (
-                  <span className="text-xs">
+                  <span className="text-2xs">
                     <PendingSyncLabel />
                   </span>
                 ) : variantAction === "unsnooze" && props.snoozeWakeLabelText !== null ? (
-                  <span className="inline-flex items-center gap-1 text-xs text-info-foreground tabular-nums">
+                  <span className="inline-flex items-center gap-1 text-2xs text-info-foreground tabular-nums">
                     {/* The clock tells a wake time from an age at a glance. */}
                     <AlarmClockIcon aria-hidden className="size-3" />
                     {props.snoozeWakeLabelText}
@@ -1786,7 +1808,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                         type="button"
                         aria-label={gt("Dismiss Woke notification")}
                         onClick={handleAcknowledgeWokeClick}
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs font-medium text-warning-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-2xs font-medium text-warning-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       >
                         <AlarmClockIcon aria-hidden className="size-3" />
                         <span role="status">
@@ -1804,7 +1826,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   // Folder rows have no status line, so the status takes the time slot.
                   <span
                     className={cn(
-                      "inline-flex items-center gap-1 text-xs font-medium",
+                      "inline-flex items-center gap-1 text-2xs font-medium",
                       topStatus.className,
                     )}
                   >
@@ -1812,7 +1834,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                     {topStatus.label}
                   </span>
                 ) : (
-                  <span className="text-xs">
+                  <span className="text-2xs">
                     <RelativeTimeLabel
                       timestamp={
                         variantAction === "unsettle"

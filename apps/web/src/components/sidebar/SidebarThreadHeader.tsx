@@ -15,7 +15,12 @@ import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export interface SidebarThreadHeaderProps {
+  activeTab?: "projects" | "bots";
+  onTabChange?: (tab: "projects" | "bots") => void;
+  botsToolbarActions?: ReactNode;
+  botsSearchField?: ReactNode;
   hasProjects: boolean;
+  hasActiveProjectScope?: boolean;
   projectScope: ReactNode;
   expanded: boolean;
   onToggle: () => void;
@@ -43,7 +48,12 @@ export interface SidebarThreadHeaderProps {
 }
 
 export function SidebarThreadHeader({
+  activeTab = "projects",
+  onTabChange,
+  botsToolbarActions,
+  botsSearchField,
   hasProjects,
+  hasActiveProjectScope = false,
   projectScope,
   expanded,
   onToggle,
@@ -94,28 +104,31 @@ export function SidebarThreadHeader({
             })
           : gt("No threads need attention or are running");
 
-  return (
+  const secondaryRevealClassName =
+    "opacity-0 transition-opacity group-hover/sidebar-header:opacity-100 group-focus-within/sidebar-header:opacity-100";
+
+  const projectActionButtons = (
     <>
-      <SidebarSectionHeader title={gt("Projects")} expanded={expanded} onToggle={onToggle}>
-        <SidebarHeaderIconButton
-          label={gt("Threads that need attention or are running")}
-          aria-pressed={attentionOnly}
-          tooltip={bellTooltip}
-          onClick={onToggleAttention}
-          isActive={attentionOnly}
-        >
-          <BellIcon />
-          {bellDotKind !== null ? (
-            <span
-              aria-hidden
-              data-bell-dot={bellDotKind}
-              className={cn(
-                "absolute right-1 top-1 size-1.5 rounded-full",
-                bellDotKind === "attention" ? "bg-warning" : "bg-info",
-              )}
-            />
-          ) : null}
-        </SidebarHeaderIconButton>
+      <SidebarHeaderIconButton
+        label={gt("Threads that need attention or are running")}
+        aria-pressed={attentionOnly}
+        tooltip={bellTooltip}
+        onClick={onToggleAttention}
+        isActive={attentionOnly}
+      >
+        <BellIcon />
+        {bellDotKind !== null ? (
+          <span
+            aria-hidden
+            data-bell-dot={bellDotKind}
+            className={cn(
+              "absolute right-1 top-1 size-1.5 rounded-full",
+              bellDotKind === "attention" ? "bg-warning" : "bg-info",
+            )}
+          />
+        ) : null}
+      </SidebarHeaderIconButton>
+      <span className={cn("inline-flex", onTabChange && !searchOpen && secondaryRevealClassName)}>
         <SidebarHeaderIconButton
           ref={searchButtonRef}
           label={gt("Search threads")}
@@ -124,37 +137,99 @@ export function SidebarThreadHeader({
         >
           <SearchIcon />
         </SidebarHeaderIconButton>
-        {hasProjects ? projectScope : null}
+      </span>
+      {hasProjects ? (
+        <span
+          className={cn(
+            "inline-flex",
+            onTabChange && !hasActiveProjectScope && secondaryRevealClassName,
+          )}
+        >
+          {projectScope}
+        </span>
+      ) : null}
+      <span className={cn("inline-flex", onTabChange && secondaryRevealClassName)}>
         <SidebarHeaderIconButton label={gt("Add project")} onClick={onAddProject}>
           <FolderPlusIcon />
         </SidebarHeaderIconButton>
-        <SidebarHeaderIconButton
-          label={gt("New thread")}
-          tooltip={
-            showNewThreadInProjectHint ? (
-              <span className="flex flex-col gap-0.5">
-                <span>{newThreadLabel}</span>
-                <span className="text-muted-foreground">
-                  {newThreadInProjectShortcutLabel
-                    ? gt("New thread in current project: Shift+click ({shortcut})", {
-                        shortcut: newThreadInProjectShortcutLabel,
-                      })
-                    : gt("New thread in current project: Shift+click")}
-                </span>
+      </span>
+      <SidebarHeaderIconButton
+        label={gt("New thread")}
+        tooltip={
+          showNewThreadInProjectHint ? (
+            <span className="flex flex-col gap-0.5">
+              <span>{newThreadLabel}</span>
+              <span className="text-muted-foreground">
+                {newThreadInProjectShortcutLabel
+                  ? gt("New thread in current project: Shift+click ({shortcut})", {
+                      shortcut: newThreadInProjectShortcutLabel,
+                    })
+                  : gt("New thread in current project: Shift+click")}
               </span>
-            ) : (
-              newThreadLabel
-            )
-          }
-          disabled={newThreadDisabled}
-          onClick={onNewThread}
-        >
-          <PlusIcon />
-        </SidebarHeaderIconButton>
-      </SidebarSectionHeader>
-      {expanded && searchOpen ? (
-        <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
-          <SearchIcon className="size-4 shrink-0 text-(--sidebar-icon-color)" />
+            </span>
+          ) : (
+            newThreadLabel
+          )
+        }
+        disabled={newThreadDisabled}
+        onClick={onNewThread}
+      >
+        <PlusIcon />
+      </SidebarHeaderIconButton>
+    </>
+  );
+
+  return (
+    <>
+      {onTabChange ? (
+        <div className="group/sidebar-header flex min-h-8 items-center justify-between gap-1.5 pb-1">
+          <div
+            role="tablist"
+            aria-label={gt("Projects")}
+            className="grid min-w-0 flex-1 grid-cols-2 rounded-md bg-sidebar-control-surface p-0.5"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "projects"}
+              onClick={() => onTabChange("projects")}
+              className={cn(
+                "flex h-6 min-w-0 cursor-pointer items-center justify-center rounded-sm px-2 text-xs transition-[background-color,color,box-shadow] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                activeTab === "projects"
+                  ? "bg-sidebar-row-selected font-medium text-sidebar-foreground shadow-2xs"
+                  : "font-normal text-sidebar-muted-foreground hover:text-sidebar-foreground",
+              )}
+            >
+              <span className="truncate">{gt("Projects")}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "bots"}
+              onClick={() => onTabChange("bots")}
+              className={cn(
+                "flex h-6 min-w-0 cursor-pointer items-center justify-center rounded-sm px-2 text-xs transition-[background-color,color,box-shadow] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                activeTab === "bots"
+                  ? "bg-sidebar-row-selected font-medium text-sidebar-foreground shadow-2xs"
+                  : "font-normal text-sidebar-muted-foreground hover:text-sidebar-foreground",
+              )}
+            >
+              <span className="truncate">{gt("Bots")}</span>
+            </button>
+          </div>
+          <div className="flex shrink-0 items-center">
+            {activeTab === "bots" ? botsToolbarActions : projectActionButtons}
+          </div>
+        </div>
+      ) : (
+        <SidebarSectionHeader title={gt("Projects")} expanded={expanded} onToggle={onToggle}>
+          {projectActionButtons}
+        </SidebarSectionHeader>
+      )}
+      {activeTab === "bots" ? botsSearchField : null}
+      {activeTab === "projects" && expanded && searchOpen ? (
+        <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-xs font-normal text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-within:bg-sidebar-row-hover focus-within:text-sidebar-foreground focus-within:ring-1 focus-within:ring-inset focus-within:ring-ring/70">
+          <SearchIcon className="size-3.5 shrink-0 text-(--sidebar-icon-color)" />
           <SidebarInput
             ref={searchInputRef}
             nativeInput

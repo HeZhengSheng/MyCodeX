@@ -149,7 +149,7 @@ export const SidebarProviderQuotas = memo(function SidebarProviderQuotas() {
   const refreshLabel = gt("Refresh limits");
 
   return (
-    <SidebarMenuItem className="flex min-w-0 shrink items-center group-data-[collapsible=icon]:hidden">
+    <SidebarMenuItem className="group/quotas flex min-w-0 shrink items-center group-data-[collapsible=icon]:hidden">
       <div
         className="flex min-w-0 shrink items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         onWheel={handleStripWheel}
@@ -183,17 +183,17 @@ export const SidebarProviderQuotas = memo(function SidebarProviderQuotas() {
                   {item.displayRemainingPercent !== null ? (
                     <span
                       className={cn(
-                        "font-mono text-xs leading-none font-medium tabular-nums",
+                        "text-2xs leading-none font-medium tabular-nums",
                         quotaToneClassName(item.tone),
                       )}
                     >
                       {item.displayRemainingPercent}
-                      <span className="text-2xs opacity-65">%</span>
+                      <span className="text-3xs opacity-70">%</span>
                     </span>
                   ) : (
                     <span
                       aria-hidden
-                      className="font-mono text-xs leading-none text-sidebar-muted-foreground tabular-nums"
+                      className="text-2xs leading-none text-sidebar-muted-foreground tabular-nums"
                     >
                       {"--"}
                     </span>
@@ -211,7 +211,10 @@ export const SidebarProviderQuotas = memo(function SidebarProviderQuotas() {
             type="button"
             aria-label={refreshLabel}
             disabled={isRefreshing}
-            className="ml-0.5 inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-(--sidebar-icon-color) outline-hidden ring-ring transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-row-active disabled:pointer-events-none disabled:opacity-60"
+            className={cn(
+              "ml-0.5 inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-(--sidebar-icon-color) opacity-0 outline-hidden ring-ring transition-[opacity,colors] hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset group-hover/quotas:opacity-100 active:bg-sidebar-row-active disabled:pointer-events-none disabled:opacity-60",
+              isRefreshing && "opacity-100",
+            )}
             onClick={handleManualRefresh}
           >
             <RefreshIcon size="xs" refreshing={isRefreshing} />
