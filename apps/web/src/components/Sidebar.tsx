@@ -2251,12 +2251,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
         return { kind: "thread", key, section };
       });
+    const pinnedHeader = { kind: "marker", marker: "pinned-header" } as const;
+    const pinnedDivider = { kind: "marker", marker: "pinned-divider" } as const;
     if (attentionOnly) {
       return [
+        // Match the project tree spacing when the normal drag labels are hidden.
+        pinnedHeader,
         ...unfiledAttentionThreads.map((thread) => {
           const key = threadShellKey(thread);
           return { kind: "thread" as const, key, section: sectionByThreadKey.get(key)! };
         }),
+        pinnedDivider,
         { kind: "marker", marker: "active-placeholder" },
         ...rowsOf(
           visibleProjectFolders.flatMap((folder) => folder.threads),
@@ -2271,10 +2276,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ) {
       return [];
     }
-    const items: SidebarListItem[] = [{ kind: "marker", marker: "pinned-header" }];
+    const items: SidebarListItem[] = [pinnedHeader];
     const pinnedRows = rowsOf(pinnedThreads, "pinned");
     items.push(...pinnedRows);
-    items.push({ kind: "marker", marker: "pinned-divider" });
+    items.push(pinnedDivider);
     const activeRows = rowsOf(
       visibleProjectFolders.flatMap((folder) => folder.threads),
       "active",

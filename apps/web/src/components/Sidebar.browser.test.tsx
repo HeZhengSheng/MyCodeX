@@ -344,6 +344,9 @@ it("groups project folders, reveals a collapsed section on navigation, and filte
   const otherFolder = screen.getByRole("button", { name: /^Other project/ });
   await expect.element(workFolder).toBeVisible();
   await expect.element(otherFolder).toBeVisible();
+  const headingOffset = () =>
+    heading.element().closest<HTMLElement>("[data-sidebar-section-header]")!.offsetTop;
+  const unfilteredOffset = headingOffset();
   await userEvent.click(heading);
   await expect.element(workFolder).not.toBeInTheDocument();
   await expect.element(otherFolder).toBeVisible();
@@ -351,6 +354,7 @@ it("groups project folders, reveals a collapsed section on navigation, and filte
   const bell = screen.getByRole("button", { name: "Threads that need attention or are running" });
   await userEvent.click(bell);
   await expect.element(heading).toHaveAttribute("aria-expanded", "true");
+  expect(headingOffset()).toBeCloseTo(unfilteredOffset);
   await expect.element(workFolder).toBeVisible();
   await expect.element(otherFolder).not.toBeInTheDocument();
   await userEvent.click(bell);
