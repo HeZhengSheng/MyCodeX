@@ -61,6 +61,7 @@ describe("BotBulkModelsDialog", () => {
       soul: "",
       primaryModel: "old",
       fallbackModel: "backup",
+      reflectionModel: "review",
       paused: name === "Beta",
       workspaceDir: "/test",
       knowledgeFiles: [],
@@ -74,10 +75,16 @@ describe("BotBulkModelsDialog", () => {
     await using _screen = await render(
       <BotBulkModelsDialog environmentId={environmentId} bots={bots} onClose={onClose} />,
     );
-    await expect.element(page.getByRole("button", { name: "??? 2 ? Bot" })).toBeDisabled();
+    await expect.element(page.getByRole("heading", { name: "批量配置模型" })).toBeVisible();
+    await expect
+      .element(page.getByText("主模型 old · 备用 backup · 反思 review").first())
+      .toBeVisible();
+    await expect.element(page.getByRole("button", { name: "应用到 2 个 Bot" })).toBeDisabled();
     await page.getByRole("checkbox", { name: /Beta/ }).click();
-    await page.getByRole("combobox", { name: "???????" }).selectOptions("clear");
-    await page.getByRole("button", { name: "??? 1 ? Bot" }).click();
+    const fallbackModel = page.getByRole("combobox", { name: "撞限额备用模型" });
+    await expect.element(fallbackModel.getByRole("option", { name: "清空" })).toBeInTheDocument();
+    await fallbackModel.selectOptions("clear");
+    await page.getByRole("button", { name: "应用到 1 个 Bot" }).click();
     expect(upsertBotSpy).toHaveBeenCalledWith({
       environmentId,
       input: { botIds: [BotId.make("Alpha")], fallbackModel: null },

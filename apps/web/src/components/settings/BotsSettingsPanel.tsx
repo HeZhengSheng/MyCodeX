@@ -67,7 +67,7 @@ function BotsSettingsContent({ environmentId }: { readonly environmentId: Enviro
               disabled={!bots.length}
               onClick={() => setBulkOpen(true)}
             >
-              <T>??????</T>
+              <T>批量配置模型</T>
             </Button>
             <Button size="xs" onClick={() => setBotDialog({})}>
               <PlusIcon className="size-3.5" />

@@ -31,13 +31,14 @@ export function BotModelSummary({ bot }: { bot: BotRecord }) {
   return (
     <span className="break-all text-xs text-muted-foreground">
       {[
-        gt("??? {model}", { model: formatBotModelDisplay(bot.primaryModel) }),
-        bot.fallbackModel && gt("?? {model}", { model: formatBotModelDisplay(bot.fallbackModel) }),
+        gt("主模型 {model}", { model: formatBotModelDisplay(bot.primaryModel) }),
+        bot.fallbackModel &&
+          gt("备用 {model}", { model: formatBotModelDisplay(bot.fallbackModel) }),
         bot.reflectionModel &&
-          gt("?? {model}", { model: formatBotModelDisplay(bot.reflectionModel) }),
+          gt("反思 {model}", { model: formatBotModelDisplay(bot.reflectionModel) }),
       ]
         .filter(Boolean)
-        .join(" ? ")}
+        .join(" · ")}
     </span>
   );
 }
@@ -81,9 +82,9 @@ function ModelField({
           )
         }
       >
-        <option value="keep">{gt("????")}</option>
-        <option value="set">{gt("???")}</option>
-        {!required && <option value="clear">{gt("??")}</option>}
+        <option value="keep">{gt("保持不变")}</option>
+        <option value="set">{gt("设置为")}</option>
+        {!required && <option value="clear">{gt("清空")}</option>}
       </select>
       {typeof value === "string" && (
         <div className="min-w-40 flex-1">
@@ -105,8 +106,8 @@ function ModelField({
             />
           ) : (
             <Input
-              aria-label={gt("{label}??", { label })}
-              placeholder={gt("??????")}
+              aria-label={gt("{label}名称", { label })}
+              placeholder={gt("输入模型名称")}
               value={value}
               onChange={(e) => onChange(e.target.value)}
             />
@@ -156,7 +157,7 @@ export function BotBulkModelsDialog({
       if (result._tag === "Success") {
         toastManager.add({
           type: "success",
-          title: gt("??? {count} ? Bot", { count: result.value.updatedCount }),
+          title: gt("已更新 {count} 个 Bot", { count: result.value.updatedCount }),
         });
         onClose();
       }
@@ -174,36 +175,36 @@ export function BotBulkModelsDialog({
       <DialogPopup className="max-h-[calc(100dvh-4rem)] max-w-2xl overflow-hidden">
         <DialogHeader>
           <DialogTitle>
-            <T>??????</T>
+            <T>批量配置模型</T>
           </DialogTitle>
           <DialogDescription>
-            <T>??????????????????????????????????</T>
+            <T>下一轮对话或反思时生效。清空反思模型后，反思会使用备用模型或主模型。</T>
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
           <fieldset disabled={saving} className="min-w-0 space-y-3">
             <ModelField
               environmentId={environmentId}
-              label={gt("?????")}
+              label={gt("主执行模型")}
               required
               value={primary}
               onChange={(v) => setPrimary(v ?? undefined)}
             />
             <ModelField
               environmentId={environmentId}
-              label={gt("???????")}
+              label={gt("撞限额备用模型")}
               value={fallback}
               onChange={setFallback}
             />
             <ModelField
               environmentId={environmentId}
-              label={gt("????")}
+              label={gt("反思模型")}
               value={reflection}
               onChange={setReflection}
             />
             <div className="flex items-center justify-between border-t pt-3 text-sm">
               <span>
-                {gt("?? {count} / {total} ? Bot", { count: botIds.length, total: bots.length })}
+                {gt("已选 {count} / {total} 个 Bot", { count: botIds.length, total: bots.length })}
               </span>
               <Button
                 size="xs"
@@ -212,7 +213,7 @@ export function BotBulkModelsDialog({
                   setSelected(new Set(botIds.length === bots.length ? [] : bots.map((b) => b.id)))
                 }
               >
-                {botIds.length === bots.length ? gt("????") : gt("??")}
+                {botIds.length === bots.length ? gt("取消全选") : gt("全选")}
               </Button>
             </div>
             <div className="max-h-64 divide-y overflow-auto rounded-lg border">
@@ -236,7 +237,7 @@ export function BotBulkModelsDialog({
                       <Var>{bot.name}</Var>
                       {bot.paused && (
                         <span className="ml-2 text-xs text-muted-foreground">
-                          <T>???</T>
+                          <T>已暂停</T>
                         </span>
                       )}
                     </span>
@@ -249,10 +250,10 @@ export function BotBulkModelsDialog({
         </DialogPanel>
         <DialogFooter>
           <Button variant="outline" disabled={saving} onClick={onClose}>
-            <T>??</T>
+            <T>取消</T>
           </Button>
           <Button disabled={disabled} onClick={() => void apply()}>
-            {gt("??? {count} ? Bot", { count: botIds.length })}
+            {gt("应用到 {count} 个 Bot", { count: botIds.length })}
           </Button>
         </DialogFooter>
       </DialogPopup>
