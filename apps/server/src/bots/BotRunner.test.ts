@@ -25,7 +25,9 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -1534,4 +1536,271 @@ it.effect("passes both image base64 payloads and text file contents to TextGener
       );
     }).pipe(Effect.provide(appLayer));
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "streams live startupPhase, turnItems, and command output deltas on @Bot dispatches and settles them on completion",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-runner-activity-" });
+      const serverConfigLayer = ServerConfig.layerTest(baseDir, baseDir).pipe(
+        Layer.provide(NodeServices.layer),
+      );
+      const botServiceLayer = BotService.layer.pipe(
+        Layer.provideMerge(serverConfigLayer),
+        Layer.provideMerge(NodeCrypto.layer),
+        Layer.provideMerge(NodeServices.layer),
+      );
+      const settingsLayer = ServerSettings.layerTest({});
+      const projectionLayer = Layer.mock(ProjectionStoreV2)({});
+      const instanceId = ProviderInstanceId.make("ag-activity");
+      const driver = ProviderDriverKind.make("antigravity");
+      const finishTurnGate = yield* Deferred.make<void>();
+
+      const mockAdapter = {
+        instanceId,
+        driver,
+        openSession: (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) =>
+          Effect.gen(function* () {
+            const pubsub = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const tNow = yield* DateTime.now;
+            const providerThread = {
+              id: ProviderThreadId.make("pt-act-1"),
+              driver,
+              providerInstanceId: instanceId,
+              providerSessionId: input.providerSessionId,
+              appThreadId: input.threadId,
+              ownerNodeId: null,
+              nativeThreadRef: null,
+              nativeConversationHeadRef: null,
+              status: "active" as const,
+              firstRunOrdinal: null,
+              lastRunOrdinal: null,
+              handoffIds: [],
+              forkedFrom: null,
+              createdAt: tNow,
+              updatedAt: tNow,
+            };
+            return {
+              instanceId,
+              driver,
+              providerSessionId: input.providerSessionId,
+              providerSession: {
+                id: input.providerSessionId,
+                driver,
+                providerInstanceId: instanceId,
+                status: "ready" as const,
+                capabilities: { turns: { supportsNativeResume: false } } as never,
+                createdAt: tNow,
+                updatedAt: tNow,
+              } as never,
+              events: Stream.fromPubSub(pubsub),
+              ensureThread: () => Effect.succeed(providerThread),
+              resumeThread: () => Effect.succeed(providerThread),
+              startTurn: () =>
+                Effect.gen(function* () {
+                  const mNow = yield* DateTime.now;
+                  const pTurnId = ProviderTurnId.make("pturn-act-1");
+                  const runId = RunId.make("run-act-1");
+                  const cmdItemId = TurnItemId.make("item-cmd-1");
+                  const reasoningItemId = TurnItemId.make("item-reason-1");
+                  yield* PubSub.publish(pubsub, {
+                    type: "provider_session.updated",
+                    driver,
+                    providerSession: {
+                      id: input.providerSessionId,
+                      driver,
+                      providerInstanceId: instanceId,
+                      status: "running",
+                      startupPhase: "mcp",
+                      startupPhaseThreadId: input.threadId,
+                      capabilities: { turns: { supportsNativeResume: false } },
+                      createdAt: mNow,
+                      updatedAt: mNow,
+                    } as never,
+                  });
+                  yield* PubSub.publish(pubsub, {
+                    type: "turn_item.updated",
+                    driver,
+                    turnItem: {
+                      id: reasoningItemId,
+                      threadId: input.threadId,
+                      runId,
+                      nodeId: null,
+                      providerThreadId: providerThread.id,
+                      providerTurnId: pTurnId,
+                      nativeItemRef: null,
+                      parentItemId: null,
+                      ordinal: 1,
+                      status: "running",
+                      title: null,
+                      startedAt: mNow,
+                      completedAt: null,
+                      updatedAt: mNow,
+                      type: "reasoning",
+                      text: "正在核查客商往来口径",
+                      streaming: true,
+                    },
+                  });
+                  yield* PubSub.publish(pubsub, {
+                    type: "turn_item.updated",
+                    driver,
+                    turnItem: {
+                      id: cmdItemId,
+                      threadId: input.threadId,
+                      runId,
+                      nodeId: null,
+                      providerThreadId: providerThread.id,
+                      providerTurnId: pTurnId,
+                      nativeItemRef: null,
+                      parentItemId: null,
+                      ordinal: 2,
+                      status: "running",
+                      title: "Query FDL",
+                      startedAt: mNow,
+                      completedAt: null,
+                      updatedAt: mNow,
+                      type: "command_execution",
+                      input: "fdl_query --cust 6524005",
+                    },
+                  });
+                  yield* PubSub.publish(pubsub, {
+                    type: "command_output.delta",
+                    driver,
+                    threadId: input.threadId,
+                    itemId: cmdItemId,
+                    chunk: "row_count=12\n",
+                  });
+                  yield* Deferred.await(finishTurnGate);
+                  yield* PubSub.publish(pubsub, {
+                    type: "message.updated",
+                    driver,
+                    message: {
+                      id: MessageId.make("msg-act-ok"),
+                      threadId: input.threadId,
+                      role: "assistant",
+                      text: "排查完成：FDL 未同步最新汇率。",
+                      attachments: [],
+                      createdBy: "assistant",
+                      creationSource: "provider",
+                      createdAt: mNow,
+                      updatedAt: mNow,
+                      providerTurnId: pTurnId,
+                      runId: null,
+                      runOrdinal: null,
+                      providerThreadId: providerThread.id,
+                      rawId: null,
+                      scheduledTaskId: null,
+                      senderThreadId: null,
+                    } as never,
+                  });
+                  yield* PubSub.publish(pubsub, {
+                    type: "turn.terminal",
+                    driver,
+                    providerThreadId: providerThread.id,
+                    providerTurnId: pTurnId,
+                    runOrdinal: 1 as never,
+                    status: "completed",
+                    failure: null,
+                    threadDisposition: "reusable",
+                  });
+                }).pipe(Effect.forkDetach),
+              steerTurn: () => Effect.void,
+              interruptTurn: () => Effect.void,
+              respondToRuntimeRequest: () => Effect.void,
+              readThreadSnapshot: () => Effect.die("unused"),
+              rollbackThread: () => Effect.die("unused"),
+              forkThread: () => Effect.die("unused"),
+            };
+          }),
+      } as unknown as ProviderAdapter.ProviderAdapterV2["Service"];
+
+      const mockInstance = {
+        instanceId,
+        driverKind: "antigravity",
+        enabled: true,
+        orchestrationAdapter: mockAdapter,
+      } as unknown as ProviderInstance;
+      const providerLayer = Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+        listInstances: Effect.succeed([mockInstance]),
+        getInstance: (id) => Effect.succeed(id === instanceId ? mockInstance : undefined),
+      });
+
+      const appLayer = BotRunner.layer.pipe(
+        Layer.provideMerge(BotToolRelay.layer.pipe(Layer.provide(botServiceLayer))),
+        Layer.provideMerge(botServiceLayer),
+        Layer.provideMerge(providerLayer),
+        Layer.provideMerge(Layer.mock(TextGenerators.TextGenerators)({})),
+        Layer.provideMerge(settingsLayer),
+        Layer.provideMerge(McpProviderSessions.layer),
+        Layer.provideMerge(projectionLayer),
+        Layer.provideMerge(NodeServices.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        yield* BotRunner;
+        const bots = yield* BotService;
+        const created = yield* bots.upsert({
+          name: "Bob",
+          soul: "数据开发工程师",
+          primaryModel: `${instanceId}::gemini-4-hydrogen`,
+        });
+
+        const dispatchFiber = yield* bots
+          .dispatch({
+            context: makeBotContextPack({
+              source: {
+                kind: "project",
+                projectId: ProjectId.make("proj-act-1"),
+                threadId: ThreadId.make("thread-act-1"),
+                messageId: MessageId.make("msg-user-act-1"),
+              },
+              title: "日常对话",
+              messages: [],
+            }),
+            request: "排查数据问题",
+            botIds: [created.bot.id],
+            origin: "mention",
+            sender: BOT_OWNER_SENDER,
+            key: "proj-act-live",
+          })
+          .pipe(Effect.forkChild);
+
+        // Wait until live turnItems with command output delta appear while still running.
+        const liveSnapshot = yield* bots.subscribeList().pipe(
+          Stream.filter(({ dispatches }) => {
+            const card = dispatches?.find((entry) => entry.botId === created.bot.id);
+            const cmd = card?.turnItems?.find((item) => item.type === "command_execution");
+            return (
+              card?.status === "running" &&
+              card.providerDriver === "antigravity" &&
+              cmd?.type === "command_execution" &&
+              cmd.output === "row_count=12\n"
+            );
+          }),
+          Stream.runHead,
+        );
+        if (liveSnapshot._tag === "None") {
+          return yield* Effect.die("Expected live turnItems update on dispatch");
+        }
+        const liveCard = liveSnapshot.value.dispatches!.find(
+          (entry) => entry.botId === created.bot.id,
+        )!;
+        assert.isUndefined(liveCard.startupPhase);
+        assert.strictEqual(liveCard.turnItems?.length, 2);
+
+        yield* Deferred.succeed(finishTurnGate, undefined);
+        const cards = yield* Fiber.join(dispatchFiber);
+        assert.strictEqual(cards[0]?.status, "completed");
+        assert.isUndefined(cards[0]?.startupPhase);
+        assert.isTrue(cards[0]?.turnItems?.every((item) => item.status === "completed") ?? false);
+        const settledReasoning = cards[0]?.turnItems?.find((item) => item.type === "reasoning");
+        assert.isTrue(
+          settledReasoning?.type === "reasoning" && settledReasoning.streaming === false,
+        );
+
+        yield* bots.remove({ id: created.bot.id });
+      }).pipe(Effect.provide(appLayer));
+    }).pipe(Effect.provide(NodeServices.layer)),
 );

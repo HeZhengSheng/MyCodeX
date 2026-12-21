@@ -4,10 +4,14 @@ import {
   IsoDateTime,
   MessageId,
   ProjectId,
+  ProviderDriverKind,
+  RunId,
   ThreadId,
+  TurnItemId,
   type BotDispatchRequest,
   type BotRecord,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
@@ -140,4 +144,182 @@ it("keeps tool-invoked dispatch sub-cards collapsed by default with compact widt
   await expect.element(screen.getByText("核查 FDL 映射表")).toBeVisible();
   const details = screen.container.querySelector("details") as HTMLDetailsElement;
   expect(details.open).toBe(false);
+});
+
+it("shows live provider startup, live tool work log, and collapsible worked summary on bot dispatches", async () => {
+  const envId = EnvironmentId.make("local");
+  const threadId = ThreadId.make("thread_3");
+  const projectId = ProjectId.make("proj_1");
+  const messageId = MessageId.make("msg_3");
+  const botId = BotId.make("bot_bob_live");
+  const nowIso = IsoDateTime.make("2026-12-09T09:00:00.000Z");
+  const laterIso = IsoDateTime.make("2026-12-09T09:00:15.000Z");
+  const nowDt = DateTime.makeUnsafe("2026-12-09T09:00:00.000Z");
+  const laterDt = DateTime.makeUnsafe("2026-12-09T09:00:15.000Z");
+  const runId = RunId.make("run_bot_live_1");
+
+  // 1. Provider startup phase before any turnItems arrive.
+  mockDirectory.mockReturnValue({
+    bots: [makeBot(botId, "Bob")],
+    dispatches: [
+      {
+        id: "disp_live_work_1",
+        source: { kind: "project", projectId, threadId, messageId },
+        botId,
+        botName: "Bob",
+        mode: "ask",
+        origin: "mention",
+        summary: "@Bob 核查汇率",
+        status: "running",
+        providerDriver: ProviderDriverKind.make("antigravity"),
+        startupPhase: "mcp",
+        startedAt: nowIso,
+        depth: 1,
+        callChain: [botId],
+        createdAt: nowIso,
+      },
+    ],
+  });
+
+  await using screen = await render(
+    <BotDispatchCards
+      environmentId={envId}
+      sourceKind="project"
+      messageId={messageId}
+      sourceId={threadId}
+    />,
+  );
+  await expect.element(screen.getByText("Starting Antigravity MCP servers").first()).toBeVisible();
+
+  // 2. Live turnItems while running: shows thought preview and active tool call.
+  mockDirectory.mockReturnValue({
+    bots: [makeBot(botId, "Bob")],
+    dispatches: [
+      {
+        id: "disp_live_work_1",
+        source: { kind: "project", projectId, threadId, messageId },
+        botId,
+        botName: "Bob",
+        mode: "ask",
+        origin: "mention",
+        summary: "@Bob 核查汇率",
+        status: "running",
+        providerDriver: ProviderDriverKind.make("antigravity"),
+        startedAt: nowIso,
+        turnItems: [
+          {
+            id: TurnItemId.make("item-r-1"),
+            threadId,
+            runId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "running",
+            title: null,
+            startedAt: nowDt,
+            completedAt: null,
+            updatedAt: nowDt,
+            type: "reasoning",
+            text: "先查询 FDL 汇率同步日志",
+            streaming: true,
+          },
+          {
+            id: TurnItemId.make("item-t-1"),
+            threadId,
+            runId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 2,
+            status: "running",
+            title: "fdl_query",
+            startedAt: nowDt,
+            completedAt: null,
+            updatedAt: nowDt,
+            type: "dynamic_tool",
+            toolName: "fdl_query",
+            input: { table: "dim_rate" },
+          },
+        ],
+        depth: 1,
+        callChain: [botId],
+        createdAt: nowIso,
+      },
+    ],
+  });
+
+  await screen.rerender(
+    <BotDispatchCards
+      environmentId={envId}
+      sourceKind="project"
+      messageId={messageId}
+      sourceId={threadId}
+    />,
+  );
+  await expect.element(screen.getByText("先查询 FDL 汇率同步日志").first()).toBeVisible();
+  await expect.element(screen.getByText(/fdl_query/i).first()).toBeVisible();
+
+  // 3. Settled: collapses into a "Worked for 15s" fold that expands on click.
+  mockDirectory.mockReturnValue({
+    bots: [makeBot(botId, "Bob")],
+    dispatches: [
+      {
+        id: "disp_live_work_1",
+        source: { kind: "project", projectId, threadId, messageId },
+        botId,
+        botName: "Bob",
+        mode: "ask",
+        origin: "mention",
+        summary: "@Bob 核查汇率",
+        status: "completed",
+        providerDriver: ProviderDriverKind.make("antigravity"),
+        startedAt: nowIso,
+        updatedAt: laterIso,
+        turnItems: [
+          {
+            id: TurnItemId.make("item-t-1"),
+            threadId,
+            runId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 2,
+            status: "completed",
+            title: "fdl_query",
+            startedAt: nowDt,
+            completedAt: laterDt,
+            updatedAt: laterDt,
+            type: "dynamic_tool",
+            toolName: "fdl_query",
+            input: { table: "dim_rate" },
+            output: { rows: 12 },
+          },
+        ],
+        result: "核查完成。",
+        depth: 1,
+        callChain: [botId],
+        createdAt: nowIso,
+      },
+    ],
+  });
+
+  await screen.rerender(
+    <BotDispatchCards
+      environmentId={envId}
+      sourceKind="project"
+      messageId={messageId}
+      sourceId={threadId}
+    />,
+  );
+  const workedButton = screen.getByRole("button", { name: /^Worked for 15s/ });
+  await expect.element(workedButton).toBeVisible();
+  await workedButton.click();
+  await expect.element(screen.getByText(/fdl_query/i).first()).toBeVisible();
 });

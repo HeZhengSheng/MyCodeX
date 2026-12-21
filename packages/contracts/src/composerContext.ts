@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { AssistantCitation } from "./assistantCitations.ts";
 import {
+  BotMentionReference,
   EnvironmentId,
   ForwardCompatibleArray,
   GuestMessageId,
@@ -13,7 +14,6 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { GUEST_MESSAGE_MAX_LENGTH, GUEST_NAME_MAX_LENGTH } from "./guestShare.ts";
-import { BotMentionReference } from "./bot.ts";
 
 /** Image and file records reference `ChatAttachment` ids, never bytes. */
 

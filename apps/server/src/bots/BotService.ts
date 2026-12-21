@@ -68,6 +68,7 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import {
   makeBotContextPack,
   makeBotDispatch,
+  type BotDispatchActivityUpdate,
   type BotDispatchExecution,
   type DispatchBotsInput,
 } from "./BotDispatch.ts";
@@ -104,6 +105,7 @@ export interface BotTurnExecutionInput {
   readonly dispatch?: BotDispatchExecution;
   readonly context?: BotContextPack;
   readonly onDispatchProgress?: (text: string) => Effect.Effect<void>;
+  readonly onDispatchActivity?: (activity: BotDispatchActivityUpdate) => Effect.Effect<void>;
 }
 
 function formatAttachmentNamesSummary(
@@ -1376,6 +1378,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           const returned = yield* registeredExecutor({
             ...input,
             onDispatchProgress,
+            ...(input.onDispatchActivity ? { onDispatchActivity: input.onDispatchActivity } : {}),
           });
           const reply = typeof returned === "string" && returned.trim() ? returned : streamedReply;
           if (!reply.trim()) {

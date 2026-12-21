@@ -380,3 +380,9 @@ export const BotSessionId = makeEntityId("BotSessionId");
 export type BotSessionId = typeof BotSessionId.Type;
 export const BotMemoryId = makeEntityId("BotMemoryId");
 export type BotMemoryId = typeof BotMemoryId.Type;
+
+export const BotMentionReference = Schema.Struct({
+  botId: BotId,
+  token: TrimmedNonEmptyString.check(Schema.isPattern(/^bmn_[0-9a-f-]{36}$/)),
+});
+export type BotMentionReference = typeof BotMentionReference.Type;

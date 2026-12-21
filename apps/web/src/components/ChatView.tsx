@@ -117,6 +117,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import { HandoffRow } from "./chat/V2LifecycleRow";
+import { useBotDirectory } from "./bots/botMentions";
 import {
   codexFeedbackMessage,
   deriveWorkspaceMutationId,
@@ -1730,6 +1731,54 @@ export default function ChatView(props: ChatViewProps) {
   const timelineEmpty = timelineEntries.length === 0 && !hasStreamedTimelineRows;
   const displayedTimelineKey = activeThreadKey ?? routeThreadKey;
   const displayedThreadRef = parseScopedThreadKey(displayedTimelineKey);
+  const { dispatches: botDispatches = [] } = useBotDirectory(
+    displayedThreadRef?.environmentId ?? activeThread?.environmentId ?? environmentId,
+  );
+  const activeServerRun =
+    serverProjection === null || activeActivityRun === null
+      ? null
+      : (serverProjection.runs.find((candidate) => candidate.id === activeActivityRun.runId) ??
+        null);
+  const activeRunUserMessage =
+    activeServerRun === null || serverProjection === null
+      ? null
+      : (serverProjection.messages.find(
+          (candidate) => candidate.id === activeServerRun.userMessageId,
+        ) ?? null);
+  const activeRunIsBotMention =
+    activeRunUserMessage !== null &&
+    activeRunUserMessage.role === "user" &&
+    activeRunUserMessage.createdBy === "user" &&
+    activeRunUserMessage.context?.guest === undefined &&
+    Boolean(activeRunUserMessage.context?.botMentions?.length) &&
+    !activeRunUserMessage.text.trimStart().startsWith("/") &&
+    !serverProjection?.turnItems.some(
+      (item) =>
+        item.runId === activeServerRun?.id &&
+        item.providerTurnId !== null &&
+        item.type !== "user_message",
+    );
+  const latestOptimisticUserMessage = optimisticUserMessages.at(-1);
+  const pendingOptimisticBotMention =
+    isSendBusy &&
+    Boolean(latestOptimisticUserMessage?.context?.botMentions?.length) &&
+    !latestOptimisticUserMessage?.text.trimStart().startsWith("/");
+  const isBotMentionTurn = activeRunIsBotMention || pendingOptimisticBotMention;
+  const botMentionMessageId = activeRunIsBotMention
+    ? activeRunUserMessage.id
+    : pendingOptimisticBotMention
+      ? latestOptimisticUserMessage?.id
+      : undefined;
+  const hasBotMentionDispatchCard =
+    botMentionMessageId !== undefined &&
+    activeThread !== undefined &&
+    botDispatches.some(
+      (entry) =>
+        entry.source.kind === "project" &&
+        entry.source.threadId === activeThread.id &&
+        entry.source.messageId === botMentionMessageId,
+    );
+  const timelineWorking = isWorking && !(isBotMentionTurn && hasBotMentionDispatchCard);
   const {
     worktreeSetup,
     isPreparingWorktree,
@@ -3694,7 +3743,7 @@ export default function ChatView(props: ChatViewProps) {
                   {...(activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}
-                  isWorking={isWorking}
+                  isWorking={timelineWorking}
                   runlessWorkActive={runlessWorkStartedAt !== null}
                   isCompacting={isCompacting}
                   awaitingUser={
@@ -3711,12 +3760,12 @@ export default function ChatView(props: ChatViewProps) {
                   }
                   activeTurnStartedAt={activeWorkStartedAt}
                   providerStartingLabel={
-                    providerStartingRun?.providerStartingLabelMsg
+                    !isBotMentionTurn && providerStartingRun?.providerStartingLabelMsg
                       ? messages(providerStartingRun.providerStartingLabelMsg)
                       : null
                   }
                   providerStarting={
-                    providerStartingRun?.providerStartingLabelMsg
+                    !isBotMentionTurn && providerStartingRun?.providerStartingLabelMsg
                       ? (providerStartingRun.providerStarting ?? null)
                       : null
                   }

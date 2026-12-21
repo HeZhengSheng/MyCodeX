@@ -16,6 +16,7 @@ import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useBotDirectory } from "./botMentions";
 import { BotAvatar } from "./BotAvatar";
+import { BotDispatchWorkLog } from "./BotDispatchWorkLog";
 
 export function BotDispatchCards(props: {
   readonly environmentId: EnvironmentId;
@@ -152,6 +153,7 @@ export function BotDispatchCard({
           </Button>
         </div>
       )}
+      <BotDispatchWorkLog card={card} environmentId={environmentId} cwd={target?.workspaceDir} />
       {displayResult && (
         <details
           className="mt-2"

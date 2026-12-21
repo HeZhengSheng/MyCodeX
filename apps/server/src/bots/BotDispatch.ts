@@ -10,7 +10,11 @@ import {
   type BotRecord,
   type ChatAttachment,
   type IsoDateTime,
+  type OrchestrationV2TurnItem,
+  type ProviderDriverKind,
+  type TurnItemId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -20,9 +24,116 @@ import * as Semaphore from "effect/Semaphore";
 
 import type { BotTurnExecutionInput } from "./BotService.ts";
 
+export type BotDispatchActivityUpdate =
+  | {
+      readonly kind: "provider";
+      readonly driver: ProviderDriverKind;
+      readonly startupPhase?: string | undefined;
+    }
+  | {
+      readonly kind: "turn_item";
+      readonly turnItem: OrchestrationV2TurnItem;
+    }
+  | {
+      readonly kind: "command_output_delta";
+      readonly itemId: TurnItemId;
+      readonly chunk: string;
+    };
+
 export const MAX_BOT_MENTIONS = 8;
 const MAX_DEPTH_WITHOUT_CONFIRMATION = 3;
 const MAX_DISPATCHES_PER_ROOT = 32;
+const MAX_DISPATCH_TURN_ITEMS = 120;
+const MAX_DISPATCH_ITEM_TEXT_CHARS = 8_000;
+
+function compactDispatchTurnItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  switch (item.type) {
+    case "reasoning":
+      return item.text.length > MAX_DISPATCH_ITEM_TEXT_CHARS
+        ? { ...item, text: item.text.slice(0, MAX_DISPATCH_ITEM_TEXT_CHARS) }
+        : item;
+    case "command_execution":
+      return item.output !== undefined && item.output.length > MAX_DISPATCH_ITEM_TEXT_CHARS
+        ? { ...item, output: item.output.slice(-MAX_DISPATCH_ITEM_TEXT_CHARS) }
+        : item;
+    case "dynamic_tool":
+      return typeof item.output === "string" && item.output.length > MAX_DISPATCH_ITEM_TEXT_CHARS
+        ? { ...item, output: item.output.slice(0, MAX_DISPATCH_ITEM_TEXT_CHARS) }
+        : item;
+    default:
+      return item;
+  }
+}
+
+function upsertDispatchTurnItem(
+  items: ReadonlyArray<OrchestrationV2TurnItem> | undefined,
+  nextItem: OrchestrationV2TurnItem,
+): ReadonlyArray<OrchestrationV2TurnItem> {
+  const compact = compactDispatchTurnItem(nextItem);
+  const existing = items ?? [];
+  const index = existing.findIndex((entry) => entry.id === compact.id);
+  if (index >= 0) {
+    return existing.map((entry, idx) => (idx === index ? compact : entry));
+  }
+  const appended = [...existing, compact];
+  return appended.length > MAX_DISPATCH_TURN_ITEMS
+    ? appended.slice(-MAX_DISPATCH_TURN_ITEMS)
+    : appended;
+}
+
+function appendCommandOutputDelta(
+  items: ReadonlyArray<OrchestrationV2TurnItem> | undefined,
+  itemId: TurnItemId,
+  chunk: string,
+): ReadonlyArray<OrchestrationV2TurnItem> | undefined {
+  if (!items?.length || !chunk) return items;
+  let changed = false;
+  const next = items.map((item) => {
+    if (item.id !== itemId || item.type !== "command_execution") return item;
+    changed = true;
+    const combined = `${item.output ?? ""}${chunk}`;
+    return {
+      ...item,
+      output:
+        combined.length > MAX_DISPATCH_ITEM_TEXT_CHARS
+          ? combined.slice(-MAX_DISPATCH_ITEM_TEXT_CHARS)
+          : combined,
+    };
+  });
+  return changed ? next : items;
+}
+
+function settleDispatchTurnItems(
+  items: ReadonlyArray<OrchestrationV2TurnItem> | undefined,
+  status: "completed" | "failed" | "cancelled",
+  settledAt: DateTime.Utc,
+): ReadonlyArray<OrchestrationV2TurnItem> | undefined {
+  if (!items?.length) return items;
+  return items.map((item) => {
+    const active =
+      item.status === "idle" ||
+      item.status === "pending" ||
+      item.status === "running" ||
+      item.status === "waiting";
+    if (!active && !("streaming" in item && item.streaming)) return item;
+    const nextBase = {
+      ...item,
+      ...(active
+        ? { status, completedAt: item.completedAt ?? settledAt, updatedAt: settledAt }
+        : {}),
+    };
+    return "streaming" in nextBase && nextBase.streaming
+      ? { ...nextBase, streaming: false }
+      : nextBase;
+  });
+}
+
+function stripTransientDispatchFields(card: BotDispatchRequest): BotDispatchRequest {
+  const { streamingText: _streamingText, startupPhase: _startupPhase, ...persisted } = card;
+  return persisted.turnItems
+    ? { ...persisted, turnItems: persisted.turnItems.map(compactDispatchTurnItem) }
+    : persisted;
+}
 const readDispatches = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Array(BotDispatchRequest)),
 );
@@ -142,9 +253,9 @@ export const makeBotDispatch = Effect.fn("BotService.makeDispatch")(function* (s
 
   const publish = Effect.fn("BotService.publishDispatch")(
     function* (card: BotDispatchRequest) {
-      const { streamingText: _streamingText, ...persistedCard } = card;
+      const persistedCard = stripTransientDispatchFields(card);
       const next = new Map(cards).set(persistedCard.id, persistedCard);
-      const persisted = [...next.values()].map(({ streamingText: _s, ...rest }) => rest);
+      const persisted = [...next.values()].map(stripTransientDispatchFields);
       const json = yield* writeDispatches(persisted);
       yield* fs.writeFileString(`${file}.tmp`, json);
       yield* fs.rename(`${file}.tmp`, file);
@@ -195,6 +306,39 @@ export const makeBotDispatch = Effect.fn("BotService.makeDispatch")(function* (s
     if (!existing || existing.status !== "running") return;
     if (existing.streamingText === text) return;
     cards.set(dispatchId, { ...existing, streamingText: text });
+    yield* services.notify;
+  });
+
+  const publishActivity = Effect.fn("BotService.publishDispatchActivity")(function* (
+    dispatchId: string,
+    activity: BotDispatchActivityUpdate,
+  ) {
+    const existing = cards.get(dispatchId);
+    if (!existing || existing.status !== "running") return;
+    let next: BotDispatchRequest;
+    if (activity.kind === "provider") {
+      const { startupPhase: _prevPhase, ...withoutPhase } = existing;
+      next = {
+        ...withoutPhase,
+        providerDriver: activity.driver,
+        ...(activity.startupPhase !== undefined ? { startupPhase: activity.startupPhase } : {}),
+      };
+    } else if (activity.kind === "turn_item") {
+      const { startupPhase: _prevPhase, ...withoutPhase } = existing;
+      next = {
+        ...withoutPhase,
+        turnItems: upsertDispatchTurnItem(existing.turnItems, activity.turnItem),
+      };
+    } else {
+      const nextItems = appendCommandOutputDelta(
+        existing.turnItems,
+        activity.itemId,
+        activity.chunk,
+      );
+      if (nextItems === existing.turnItems) return;
+      next = { ...existing, ...(nextItems ? { turnItems: nextItems } : {}) };
+    }
+    cards.set(dispatchId, next);
     yield* services.notify;
   });
 
@@ -309,7 +453,8 @@ export const makeBotDispatch = Effect.fn("BotService.makeDispatch")(function* (s
               result: "This Bot is unavailable or paused.",
             };
           const replyMessageId = yield* services.uuid();
-          current = { ...current, status: "running", replyMessageId };
+          const startedAt = yield* services.now();
+          current = { ...current, status: "running", replyMessageId, startedAt };
           yield* lock.withPermit(publish(current));
           const result = yield* services.run({
             bot,
@@ -319,16 +464,43 @@ export const makeBotDispatch = Effect.fn("BotService.makeDispatch")(function* (s
             ...(input.attachments?.length ? { attachments: input.attachments } : {}),
             dispatch: { card: current, context: input.context, confirmedDepth, budget },
             onDispatchProgress: (text) => publishStreamingText(current.id, text),
+            onDispatchActivity: (activity) => publishActivity(current.id, activity),
           });
-          const { streamingText: _streamingText, ...settled } = current;
-          return { ...settled, status: "completed" as const, result: result.slice(0, 24_000) };
+          const latest = cards.get(current.id) ?? current;
+          const settledAt = yield* DateTime.now;
+          const settledTurnItems = settleDispatchTurnItems(
+            latest.turnItems,
+            "completed",
+            settledAt,
+          );
+          const { streamingText: _streamingText, startupPhase: _startupPhase, ...settled } = latest;
+          return {
+            ...settled,
+            ...(settledTurnItems ? { turnItems: settledTurnItems } : {}),
+            status: "completed" as const,
+            result: result.slice(0, 24_000),
+          };
         });
         yield* run.pipe(
           Effect.catch((error) =>
-            Effect.succeed({
-              ...card,
-              status: "failed" as const,
-              result: error.message.slice(0, 2_000),
+            Effect.map(DateTime.now, (settledAt) => {
+              const latest = cards.get(id) ?? card;
+              const settledTurnItems = settleDispatchTurnItems(
+                latest.turnItems,
+                "failed",
+                settledAt,
+              );
+              const {
+                streamingText: _streamingText,
+                startupPhase: _startupPhase,
+                ...settled
+              } = latest;
+              return {
+                ...settled,
+                ...(settledTurnItems ? { turnItems: settledTurnItems } : {}),
+                status: "failed" as const,
+                result: error.message.slice(0, 2_000),
+              };
             }),
           ),
           Effect.tap((result) =>

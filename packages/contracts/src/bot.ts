@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import {
   BotId,
   BotMemoryId,
+  BotMentionReference,
   BotSessionId,
   IsoDateTime,
   MessageId,
@@ -13,6 +14,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ChatAttachment, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "./chatAttachment.ts";
+import { OrchestrationV2TurnItemJson } from "./orchestrationV2.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 export const BotTriggerKind = Schema.Literals(["manual", "cron", "im_mention", "webhook"]);
@@ -140,6 +142,10 @@ export const BotDispatchRequest = Schema.Struct({
     "failed",
     "cancelled",
   ]),
+  providerDriver: Schema.optional(ProviderDriverKind),
+  startupPhase: Schema.optional(Schema.String),
+  startedAt: Schema.optional(IsoDateTime),
+  turnItems: Schema.optional(Schema.Array(OrchestrationV2TurnItemJson)),
   streamingText: Schema.optional(Schema.String),
   result: Schema.optional(Schema.String),
   parentId: Schema.optional(TrimmedNonEmptyString),
@@ -214,11 +220,7 @@ export const BotSession = Schema.Struct({
 });
 export type BotSession = typeof BotSession.Type;
 
-export const BotMentionReference = Schema.Struct({
-  botId: BotId,
-  token: TrimmedNonEmptyString.check(Schema.isPattern(/^bmn_[0-9a-f-]{36}$/)),
-});
-export type BotMentionReference = typeof BotMentionReference.Type;
+export { BotMentionReference };
 
 export const MAX_BOT_AVATAR_LENGTH = 300_000;
 

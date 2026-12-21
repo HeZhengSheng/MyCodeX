@@ -18,6 +18,7 @@ import {
   RunId,
   type ServerSettings,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -664,6 +665,12 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
           );
         }
 
+        if (input.dispatch !== undefined && input.onDispatchActivity) {
+          yield* input
+            .onDispatchActivity({ kind: "provider", driver: instance.driverKind })
+            .pipe(Effect.ignore);
+        }
+
         const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
         const dispatchSource = input.dispatch?.context.source ?? input.context?.source;
         const sourceProjectId =
@@ -901,6 +908,40 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             Effect.gen(function* () {
               if (event.type === "provider_thread.updated") {
                 latestProviderThread = event.providerThread;
+              } else if (
+                event.type === "provider_session.updated" &&
+                (event.providerSession.startupPhaseThreadId === undefined ||
+                  event.providerSession.startupPhaseThreadId === threadId)
+              ) {
+                if (input.dispatch !== undefined && input.onDispatchActivity) {
+                  yield* input
+                    .onDispatchActivity({
+                      kind: "provider",
+                      driver: event.driver,
+                      startupPhase: event.providerSession.startupPhase,
+                    })
+                    .pipe(Effect.ignore);
+                }
+              } else if (
+                event.type === "turn_item.updated" &&
+                event.turnItem.type !== "user_message" &&
+                event.turnItem.type !== "assistant_message"
+              ) {
+                if (input.dispatch !== undefined && input.onDispatchActivity) {
+                  yield* input
+                    .onDispatchActivity({ kind: "turn_item", turnItem: event.turnItem })
+                    .pipe(Effect.ignore);
+                }
+              } else if (event.type === "command_output.delta") {
+                if (input.dispatch !== undefined && input.onDispatchActivity) {
+                  yield* input
+                    .onDispatchActivity({
+                      kind: "command_output_delta",
+                      itemId: event.itemId,
+                      chunk: event.chunk,
+                    })
+                    .pipe(Effect.ignore);
+                }
               } else if (event.type === "message.updated" && event.message.role === "assistant") {
                 if (event.message.text.trim()) {
                   latestAssistantText = event.message.text;
@@ -1048,12 +1089,70 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
           }
           if (step === 6) break;
           if (input.progress) input.progress.started = true;
+          const toolItemId = TurnItemId.make(`bot-tool:${input.replyMessageId}:${step}`);
+          const toolRunId = RunId.make(`run:${input.bot.id}:${input.replyMessageId}`);
+          const toolThreadId = ThreadId.make(`bot:${input.bot.id}:${input.replyMessageId}`);
+          const toolStartedAt = yield* DateTime.now;
+          if (input.dispatch !== undefined && input.onDispatchActivity) {
+            yield* input
+              .onDispatchActivity({
+                kind: "turn_item",
+                turnItem: {
+                  id: toolItemId,
+                  threadId: toolThreadId,
+                  runId: toolRunId,
+                  nodeId: null,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: step + 1,
+                  status: "running",
+                  title: null,
+                  startedAt: toolStartedAt,
+                  completedAt: null,
+                  updatedAt: toolStartedAt,
+                  type: "dynamic_tool",
+                  toolName: call.value.mxBotTool,
+                  input: call.value.arguments,
+                },
+              })
+              .pipe(Effect.ignore);
+          }
           const result = yield* tools
             .call(call.value.mxBotTool, call.value.arguments)
             .pipe(Effect.result);
-          const data = yield* encodeUnknownJson(
-            result._tag === "Success" ? result.success : { error: result.failure.message },
-          ).pipe(Effect.orElseSucceed(() => "{}"));
+          const toolCompletedAt = yield* DateTime.now;
+          const outputValue =
+            result._tag === "Success" ? result.success : { error: result.failure.message };
+          if (input.dispatch !== undefined && input.onDispatchActivity) {
+            yield* input
+              .onDispatchActivity({
+                kind: "turn_item",
+                turnItem: {
+                  id: toolItemId,
+                  threadId: toolThreadId,
+                  runId: toolRunId,
+                  nodeId: null,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: step + 1,
+                  status: result._tag === "Success" ? "completed" : "failed",
+                  title: null,
+                  startedAt: toolStartedAt,
+                  completedAt: toolCompletedAt,
+                  updatedAt: toolCompletedAt,
+                  type: "dynamic_tool",
+                  toolName: call.value.mxBotTool,
+                  input: call.value.arguments,
+                  output: outputValue,
+                },
+              })
+              .pipe(Effect.ignore);
+          }
+          const data = yield* encodeUnknownJson(outputValue).pipe(Effect.orElseSucceed(() => "{}"));
           results.push(`Tool result (data): ${data.slice(0, 30_000)}`);
         }
         return yield* Effect.fail("The Bot did not finish within its tool-call budget.");
