@@ -1,6 +1,9 @@
 import type { AgentFeedbackMode } from "@t3tools/contracts";
 
-import type { ProviderAdapterV2RuntimePolicy } from "./ProviderAdapter.ts";
+import type {
+  ProviderAdapterV2AgentInstructions,
+  ProviderAdapterV2RuntimePolicy,
+} from "./ProviderAdapter.ts";
 
 /** None while agent feedback is off, so users who never opt in pay no context for it. */
 export const AGENT_FEEDBACK_INSTRUCTIONS = {
@@ -24,8 +27,10 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
-  /** Adds the folder list of a multi-folder thread. */
-  readonly runtimePolicy?: Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace"> | undefined;
+  /** Adds the folder list of a multi-folder thread and any unified AGENTS/SOUL instructions. */
+  readonly runtimePolicy?:
+    | Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace" | "agentInstructions">
+    | undefined;
 }): string {
   const harness = toSingleLine(runtime.harness);
   const model = toSingleLine(runtime.model ?? "");
@@ -40,11 +45,16 @@ export function buildRuntimeInstructions(runtime: {
   const feedback = feedbackLine ? `\n${feedbackLine}` : "";
   const workspace =
     runtime.runtimePolicy === undefined ? "" : buildWorkspaceInstructions(runtime.runtimePolicy);
+  const agent = formatAgentInstructions(runtime.runtimePolicy?.agentInstructions);
   const linked =
     runtime.pullRequestLinking === false
       ? runtimeInfo
       : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
-  return [linked + feedback, ...(workspace === "" ? [] : [workspace])].join("\n\n");
+  return [
+    linked + feedback,
+    ...(workspace === "" ? [] : [workspace]),
+    ...(agent === "" ? [] : [agent]),
+  ].join("\n\n");
 }
 
 function toSingleLine(value: string): string {
@@ -104,4 +114,101 @@ export function buildWorkspaceInstructions(
   return [...head, ...shown, ...(hidden > 0 ? [`- Not listed: ${hidden} more`] : []), ...tail].join(
     "\n",
   );
+}
+
+const AGENT_INSTRUCTIONS_PREAMBLE =
+  "Follow the persona (SOUL.md) and instructions (AGENTS.md) configured in MX Code below. Both global and project-level entries apply together; if any project-level instruction or persona rule conflicts with a global one, the project-level entry takes precedence.";
+
+function agentInstructionBlocks(
+  agentInstructions: ProviderAdapterV2AgentInstructions | undefined,
+): ReadonlyArray<string> {
+  if (agentInstructions === undefined) return [];
+  const entries: ReadonlyArray<readonly [string, string | undefined]> = [
+    ["global_soul", agentInstructions.globalSoul],
+    ["global_agents", agentInstructions.globalAgents],
+    ["project_soul", agentInstructions.projectSoul],
+    ["project_agents", agentInstructions.projectAgents],
+  ];
+  return entries.flatMap(([tag, raw]) => {
+    const trimmed = raw?.trim() ?? "";
+    return trimmed.length > 0 ? [`<${tag}>\n${trimmed}\n</${tag}>`] : [];
+  });
+}
+
+/** Formats unified global and project AGENTS.md / SOUL.md instructions for provider prompts. */
+export function formatAgentInstructions(
+  agentInstructions: ProviderAdapterV2AgentInstructions | undefined,
+): string {
+  const blocks = agentInstructionBlocks(agentInstructions);
+  if (blocks.length === 0) return "";
+  return [
+    "<agent_instructions>",
+    AGENT_INSTRUCTIONS_PREAMBLE,
+    ...blocks,
+    "</agent_instructions>",
+  ].join("\n\n");
+}
+
+function splitUtf8Chunks(text: string, maxBytes: number): ReadonlyArray<string> {
+  if (byteLength(text) <= maxBytes) return [text];
+  const chunks: Array<string> = [];
+  let current = "";
+  let currentBytes = 0;
+  for (const line of text.split(/(?<=\n)/)) {
+    const lineBytes = byteLength(line);
+    if (currentBytes > 0 && currentBytes + lineBytes > maxBytes) {
+      chunks.push(current.trimEnd());
+      current = "";
+      currentBytes = 0;
+    }
+    if (lineBytes <= maxBytes) {
+      current += line;
+      currentBytes += lineBytes;
+      continue;
+    }
+    // Single line exceeds maxBytes: split by Unicode scalar values without breaking surrogate pairs.
+    for (const ch of line) {
+      const chBytes = byteLength(ch);
+      if (currentBytes > 0 && currentBytes + chBytes > maxBytes) {
+        chunks.push(current);
+        current = "";
+        currentBytes = 0;
+      }
+      current += ch;
+      currentBytes += chBytes;
+    }
+  }
+  if (current.trim().length > 0) {
+    chunks.push(current.trimEnd());
+  }
+  return chunks;
+}
+
+/**
+ * Splits unified agent instructions into byte-bounded sections (e.g. for Codex's 4,000-byte cap
+ * per `additionalContext` entry).
+ */
+export function buildAgentInstructionSections(
+  agentInstructions: ProviderAdapterV2AgentInstructions | undefined,
+  maxBytes = WORKSPACE_INSTRUCTIONS_MAX_BYTES,
+): ReadonlyArray<string> {
+  const formatted = formatAgentInstructions(agentInstructions);
+  if (formatted === "") return [];
+  if (byteLength(formatted) <= maxBytes) return [formatted];
+
+  const blocks = agentInstructionBlocks(agentInstructions);
+  const sections: Array<string> = [AGENT_INSTRUCTIONS_PREAMBLE];
+  for (const block of blocks) {
+    if (byteLength(block) <= maxBytes) {
+      const last = sections.at(-1);
+      if (last !== undefined && byteLength(`${last}\n\n${block}`) <= maxBytes) {
+        sections[sections.length - 1] = `${last}\n\n${block}`;
+      } else {
+        sections.push(block);
+      }
+      continue;
+    }
+    sections.push(...splitUtf8Chunks(block, maxBytes));
+  }
+  return sections;
 }

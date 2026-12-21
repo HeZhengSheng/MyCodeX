@@ -8,6 +8,8 @@ import {
   AuthPreviewOperateScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthSourceControlWriteScope,
   AuthTerminalOperateScope,
   type AuthEnvironmentScope,
@@ -151,6 +153,24 @@ export function clientRpcRequiredScopes(
   // Checking a secret source resolves a caller-named reference and applies it to providers.
   if (method === WS_METHODS.serverCheckSecretSource) {
     return [AuthSettingsWriteScope, AuthProvidersManageScope];
+  }
+  if (method === WS_METHODS.serverGetAgentInstructions) {
+    const workspaceRoot =
+      typeof input === "object" && input !== null && "workspaceRoot" in input
+        ? (input as { readonly workspaceRoot?: unknown }).workspaceRoot
+        : undefined;
+    return typeof workspaceRoot === "string"
+      ? [AuthOrchestrationReadScope, AuthFilesystemReadScope]
+      : [AuthOrchestrationReadScope];
+  }
+  if (method === WS_METHODS.serverSaveAgentInstructions) {
+    const workspaceRoot =
+      typeof input === "object" && input !== null && "workspaceRoot" in input
+        ? (input as { readonly workspaceRoot?: unknown }).workspaceRoot
+        : undefined;
+    return typeof workspaceRoot === "string"
+      ? [AuthSettingsWriteScope, AuthFilesystemWriteScope]
+      : [AuthSettingsWriteScope];
   }
   return Object.hasOwn(CLIENT_GUARDED_RPC_SCOPES, method)
     ? [CLIENT_GUARDED_RPC_SCOPES[method as ClientGuardedRpcTag]]

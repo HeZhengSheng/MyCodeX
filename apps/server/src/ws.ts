@@ -123,6 +123,7 @@ import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
+import { getAgentInstructions, saveAgentInstructions } from "./agentInstructions.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -1454,6 +1455,13 @@ export const layerWsRpc = (
       const deviceService = yield* DeviceService.DeviceService;
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
+      const agentInstructionsContext = yield* Effect.context<
+        | ServerConfig.ServerConfig
+        | FileSystem.FileSystem
+        | Path.Path
+        | ProjectStore.ProjectStoreV2
+        | WorkspaceFileSystem.WorkspaceFileSystem
+      >();
       const orchestrationEngine = yield* Orchestrator.OrchestratorV2;
       const random = yield* SecureRandom.SecureRandom;
       // RPC client ids are only unique within one socket; terminals share viewers across sockets.
@@ -2899,6 +2907,10 @@ export const layerWsRpc = (
               : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);
             return ServerSettings.redactServerSettingsForClient(settings, settingsClient);
           }),
+        [WS_METHODS.serverGetAgentInstructions]: (input) =>
+          getAgentInstructions(input).pipe(Effect.provide(agentInstructionsContext)),
+        [WS_METHODS.serverSaveAgentInstructions]: (input) =>
+          saveAgentInstructions(input).pipe(Effect.provide(agentInstructionsContext)),
         [WS_METHODS.serverDiscoverSourceControl]: (_input) => sourceControlDiscovery.discover,
         [WS_METHODS.serverCheckSecretSource]: (input) => secretCheck.check(input.source),
         [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>

@@ -878,6 +878,20 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("generated thread titles prompt custom style naming rename regenerate")],
   },
   {
+    id: "agent-instructions-agents",
+    title: msg("Unified instructions (AGENTS.md)"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+    searchTerms: [msg("agents md unified rules system prompt global project instructions")],
+  },
+  {
+    id: "agent-instructions-soul",
+    title: msg("Unified persona (SOUL.md)"),
+    to: "/settings/threads",
+    scope: "project-defaults",
+    searchTerms: [msg("soul md persona personality tone voice global project")],
+  },
+  {
     id: "app-version",
     title: msg("Version"),
     to: "/settings/about",

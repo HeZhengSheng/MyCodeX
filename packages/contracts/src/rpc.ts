@@ -501,6 +501,12 @@ import {
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
+import {
+  AgentInstructionsError,
+  ServerAgentInstructions,
+  ServerGetAgentInstructionsInput,
+  ServerSaveAgentInstructionsInput,
+} from "./agentInstructions.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
   ProjectCloneActionInput,
@@ -661,6 +667,8 @@ export const WS_METHODS = {
   peerLinksPairLink: "peerLinks.pairLink",
   serverGetSettings: "server.getSettings",
   serverUpdateSettings: "server.updateSettings",
+  serverGetAgentInstructions: "server.getAgentInstructions",
+  serverSaveAgentInstructions: "server.saveAgentInstructions",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
@@ -1174,6 +1182,18 @@ const WsServerUpdateSettingsRpc = Rpc.make(WS_METHODS.serverUpdateSettings, {
   }),
   success: ServerSettings,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGetAgentInstructionsRpc = Rpc.make(WS_METHODS.serverGetAgentInstructions, {
+  payload: ServerGetAgentInstructionsInput,
+  success: ServerAgentInstructions,
+  error: Schema.Union([AgentInstructionsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerSaveAgentInstructionsRpc = Rpc.make(WS_METHODS.serverSaveAgentInstructions, {
+  payload: ServerSaveAgentInstructionsInput,
+  success: ServerAgentInstructions,
+  error: Schema.Union([AgentInstructionsError, EnvironmentAuthorizationError]),
 });
 
 const WsServerDiscoverSourceControlRpc = Rpc.make(WS_METHODS.serverDiscoverSourceControl, {
@@ -2789,6 +2809,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetSettingsRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
+  WsServerGetAgentInstructionsRpc,
+  WsServerSaveAgentInstructionsRpc,
   WsPeerLinksListRpc,
   WsPeerLinksNamesRpc,
   WsThreadHandoffOptionsRpc,

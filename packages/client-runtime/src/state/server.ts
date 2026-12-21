@@ -1571,9 +1571,34 @@ export function createServerEnvironmentAtoms<R, E>(
     scheduler: configScheduler,
     concurrency: configConcurrency,
   });
+  const agentInstructions = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:agent-instructions",
+    tag: WS_METHODS.serverGetAgentInstructions,
+    staleTimeMs: 2_000,
+  });
 
   return {
     configValueAtom,
+    agentInstructions,
+    saveAgentInstructions: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:save-agent-instructions",
+      tag: WS_METHODS.serverSaveAgentInstructions,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.workspaceRoot ?? null]),
+      },
+      onSuccess: ({ environmentId, input }, registry) =>
+        Effect.sync(() => {
+          registry.refresh(
+            agentInstructions({
+              environmentId,
+              input:
+                input.workspaceRoot === undefined ? {} : { workspaceRoot: input.workspaceRoot },
+            }),
+          );
+        }),
+    }),
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:run-storage-cleanup",
       tag: WS_METHODS.serverRunStorageCleanup,

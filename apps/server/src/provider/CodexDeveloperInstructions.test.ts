@@ -5,6 +5,7 @@ import { describe, it } from "vite-plus/test";
 
 import {
   buildCodexAdditionalContext,
+  buildCodexAgentInstructionsContext,
   CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
 } from "./CodexDeveloperInstructions.ts";
 
@@ -82,3 +83,25 @@ describe("Codex device context", () => {
 function runtimeInstructions(runtime: Parameters<typeof buildCodexAdditionalContext>[0]) {
   return buildCodexAdditionalContext(runtime).t3_code_runtime!.value;
 }
+
+describe("buildCodexAgentInstructionsContext", () => {
+  it("splits large AGENTS.md / SOUL.md content under Codex's per-entry byte cap", () => {
+    NodeAssert.equal(buildCodexAgentInstructionsContext(undefined), undefined);
+    const large = Array.from({ length: 120 }, (_, i) => `- Rule ${i}: ${"a".repeat(60)}`).join(
+      "\n",
+    );
+    const entries = buildCodexAgentInstructionsContext({
+      globalSoul: "Be direct.",
+      projectAgents: large,
+    });
+    NodeAssert.ok(entries !== undefined);
+    NodeAssert.ok(Object.keys(entries).length >= 2);
+    for (const [key, entry] of Object.entries(entries)) {
+      NodeAssert.equal(entry.kind, "application");
+      NodeAssert.ok(
+        Buffer.byteLength(entry.value, "utf8") <= CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
+        `${key} exceeded Codex per-entry cap`,
+      );
+    }
+  });
+});

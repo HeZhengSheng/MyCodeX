@@ -10,10 +10,14 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { resolveAgentInstructionsForTurn } from "../agentInstructions.ts";
+import * as ServerConfig from "../config.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
@@ -141,6 +145,9 @@ export const layerFromProjectStore: Layer.Layer<
     const projects = yield* ProjectStore.ProjectStoreV2;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+    const fileSystem = yield* Effect.serviceOption(FileSystem.FileSystem);
+    const path = yield* Effect.serviceOption(Path.Path);
     // The same ceiling the orchestrator enforces, fixed for the server's life.
     const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
@@ -152,9 +159,9 @@ export const layerFromProjectStore: Layer.Layer<
           instance === undefined
             ? undefined
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
-        const cwd =
-          input.thread.worktreePath ??
-          (yield* projects.get(input.thread.projectId).pipe(
+        let projectRoot: string | null = null;
+        if (input.thread.worktreePath === null) {
+          projectRoot = yield* projects.get(input.thread.projectId).pipe(
             Effect.mapError(
               (cause) =>
                 new RuntimePolicyResolveError({
@@ -176,7 +183,16 @@ export const layerFromProjectStore: Layer.Layer<
                 onSome: (project) => Effect.succeed(project.workspaceRoot),
               }),
             ),
-          ));
+          );
+        } else {
+          projectRoot = yield* projects.get(input.thread.projectId).pipe(
+            Effect.map(
+              Option.match({ onNone: () => null, onSome: (project) => project.workspaceRoot }),
+            ),
+            Effect.orElseSucceed(() => null),
+          );
+        }
+        const cwd = input.thread.worktreePath ?? projectRoot!;
         // The turn can still run in its own cwd, as a single-folder thread does.
         const workspace = yield* workspaceFolders
           .forThread({
@@ -190,12 +206,23 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
+        const agentInstructions =
+          Option.isSome(serverConfig) && Option.isSome(fileSystem) && Option.isSome(path)
+            ? yield* resolveAgentInstructionsForTurn({
+                fileSystem: fileSystem.value,
+                path: path.value,
+                stateDir: serverConfig.value.stateDir,
+                projectRoot,
+                worktreePath: input.thread.worktreePath,
+              })
+            : undefined;
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
+          ...(agentInstructions === undefined ? {} : { agentInstructions }),
         });
       }),
     });

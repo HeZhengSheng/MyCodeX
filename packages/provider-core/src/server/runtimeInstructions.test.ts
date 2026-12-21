@@ -2,7 +2,9 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   AGENT_FEEDBACK_INSTRUCTIONS,
+  buildAgentInstructionSections,
   buildRuntimeInstructions,
+  formatAgentInstructions,
   PULL_REQUEST_LINKING_INSTRUCTIONS,
 } from "./runtimeInstructions.ts";
 
@@ -153,5 +155,44 @@ describe("buildRuntimeInstructions", () => {
     assert.isAbove(shown, 0);
     assert.include(block, `\n- Not listed: ${128 - shown} more\n</workspace_folders>`);
     assert.isBelow(new TextEncoder().encode(block).length, 4000);
+  });
+
+  it("formats and splits unified AGENTS.md and SOUL.md instructions with project precedence", () => {
+    assert.equal(formatAgentInstructions(undefined), "");
+    assert.equal(formatAgentInstructions({ globalAgents: "   ", projectSoul: "\n" }), "");
+
+    const formatted = formatAgentInstructions({
+      globalSoul: "Speak concisely.",
+      globalAgents: "Use TypeScript.",
+      projectSoul: "Prefer Chinese replies.",
+      projectAgents: "Use pnpm.",
+    });
+    assert.include(formatted, "<agent_instructions>");
+    assert.include(formatted, "project-level entry takes precedence");
+    assert.isBelow(formatted.indexOf("<global_soul>"), formatted.indexOf("<project_soul>"));
+    assert.isBelow(formatted.indexOf("<global_agents>"), formatted.indexOf("<project_agents>"));
+
+    const runtime = buildRuntimeInstructions({
+      harness: "Claude Code",
+      runtimePolicy: {
+        cwd: "/work/app",
+        agentInstructions: { globalAgents: "Rule A", projectSoul: "Persona B" },
+      },
+    });
+    assert.include(runtime, "<global_agents>\nRule A\n</global_agents>");
+    assert.include(runtime, "<project_soul>\nPersona B\n</project_soul>");
+
+    const longAgents = Array.from({ length: 120 }, (_, i) => `Rule ${i}: ${"x".repeat(60)}`).join(
+      "\n",
+    );
+    const sections = buildAgentInstructionSections({
+      globalSoul: "Concise",
+      projectAgents: longAgents,
+    });
+    assert.isAbove(sections.length, 1);
+    for (const section of sections) {
+      assert.isAtMost(new TextEncoder().encode(section).length, 3600);
+    }
+    assert.include(sections.join("\n"), "Rule 119:");
   });
 });

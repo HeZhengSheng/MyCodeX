@@ -53,6 +53,7 @@ import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { formatAgentInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
   ProviderAdapterDriverCreateError,
@@ -515,6 +516,26 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const extensionPath = yield* provideCacheFs(
         materializePiT3McpExtension(host.paths.providerStatusCacheDir),
       );
+      const agentInstructionsFile = path.join(
+        host.paths.providerStatusCacheDir,
+        "agent-instructions",
+        `${input.providerSessionId.replace(/[^\w.-]/g, "_")}.txt`,
+      );
+      const syncAgentInstructionsFile = (
+        agentInstructions: ProviderAdapter.ProviderAdapterV2RuntimePolicy["agentInstructions"],
+      ) => {
+        const formatted = formatAgentInstructions(agentInstructions);
+        if (formatted.length === 0) {
+          return fileSystem.remove(agentInstructionsFile, { force: true }).pipe(Effect.ignore);
+        }
+        return fileSystem
+          .makeDirectory(path.dirname(agentInstructionsFile), { recursive: true })
+          .pipe(
+            Effect.andThen(fileSystem.writeFileString(agentInstructionsFile, formatted)),
+            Effect.ignore,
+          );
+      };
+      yield* syncAgentInstructionsFile(input.runtimePolicy.agentInstructions);
       const resolvedLaunchArgs = resolvePiLaunchArgs(options.settings.launchArgs);
       if (!resolvedLaunchArgs.ok) {
         return yield* protocolError(resolvedLaunchArgs.message);
@@ -551,6 +572,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             extensionPath,
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
+            agentInstructionsFile,
           });
           const scopedLaunch = yield* agentScope.wrap({
             command: options.settings.binaryPath || "pi",
@@ -688,6 +710,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               rollbackBarrier,
               protocolError("Pi session closed during rollback"),
             );
+          yield* fileSystem.remove(agentInstructionsFile, { force: true }).pipe(Effect.ignore);
         }),
       );
       let appliedModel: string | null = null;
@@ -3548,6 +3571,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               !continuation && compactCommand === null
                 ? yield* resolvePromptPayload(turnInput.message.text, turnInput.message.attachments)
                 : null;
+            if (!continuation && compactCommand === null) {
+              yield* syncAgentInstructionsFile(turnInput.runtimePolicy.agentInstructions);
+            }
             const startedAt = yield* DateTime.now;
             const syntheticNativeTurnId = `${state.providerThread.id}:attempt:${turnInput.attemptId}`;
             const providerTurn: OrchestrationV2ProviderTurn = {

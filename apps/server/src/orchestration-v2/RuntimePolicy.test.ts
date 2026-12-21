@@ -12,11 +12,14 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { acpPermissionDisposition } from "@t3tools/provider-acp/server/clientPolicy";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -284,3 +287,73 @@ it.layer(
     }),
   );
 });
+
+it.effect("RuntimePolicyV2 loads global and project AGENTS.md / SOUL.md live", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "runtime-policy-base-" });
+    const projectRoot = yield* fs.makeTempDirectoryScoped({ prefix: "runtime-policy-project-" });
+    const configLayer = ServerConfig.layerTest(projectRoot, baseDir);
+    const layer = RuntimePolicy.layerFromProjectStore.pipe(
+      Layer.provideMerge(configLayer),
+      Layer.provide(ServerSettings.layerTest({})),
+      Layer.provide(layerWorkspaceFoldersTest),
+      Layer.provide(
+        Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+          getInstance: (instanceId) => Effect.succeed(providerInstanceFor(instanceId)),
+          listInstances: Effect.succeed([]),
+          listUnavailable: Effect.succeed([]),
+          streamChanges: Stream.empty,
+          subscribeChanges: Effect.never,
+        }),
+      ),
+      Layer.provide(
+        Layer.mock(ProjectStore.ProjectStoreV2)({
+          get: () =>
+            Effect.succeedSome({
+              projectId,
+              title: "Project",
+              workspaceRoot: projectRoot,
+              defaultModelSelection: null,
+              defaultThreadEnvMode: null,
+              hasCustomTitle: false,
+              autoPull: false,
+              faviconPath: null,
+              projectIcon: null,
+              scripts: [],
+              trackedFolders: [],
+              pinnedAt: null,
+              archivedAt: null,
+              createdAt: "2026-06-21T00:00:00.000Z",
+              updatedAt: "2026-06-21T00:00:00.000Z",
+              deletedAt: null,
+            }),
+        }),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+      const emptyResolved = yield* policy.resolve({
+        thread: makeThread({ now, worktreePath: null }),
+        modelSelection,
+      });
+      assert.isUndefined(emptyResolved.agentInstructions);
+
+      yield* fs.writeFileString(path.join(config.stateDir, "AGENTS.md"), "Global instructions");
+      yield* fs.makeDirectory(path.join(projectRoot, ".t3"), { recursive: true });
+      yield* fs.writeFileString(path.join(projectRoot, ".t3", "SOUL.md"), "Project persona");
+
+      const populated = yield* policy.resolve({
+        thread: makeThread({ now, worktreePath: null }),
+        modelSelection,
+      });
+      assert.deepEqual(populated.agentInstructions, {
+        globalAgents: "Global instructions",
+        projectSoul: "Project persona",
+      });
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

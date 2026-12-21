@@ -96,6 +96,31 @@ describe("Pi orchestration prompt section", () => {
     assert.include(sections.t3_code_orchestration, "orchestrator_capabilities");
     assert.include(sections.t3_code_orchestration, PULL_REQUEST_LINKING_INSTRUCTIONS);
   });
+
+  it("reads T3_PI_AGENT_INSTRUCTIONS_FILE dynamically in before_agent_start", async () => {
+    const tmpDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "pi-agent-inst-"));
+    const instructionsPath = NodePath.join(tmpDir, "instructions.txt");
+    await NodeFSP.writeFile(
+      instructionsPath,
+      "<agent_instructions>\nGlobal rule\n</agent_instructions>",
+    );
+    try {
+      const bridge = await loadMcpBridge({ agentInstructionsFile: instructionsPath });
+      const hook = bridge.handlers.get("before_agent_start")!;
+      const first = await hook({ systemPrompt: "base" }, { ui: { notify: assert.fail } });
+      assert.include(first!.systemPrompt, "Global rule");
+
+      await NodeFSP.writeFile(
+        instructionsPath,
+        "<agent_instructions>\nUpdated rule\n</agent_instructions>",
+      );
+      const second = await hook({ systemPrompt: "base" }, { ui: { notify: assert.fail } });
+      assert.include(second!.systemPrompt, "Updated rule");
+      assert.notInclude(second!.systemPrompt, "Global rule");
+    } finally {
+      await NodeFSP.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("Pi project trust", () => {

@@ -98,6 +98,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverGetStorageCleanupReport]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetDatabaseStorage]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetSettings]: AuthOrchestrationReadScope,
+  [WS_METHODS.serverGetAgentInstructions]: AuthOrchestrationReadScope,
   [WS_METHODS.toolsList]: AuthOrchestrationReadScope,
   [WS_METHODS.peerLinksList]: AuthAccessReadScope,
   // Names only, so a client that reads threads can open a linked environment's.
@@ -112,6 +113,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.threadHandoffCancel]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverUpdateSettings]: AuthSettingsWriteScope,
+  [WS_METHODS.serverSaveAgentInstructions]: AuthSettingsWriteScope,
   [WS_METHODS.serverSearchAcpRegistry]: AuthOrchestrationReadScope,
   [WS_METHODS.serverPrepareAcpRegistryAgent]: AuthProvidersManageScope,
   [WS_METHODS.serverUninstallAcpRegistryManagedBinary]: AuthProvidersManageScope,
@@ -358,6 +360,24 @@ const requiredScopesForRpcCall = (
     ];
   }
   if (method === WS_METHODS.serverUpdateSettings) return requiredScopesForSettingsUpdate(payload);
+  if (method === WS_METHODS.serverGetAgentInstructions) {
+    const workspaceRoot =
+      typeof payload === "object" && payload !== null && "workspaceRoot" in payload
+        ? (payload as { readonly workspaceRoot?: unknown }).workspaceRoot
+        : undefined;
+    return typeof workspaceRoot === "string"
+      ? [AuthOrchestrationReadScope, AuthFilesystemReadScope]
+      : [AuthOrchestrationReadScope];
+  }
+  if (method === WS_METHODS.serverSaveAgentInstructions) {
+    const workspaceRoot =
+      typeof payload === "object" && payload !== null && "workspaceRoot" in payload
+        ? (payload as { readonly workspaceRoot?: unknown }).workspaceRoot
+        : undefined;
+    return typeof workspaceRoot === "string"
+      ? [AuthSettingsWriteScope, AuthFilesystemWriteScope]
+      : [AuthSettingsWriteScope];
+  }
   // These send the credential they are given to a URL the caller names, as a saved setting would.
   if (
     (method === WS_METHODS.deviceSimlockIdentity ||
