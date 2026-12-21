@@ -299,7 +299,7 @@ it("groups project folders, reveals a collapsed section on navigation, and filte
   useUiStateStore.getState().setSidebarProjectScopeKeys([]);
   const work = project("Work project");
   const other = project("Other project");
-  const thread = threadShell(work.id, 1);
+  const thread = { ...threadShell(work.id, 1), hasPendingApprovals: true };
   const workRef = scopeProjectRef(work.environmentId, work.id);
   vi.mocked(useProjects).mockReturnValue([other, work]);
   vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
@@ -347,6 +347,16 @@ it("groups project folders, reveals a collapsed section on navigation, and filte
   await userEvent.click(heading);
   await expect.element(workFolder).not.toBeInTheDocument();
   await expect.element(otherFolder).toBeVisible();
+
+  const bell = screen.getByRole("button", { name: "Threads that need attention or are running" });
+  await userEvent.click(bell);
+  await expect.element(heading).toHaveAttribute("aria-expanded", "true");
+  await expect.element(workFolder).toBeVisible();
+  await expect.element(otherFolder).not.toBeInTheDocument();
+  await userEvent.click(bell);
+  await expect.element(heading).toHaveAttribute("aria-expanded", "false");
+  await expect.element(workFolder).not.toBeInTheDocument();
+
   vi.mocked(useThreadRouteTarget).mockReturnValue({
     kind: "server",
     threadRef: scopeThreadRef(thread.environmentId, thread.id),
@@ -402,9 +412,16 @@ describe("sidebar project labels for older records", () => {
           <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
         </SidebarProvider>,
       );
-      for (const thread of [pinned, unpinned, current]) {
-        const row = screen.getByRole("button", { name: new RegExp(thread.title) });
-        await expect.element(row.getByText("Desktop", { exact: true })).toBeInTheDocument();
+      const pinnedRow = screen.getByRole("button", { name: /^Thread 0, Desktop$/ });
+      await expect.element(pinnedRow.getByText("Desktop", { exact: true })).toBeVisible();
+
+      const folder = screen.getByRole("button", { name: "Desktop", exact: true });
+      await expect.element(folder).toBeVisible();
+      const folderRowId = folder.element().getAttribute("data-sidebar-row");
+      expect(folderRowId).toBeTruthy();
+      for (const thread of [unpinned, current]) {
+        const row = screen.getByRole("button", { name: `${thread.title}, Desktop`, exact: true });
+        await expect.element(row).toHaveAttribute("data-sidebar-parent", folderRowId!);
       }
     },
   );

@@ -1,11 +1,11 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { RuntimeRequestId } from "@t3tools/contracts";
+import { ProjectId, RuntimeRequestId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import { createRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -37,12 +37,13 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-it("filters attention and running threads in urgency order with row status labels", async () => {
+it("filters the project tree and restores the collapsed folder when turned off", async () => {
   const idle = threadWithHistory("bell-idle", 1);
   const running = {
     ...threadWithHistory("bell-running", 1),
     shellOverrides: {
       status: "running" as const,
+      activityRunStartedAt: DateTime.makeUnsafe("2026-03-17T19:15:00.000Z"),
       updatedAt: DateTime.makeUnsafe("2026-03-17T19:15:00.000Z"),
       latestUserMessageAt: DateTime.makeUnsafe("2026-03-17T19:15:00.000Z"),
     },
@@ -69,7 +70,9 @@ it("filters attention and running threads in urgency order with row status label
     },
   };
 
-  using _environment = installFakeEnvironment([idle, waiting, running, approval]);
+  using _environment = installFakeEnvironment([idle, waiting, running, approval], {
+    extraProjects: [{ id: ProjectId.make("bell-empty-project"), title: "Empty project" }],
+  });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -84,26 +87,51 @@ it("filters attention and running threads in urgency order with row status label
   await router.load();
   await using screen = await render(<AppRoot router={router} />, { router: false });
 
-  await expect.element(screen.getByText("Thread bell-running")).toBeVisible();
+  const runningRow = screen.getByTestId("sidebar-row-folder").filter({ hasText: running.title });
+  const duration = runningRow.getByText(/^(\d+[sm]|\d+h \d+m)$/);
+  await expect.element(duration).toBeVisible();
+  const emptyFolder = screen.getByRole("button", { name: "Empty project", exact: true });
+  await expect.element(emptyFolder).toBeVisible();
   const bell = screen.getByRole("button", { name: "Threads that need attention or are running" });
   await expect.element(bell).toBeVisible();
   expect(bell.element().querySelector('[data-bell-dot="attention"]')).not.toBeNull();
 
+  const folder = screen
+    .getByTestId("sidebar-project-folder")
+    .getByRole("button", { name: /^render/ });
+  await folder.click();
+  await expect.element(folder).toHaveAttribute("aria-expanded", "false");
+  await expect.element(screen.getByText("Thread bell-running")).not.toBeInTheDocument();
+
   await bell.click();
   await expect.element(bell).toHaveAttribute("aria-pressed", "true");
+  await expect.element(folder).toHaveAttribute("aria-expanded", "true");
+  for (const [name, status] of [
+    ["approval", "Approval"],
+    ["running", "Working"],
+    ["waiting", "Waiting"],
+  ] as const) {
+    const row = screen.getByTestId("sidebar-row-folder").filter({ hasText: `Thread bell-${name}` });
+    await expect.element(row).toHaveAccessibleName(new RegExp(status));
+  }
+  await expect.element(duration).toBeVisible();
+  await expect.element(screen.getByText("Thread bell-idle")).not.toBeInTheDocument();
+  await expect.element(emptyFolder).not.toBeInTheDocument();
 
-  const list = screen.getByRole("list", { name: "Threads that need attention or are running" });
-  await expect.element(list).toBeVisible();
-  await vi.waitFor(() => {
-    const rows = [...list.element().querySelectorAll("button")];
-    expect(rows).toHaveLength(3);
-    expect(rows[0]?.textContent).toContain("Thread bell-approval");
-    expect(rows[0]?.textContent).toContain("Approval");
-    expect(rows[1]?.textContent).toContain("Thread bell-running");
-    expect(rows[1]?.textContent).toContain("Working");
-    expect(rows[2]?.textContent).toContain("Thread bell-waiting");
-    expect(rows[2]?.textContent).toContain("Waiting");
-  });
+  await screen.getByRole("button", { name: "Search threads" }).click();
+  const search = screen.getByRole("combobox", { name: "Search threads" });
+  await userEvent.fill(search, "bell-");
+  const results = screen.getByRole("listbox", { name: "Thread search results" });
+  await expect.element(results.getByRole("option")).toHaveLength(3);
+  await expect.element(results.getByRole("option", { name: /bell-idle/ })).not.toBeInTheDocument();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(folder).toHaveAttribute("aria-expanded", "true");
+
+  await bell.click();
+  await expect.element(folder).toHaveAttribute("aria-expanded", "false");
+  await expect.element(screen.getByText("Thread bell-running")).not.toBeInTheDocument();
+  await expect.element(screen.getByText("Thread bell-idle")).toBeVisible();
+  await expect.element(emptyFolder).toBeVisible();
 });
 
 it("renders warning, info, or no bell dot and split tooltips for attention vs running counts", async () => {

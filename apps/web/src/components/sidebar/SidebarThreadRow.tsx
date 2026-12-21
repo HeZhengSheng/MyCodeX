@@ -216,10 +216,20 @@ export function JumpHintBadge(props: { label: string }) {
 export const JUMP_HINT_SLOT_CLASS_NAME =
   "[&>:not([data-jump-hint])]:invisible [&>:not([data-jump-hint])]:absolute";
 
-function WorkingDuration(props: { environmentId: EnvironmentId; startedAt: string | null }) {
-  const startedMs = props.startedAt !== null ? Date.parse(props.startedAt) : Number.NaN;
+function SidebarStatusDuration(props: {
+  thread: SidebarThreadSummary;
+  status: SidebarThreadStatus;
+}) {
+  const { thread, status } = props;
+  const startedAt =
+    status === "waiting"
+      ? (thread.latestRun?.completedAt ?? null)
+      : status === "preparing" || status === "working"
+        ? resolveWorkingStartedAt(thread)
+        : null;
+  const startedMs = startedAt === null ? Number.NaN : Date.parse(startedAt);
   if (Number.isNaN(startedMs)) return null;
-  return <WorkingDurationLabel environmentId={props.environmentId} startedMs={startedMs} />;
+  return <WorkingDurationLabel environmentId={thread.environmentId} startedMs={startedMs} />;
 }
 
 // Self-ticking so only this span re-renders each second, not the whole row;
@@ -228,7 +238,7 @@ function WorkingDurationLabel(props: { environmentId: EnvironmentId; startedMs: 
   const nowMs = useNowSecond();
   const messages = useMessages();
   return (
-    <span className="tabular-nums">
+    <span aria-hidden className="tabular-nums">
       {formatWorkingDurationLabel(
         toServerClock(props.environmentId, nowMs) - props.startedMs,
         messages,
@@ -654,10 +664,54 @@ function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: 
   return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
 }
 
+const SIDEBAR_COMPACT_ACTIVE_CLASS_NAME = "bg-sidebar-row-tint text-update-foreground";
+
+function SidebarCompactProviderIcon(props: {
+  thread: SidebarThreadSummary;
+  providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
+  isActive: boolean;
+}) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "flex w-4 shrink-0 items-center justify-center transition-[filter,opacity]",
+        !props.isActive &&
+          "opacity-75 grayscale-75 group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
+      )}
+    >
+      <SidebarProviderStack
+        thread={props.thread}
+        providerEntryByInstanceId={props.providerEntryByInstanceId}
+        single
+      />
+    </span>
+  );
+}
+
 interface SidebarThreadTopStatus {
   readonly label: string;
   readonly icon: keyof typeof TOP_STATUS_ICONS;
   readonly className: string;
+}
+
+function SidebarCompactStatus(props: {
+  thread: SidebarThreadSummary;
+  status: SidebarThreadStatus;
+  topStatus: SidebarThreadTopStatus;
+}) {
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 text-2xs font-medium tabular-nums",
+        props.topStatus.className,
+      )}
+    >
+      <TopStatusIcon icon={props.topStatus.icon} className="size-3" />
+      {props.topStatus.label}
+      <SidebarStatusDuration thread={props.thread} status={props.status} />
+    </span>
+  );
 }
 
 function useSidebarThreadTopStatus(input: {
@@ -1152,7 +1206,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
       "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label",
     props.isActive
       ? variant === "folder"
-        ? "bg-sidebar-row-tint text-update-foreground"
+        ? SIDEBAR_COMPACT_ACTIVE_CLASS_NAME
         : "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
       : isSelected || props.sweepAction !== null
         ? "bg-sidebar-row-selected text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
@@ -1470,7 +1524,6 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     <SidebarProviderStack
       thread={thread}
       providerEntryByInstanceId={props.providerEntryByInstanceId}
-      single={variant === "folder"}
     />
   );
   const activityTime = <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />;
@@ -1532,21 +1585,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             BackgroundThreadAnnouncer and the open thread's
             timeline speak status changes instead. */}
         {topStatus.label}
-        {status === "preparing" || status === "working" ? (
-          <span aria-hidden>
-            <WorkingDuration
-              environmentId={thread.environmentId}
-              startedAt={resolveWorkingStartedAt(thread)}
-            />
-          </span>
-        ) : status === "waiting" ? (
-          <span aria-hidden>
-            <WorkingDuration
-              environmentId={thread.environmentId}
-              startedAt={thread.latestRun?.completedAt ?? null}
-            />
-          </span>
-        ) : null}
+        <SidebarStatusDuration thread={thread} status={status} />
       </span>
     )
   ) : null;
@@ -1742,16 +1781,11 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
           }
         >
           {inFolder ? (
-            <span
-              aria-hidden
-              className={cn(
-                "flex w-4 shrink-0 items-center justify-center transition-[filter,opacity]",
-                !props.isActive &&
-                  "opacity-75 grayscale-75 group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
-              )}
-            >
-              {providerIcon}
-            </span>
+            <SidebarCompactProviderIcon
+              thread={thread}
+              providerEntryByInstanceId={props.providerEntryByInstanceId}
+              isActive={props.isActive}
+            />
           ) : (
             <span
               className={cn(
@@ -1822,17 +1856,12 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                       </>
                     }
                   />
-                ) : inFolder && topStatus ? (
-                  // Folder rows have no status line, so the status takes the time slot.
-                  <span
-                    className={cn(
-                      "inline-flex items-center gap-1 text-2xs font-medium",
-                      topStatus.className,
-                    )}
-                  >
-                    <TopStatusIcon icon={topStatus.icon} className="size-3" />
-                    {topStatus.label}
-                  </span>
+                ) : topStatus &&
+                  (inFolder ||
+                    status === "preparing" ||
+                    status === "working" ||
+                    status === "waiting") ? (
+                  <SidebarCompactStatus thread={thread} status={status} topStatus={topStatus} />
                 ) : (
                   <span className="text-2xs">
                     <RelativeTimeLabel
@@ -2109,7 +2138,6 @@ const scrollHighlightedResultIntoView = (node: HTMLLIElement | null) => {
 
 export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props: {
   isSettled: boolean;
-  standalone?: boolean;
   thread: SidebarThreadSummary;
   project: EnvironmentProject | null;
   projectDisplayName: string | null;
@@ -2240,20 +2268,20 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             ref={rowRef}
             id={props.resultId}
             type="button"
-            role={props.standalone ? undefined : "option"}
-            tabIndex={props.standalone ? undefined : -1}
-            aria-selected={props.standalone ? undefined : props.isHighlighted}
+            role="option"
+            tabIndex={-1}
+            aria-selected={props.isHighlighted}
             aria-current={accessibility.current}
             aria-describedby={`${props.resultId}-pr`}
             aria-label={accessibility.label}
             {...dragListeners}
-            onMouseMove={props.standalone ? undefined : props.onHighlight}
+            onMouseMove={props.onHighlight}
             // Focus stays in the search box, as for Enter. A focused result would lose focus as
             // the results close, and its recovery scrolls the list away from the opened thread.
             // dnd-kit ignores a prevented press, so the drag listener runs first.
             onPointerDown={(event) => {
               dragListeners?.onPointerDown?.(event);
-              if (!props.standalone) event.preventDefault();
+              event.preventDefault();
             }}
             onClick={props.onSelect}
             onContextMenu={(event) => {
@@ -2265,39 +2293,37 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               );
             }}
             className={cn(
-              "group/sidebar-row group/v2-row flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              "group/sidebar-row group/v2-row flex min-h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-xs outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               props.isHighlighted || props.isRouteActive
-                ? "bg-sidebar-row-active text-sidebar-foreground"
-                : "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                ? SIDEBAR_COMPACT_ACTIVE_CLASS_NAME
+                : "text-sidebar-foreground hover:bg-sidebar-row-hover",
               isFileDragOver && "ring-1 ring-inset ring-primary/70",
-              isFileDragOver && !props.isRouteActive && "bg-sidebar-row-hover",
+              isFileDragOver &&
+                !props.isHighlighted &&
+                !props.isRouteActive &&
+                "bg-sidebar-row-hover",
             )}
           />
         }
       >
-        {props.project ? (
-          <ProjectFolderIcon
-            className={cn(
-              "size-4 shrink-0 transition-opacity",
-              props.isSettled &&
-                !props.isRouteActive &&
-                !props.isHighlighted &&
-                "opacity-40 grayscale group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
-            )}
-          />
-        ) : null}
+        <SidebarCompactProviderIcon
+          thread={thread}
+          providerEntryByInstanceId={props.providerEntryByInstanceId}
+          isActive={props.isHighlighted || props.isRouteActive}
+        />
         <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex min-w-0 items-center gap-2.5">
+          <span className="flex min-w-0 items-center gap-2">
             <span
               ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
               className={cn(
-                "min-w-0 flex-1 truncate",
-                props.isSettled ? "font-normal" : "font-medium",
+                "min-w-0 flex-1 truncate font-normal",
                 isRegeneratingTitle
                   ? "relative text-muted-foreground"
-                  : props.isSettled && !props.isHighlighted && !props.isRouteActive
-                    ? "text-secondary-label/70 group-hover/sidebar-row:text-foreground"
-                    : "text-foreground",
+                  : props.isHighlighted || props.isRouteActive
+                    ? "text-update-foreground"
+                    : props.isSettled
+                      ? "text-sidebar-thread-receded group-hover/sidebar-row:text-sidebar-foreground"
+                      : "text-sidebar-thread-foreground group-hover/sidebar-row:text-sidebar-foreground",
               )}
             >
               {thread.title}
@@ -2314,32 +2340,9 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               />
             </span>
             {topStatus ? (
-              <span
-                className={cn(
-                  "inline-flex shrink-0 items-center gap-1 text-xs font-medium tabular-nums",
-                  topStatus.className,
-                )}
-              >
-                <TopStatusIcon icon={topStatus.icon} className="size-3.5" />
-                <span>{topStatus.label}</span>
-                {status === "preparing" || status === "working" ? (
-                  <span aria-hidden>
-                    <WorkingDuration
-                      environmentId={thread.environmentId}
-                      startedAt={resolveWorkingStartedAt(thread)}
-                    />
-                  </span>
-                ) : status === "waiting" ? (
-                  <span aria-hidden>
-                    <WorkingDuration
-                      environmentId={thread.environmentId}
-                      startedAt={thread.latestRun?.completedAt ?? null}
-                    />
-                  </span>
-                ) : null}
-              </span>
+              <SidebarCompactStatus thread={thread} status={status} topStatus={topStatus} />
             ) : (
-              <span className="min-w-8 shrink-0 text-right text-xs text-muted-foreground/55 tabular-nums">
+              <span className="min-w-8 shrink-0 text-right text-2xs text-secondary-label tabular-nums">
                 <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
               </span>
             )}

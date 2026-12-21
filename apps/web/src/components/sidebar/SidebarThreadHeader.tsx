@@ -114,7 +114,7 @@ export function SidebarThreadHeader({
         aria-pressed={attentionOnly}
         tooltip={bellTooltip}
         onClick={onToggleAttention}
-        isActive={attentionOnly}
+        variant="toggle"
       >
         <BellIcon />
         {bellDotKind !== null ? (
