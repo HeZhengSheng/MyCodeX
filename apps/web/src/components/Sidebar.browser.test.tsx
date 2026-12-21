@@ -1,4 +1,6 @@
 import appCss from "../index.css?inline";
+import { RegistryContext } from "@effect/atom-react";
+import { AtomRegistry } from "effect/reactivity";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
   scopedThreadKey,
@@ -10,6 +12,7 @@ import { createWorkspaceFocusController, workspaceAreaProps } from "../lib/works
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   DEFAULT_CLIENT_SETTINGS,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   type LocalApi,
   ProjectId,
@@ -31,10 +34,12 @@ import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import { primaryServerSettingsAtom } from "../state/server";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { readLocalApi } from "../localApi";
+import { useUiStateStore } from "../uiStateStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
@@ -57,6 +62,7 @@ vi.mock("../localApi", { spy: true });
 vi.mock("../state/terminalSessions", { spy: true });
 vi.mock(import("../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
+  const { DEFAULT_SERVER_SETTINGS } = await import("@t3tools/contracts");
   const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
   // The desktop defaults: holding Mod alone already matches a thread jump.
   const keybindings = compileResolvedKeybindingsConfig([
@@ -64,7 +70,11 @@ vi.mock(import("../state/server"), async (original) => {
     { key: "mod+2", command: "thread.jump.2" },
     { key: "mod+shift+[", command: "thread.previous" },
   ]);
-  return { ...(await original()), primaryServerKeybindingsAtom: Atom.make(keybindings) };
+  return {
+    ...(await original()),
+    primaryServerKeybindingsAtom: Atom.make(keybindings),
+    primaryServerSettingsAtom: Atom.make(DEFAULT_SERVER_SETTINGS),
+  };
 });
 vi.mock("../commandPaletteBus", () => ({
   openCommandPalette: vi.fn(),
@@ -277,6 +287,78 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
     title: `Thread ${index}`,
   });
 }
+
+it("groups project folders, reveals a collapsed section on navigation, and filters the whole section", async () => {
+  using cleanup = new DisposableStack();
+  const sectionId = "sidebar-test-work";
+  const previousScope = useUiStateStore.getState().sidebarProjectScopeKeys;
+  cleanup.defer(() => {
+    useUiStateStore.getState().setSidebarProjectSectionCollapsed(sectionId, false);
+    useUiStateStore.getState().setSidebarProjectScopeKeys(previousScope);
+  });
+  useUiStateStore.getState().setSidebarProjectScopeKeys([]);
+  const work = project("Work project");
+  const other = project("Other project");
+  const thread = threadShell(work.id, 1);
+  const workRef = scopeProjectRef(work.environmentId, work.id);
+  vi.mocked(useProjects).mockReturnValue([other, work]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+  vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+  vi.mocked(useHandleNewThread).mockReturnValue({
+    activeDraftThread: null,
+    activeThread: null,
+    defaultProjectRef: workRef,
+    defaultProjectFallbackReady: true,
+    handleNewThread: vi.fn(),
+    routeDraftId: null,
+    routeThreadRef: null,
+  });
+  const registry = AtomRegistry.make({
+    initialValues: [
+      [
+        primaryServerSettingsAtom,
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          sidebarProjectSections: [
+            {
+              id: sectionId,
+              name: "Work section",
+              projectKeys: [`${work.environmentId}:${work.workspaceRoot}`],
+            },
+          ],
+        },
+      ],
+    ],
+  });
+  const routeReveal = { observedKey: null, pendingKey: null };
+  const ui = () => (
+    <RegistryContext.Provider value={registry}>
+      <SidebarProvider>
+        <Sidebar routeReveal={routeReveal} />
+      </SidebarProvider>
+    </RegistryContext.Provider>
+  );
+  await using screen = await render(ui());
+  const heading = screen.getByRole("button", { name: /^Work section/ });
+  const workFolder = screen.getByRole("button", { name: /^Work project/ });
+  const otherFolder = screen.getByRole("button", { name: /^Other project/ });
+  await expect.element(workFolder).toBeVisible();
+  await expect.element(otherFolder).toBeVisible();
+  await userEvent.click(heading);
+  await expect.element(workFolder).not.toBeInTheDocument();
+  await expect.element(otherFolder).toBeVisible();
+  vi.mocked(useThreadRouteTarget).mockReturnValue({
+    kind: "server",
+    threadRef: scopeThreadRef(thread.environmentId, thread.id),
+  });
+  await screen.rerender(ui());
+  await expect.element(heading).toHaveAttribute("aria-expanded", "true");
+  await expect.element(workFolder).toBeVisible();
+  await userEvent.click(screen.getByLabelText("Project filters"));
+  await userEvent.click(page.getByRole("option", { name: "Work section" }));
+  await expect.element(workFolder).toBeVisible();
+  await expect.element(otherFolder).not.toBeInTheDocument();
+});
 
 describe("sidebar project labels for older records", () => {
   it.each(["repository", "repository_path", "separate"] as const)(

@@ -12778,5 +12778,18 @@
   "5d7aae3e66712b64": "全选",
   "cafb474429725f97": "应用到 {count} 个 Bot",
   "550feaf72fb451ff": "批量配置模型",
-  "d7b71e092a7d09fa": "下一轮对话或反思时生效。清空反思模型后，反思会使用备用模型或主模型。"
+  "d7b71e092a7d09fa": "下一轮对话或反思时生效。清空反思模型后，反思会使用备用模型或主模型。",
+  "73a4bafa48c244aa": "New section",
+  "4d8526781d8bf28e": "Unassigned projects",
+  "f114d6960bfde054": "Drop projects here",
+  "3230476a9da75354": "No projects",
+  "7070d28e490778c2": "Section name",
+  "797b8a3cf7da6569": "Section actions for {name}",
+  "74f489e47ca59e05": "Rename section",
+  "9fbc7846222d0e10": "Move section up",
+  "10299aa8aeea5cc7": "Move section down",
+  "cd9047bb4c235453": "Delete section",
+  "46b6316ab1b920cf": "Delete {name}? Its projects will move to the unassigned list.",
+  "53215a0961be77a6": "Move to section",
+  "5fd5eaf0499d5247": "Remove from section"
 }

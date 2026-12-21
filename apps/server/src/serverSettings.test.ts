@@ -150,6 +150,56 @@ function strictSecretReferencePaths(
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
+  it.effect("persists project sections and merges edits from multiple clients", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      assert.deepEqual((yield* service.getSettings).sidebarProjectSections, []);
+      yield* Effect.all(
+        [
+          service.updateSettings({
+            changeSidebarProjectSection: {
+              kind: "create",
+              id: "a",
+              name: "Work",
+              projectKey: "repo",
+            },
+          }),
+          service.updateSettings({
+            changeSidebarProjectSection: { kind: "create", id: "b", name: "Personal" },
+          }),
+        ],
+        { concurrency: "unbounded" },
+      );
+      yield* service.updateSettings({
+        changeSidebarProjectSection: { kind: "move-project", projectKey: "repo", sectionId: "b" },
+      });
+      yield* service.updateSettings({
+        changeSidebarProjectSection: { kind: "rename", id: "b", name: "Labs" },
+      });
+      const next = yield* service.updateSettings({
+        changeSidebarProjectSection: {
+          kind: "reorder",
+          id: "b",
+          targetId: "a",
+          position: "before",
+        },
+      });
+      assert.deepEqual(next.sidebarProjectSections, [
+        { id: "b", name: "Labs", projectKeys: ["repo"] },
+        { id: "a", name: "Work", projectKeys: [] },
+      ]);
+      const removed = yield* service.updateSettings({
+        changeSidebarProjectSection: { kind: "delete", id: "b" },
+      });
+      assert.deepEqual(removed.sidebarProjectSections, [
+        { id: "a", name: "Work", projectKeys: [] },
+      ]);
+      const persisted = JSON.parse(yield* fs.readFileString(config.settingsPath));
+      assert.deepEqual(persisted.sidebarProjectSections, removed.sidebarProjectSections);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
   it.effect("serializes concurrent model preference edits without cancelling duplicate adds", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;

@@ -22,6 +22,8 @@ import {
   type ServerProvider,
   ServerSettings,
   type ServerSettingsPatch,
+  type SidebarProjectSection,
+  type SidebarProjectSectionChange,
   withIdleCompaction,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -371,6 +373,57 @@ function patchedIdleCompaction(
   return globalIdleCompaction(current) === "off" ? "off" : "onReturn";
 }
 
+function changeSidebarProjectSection(
+  sections: readonly SidebarProjectSection[],
+  change: SidebarProjectSectionChange,
+): readonly SidebarProjectSection[] {
+  const moveProject = (
+    items: readonly SidebarProjectSection[],
+    projectKey: string,
+    sectionId: string | null,
+  ) =>
+    items.map((section) => {
+      const kept = section.projectKeys.filter((key) => key !== projectKey);
+      return section.id === sectionId
+        ? { ...section, projectKeys: [...kept, projectKey] }
+        : kept.length === section.projectKeys.length
+          ? section
+          : { ...section, projectKeys: kept };
+    });
+  switch (change.kind) {
+    case "create": {
+      if (sections.some((section) => section.id === change.id)) return sections;
+      const next = [...sections, { id: change.id, name: change.name, projectKeys: [] }];
+      return change.projectKey === undefined
+        ? next
+        : moveProject(next, change.projectKey, change.id);
+    }
+    case "rename":
+      return sections.map((section) =>
+        section.id === change.id ? { ...section, name: change.name } : section,
+      );
+    case "delete":
+      return sections.filter((section) => section.id !== change.id);
+    case "move-project":
+      if (
+        change.sectionId !== null &&
+        !sections.some((section) => section.id === change.sectionId)
+      ) {
+        return sections;
+      }
+      return moveProject(sections, change.projectKey, change.sectionId);
+    case "reorder": {
+      const section = sections.find((section) => section.id === change.id);
+      if (!section || change.id === change.targetId) return sections;
+      const remaining = sections.filter((entry) => entry.id !== change.id);
+      const target = remaining.findIndex((entry) => entry.id === change.targetId);
+      if (target < 0) return sections;
+      remaining.splice(target + (change.position === "after" ? 1 : 0), 0, section);
+      return remaining;
+    }
+  }
+}
+
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
@@ -378,6 +431,7 @@ export function applyServerSettingsPatch(
   const patch = translateLegacyProjectOverridePatch(current, rawPatch);
   const selectionPatch = patch.textGenerationModelSelection;
   const {
+    changeSidebarProjectSection: sectionChange,
     migrateModelPreferences,
     setModelFavorites,
     setModelsHidden,
@@ -494,6 +548,14 @@ export function applyServerSettingsPatch(
   const next = deepMerge(current, patchForMerge);
   const nextWithReplacementsBase = {
     ...next,
+    ...(sectionChange
+      ? {
+          sidebarProjectSections: changeSidebarProjectSection(
+            current.sidebarProjectSections,
+            sectionChange,
+          ),
+        }
+      : {}),
     favorites,
     providerModelPreferences: nextModelPreferences,
     ...(worktreeCleanupPatch === undefined

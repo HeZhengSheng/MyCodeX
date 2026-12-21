@@ -3,7 +3,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { ContextMenuSource } from "@t3tools/contracts";
 import { PlusIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { memo } from "react";
+import { memo, type DragEventHandler } from "react";
 
 import { cn } from "~/lib/utils";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -14,14 +14,14 @@ import { ProjectFolderIcon } from "../ProjectFolderIcon";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-const FOLDER_DOT_CLASS_NAME = {
+export const FOLDER_DOT_CLASS_NAME = {
   attention: "bg-warning",
   failed: "bg-error",
   unread: "bg-success",
   working: "bg-info",
 } as const;
 
-const FOLDER_DOT_LABEL = {
+export const FOLDER_DOT_LABEL = {
   attention: msg(", needs you", { $context: "project folder status, read after its name" }),
   failed: msg(", failed", { $context: "project folder status, read after its name" }),
   unread: msg(", done", { $context: "project folder status, read after its name" }),
@@ -37,6 +37,10 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   group: SidebarProjectSnapshot;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
+  sectionRowId?: string | undefined;
+  sectionDropTarget?: string | undefined;
+  onDragStart?: DragEventHandler<HTMLElement> | undefined;
+  onDragEnd?: DragEventHandler<HTMLElement> | undefined;
   onToggle: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
   onContextMenu: (
@@ -68,11 +72,17 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   return (
     <li
       data-testid="sidebar-project-folder"
-      className="group/project-folder relative mt-2 list-none first:mt-0"
+      data-sidebar-project-section={props.sectionDropTarget}
+      className="group/project-folder relative mt-2 list-none rounded-(--control-radius) first:mt-0 data-[project-section-drop]:bg-sidebar-row-selected"
     >
       <button
         type="button"
         data-sidebar-row={rowId}
+        data-sidebar-parent={props.sectionRowId}
+        data-project-drag-key={props.onDragStart ? group.projectKey : undefined}
+        draggable={props.onDragStart !== undefined}
+        onDragStart={props.onDragStart}
+        onDragEnd={props.onDragEnd}
         aria-expanded={!collapsed}
         onClick={() => props.onToggle(group)}
         onContextMenu={(event) => {
@@ -83,7 +93,10 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
             contextMenuSourceOf(event),
           );
         }}
-        className="flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className={cn(
+          "flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+          props.sectionRowId !== undefined && "ps-4",
+        )}
       >
         <ProjectFolderIcon open={!collapsed} className="size-4" />
         <span className="min-w-0 flex-1 truncate text-sm font-semibold text-sidebar-foreground">

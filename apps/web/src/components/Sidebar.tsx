@@ -105,6 +105,15 @@ import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import {
+  SidebarProjectSectionHeader,
+  sidebarProjectSectionRowId,
+} from "./sidebar/SidebarProjectSectionHeader";
+import {
+  CREATE_PROJECT_SECTION_ITEM,
+  UNASSIGNED_PROJECT_SECTION,
+  useSidebarProjectSections,
+} from "./sidebar/useSidebarProjectSections";
+import {
   pickableProjectGroups,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
@@ -436,6 +445,7 @@ function useSidebarThreads(input: {
   readonly routeRowThreadKey: string | null;
   readonly departingThreadKey: string | null;
   readonly folderGroups: readonly SidebarProjectSnapshot[];
+  readonly hiddenFolderKeys: ReadonlySet<string> | null;
   // Empty project folders still provide a place to start a thread.
   readonly keepEmptyFolders: (group: SidebarProjectSnapshot) => boolean;
 }) {
@@ -450,6 +460,7 @@ function useSidebarThreads(input: {
     routeRowThreadKey,
     departingThreadKey,
     folderGroups,
+    hiddenFolderKeys,
     keepEmptyFolders: keepEmpty,
   } = input;
   const shelfRouteThreadKey = routeRowThreadKey === departingThreadKey ? null : routeRowThreadKey;
@@ -546,9 +557,12 @@ function useSidebarThreads(input: {
       };
     },
   );
+  const visibleProjectFolders = hiddenFolderKeys
+    ? projectFolders.filter((folder) => !hiddenFolderKeys.has(folder.group.projectKey))
+    : projectFolders;
   const orderedThreads = [
     ...pinnedThreads,
-    ...projectFolders.flatMap((folder) => folder.threads),
+    ...visibleProjectFolders.flatMap((folder) => folder.threads),
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
   ];
@@ -579,6 +593,7 @@ function useSidebarThreads(input: {
     snoozedShelfExpanded,
     toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
     projectFolders,
+    visibleProjectFolders,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
       setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
@@ -955,6 +970,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const projectSections = useSidebarProjectSections(primaryEnvironmentId);
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
@@ -1108,23 +1124,53 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // scrolled away; a remount starts at the top, so each mount scrolls to the open
   // thread once. Render decides the widening, so the first frame of the new route
   // already lists the row; the active row's ref callback scrolls to it.
-  const { widensScope: revealWidensScope } = resolveSidebarRouteReveal({
-    reveal: routeReveal,
-    routeKey: routeRowThreadKey,
-    routeKeyInPlace,
-    isSearching: isSearchingThreads,
-    scopedProjectKeys: chosenScopeProjectKeys,
-    delegatedUnderParent,
-    findThread: (key) => threads.find((candidate) => threadShellKey(candidate) === key),
-  });
+  const { widensScope: revealWidensScope, pendingKey: pendingRouteReveal } =
+    resolveSidebarRouteReveal({
+      reveal: routeReveal,
+      routeKey: routeRowThreadKey,
+      routeKeyInPlace,
+      isSearching: isSearchingThreads,
+      scopedProjectKeys: chosenScopeProjectKeys,
+      delegatedUnderParent,
+      findThread: (key) => threads.find((candidate) => threadShellKey(candidate) === key),
+    });
+  const sectionForThread = (thread: EnvironmentThreadShell | undefined) => {
+    if (!thread) return undefined;
+    const folder = projectGroups.find((group) =>
+      group.memberProjectRefs.some(
+        (ref) => ref.environmentId === thread.environmentId && ref.projectId === thread.projectId,
+      ),
+    );
+    return folder && !folder.archived
+      ? projectSections.sectionIdByProject.get(folder.projectKey)
+      : undefined;
+  };
+  const revealedProjectSection =
+    pendingRouteReveal !== null && !routeKeyInPlace
+      ? sectionForThread(threads.find((thread) => threadShellKey(thread) === pendingRouteReveal))
+      : undefined;
+  const collapsedProjectSectionIds = new Set(projectSections.collapsedIds);
+  const shouldExpandRevealedSection =
+    revealedProjectSection !== undefined &&
+    collapsedProjectSectionIds.delete(revealedProjectSection);
+  const setProjectSectionCollapsed = projectSections.setCollapsed;
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- persist an expansion triggered by navigation from outside the sidebar
+  useLayoutEffect(() => {
+    if (shouldExpandRevealedSection) setProjectSectionCollapsed(revealedProjectSection, false);
+  }, [shouldExpandRevealedSection, revealedProjectSection, setProjectSectionCollapsed]);
   const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
   const projectScopeKey = projectScopeKeys.length === 0 ? null : projectScopeKeys.join("\n");
-  const toggleProjectScopeKey = (key: string) =>
+  const toggleProjectScopeKey = (key: string) => {
+    const sectionId = projectSections.sectionIdByProject.get(key);
+    if (sectionId !== undefined && !projectScopeKeys.includes(key)) {
+      setProjectSectionCollapsed(sectionId, false);
+    }
     setProjectScopeKeys(
       projectScopeKeys.includes(key)
         ? projectScopeKeys.filter((candidate) => candidate !== key)
         : [...projectScopeKeys, key],
     );
+  };
   // The widened scope outlives the reveal, so it is written back to the persisted
   // scope. Route changes arrive from history, links and the palette, and only this
   // component holds the project groups that decide a widening, so no single
@@ -1146,22 +1192,95 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const rowLayout = DEFAULT_SIDEBAR_ROW_LAYOUT;
   // Pinning from a row keeps rows in place while the menu is open.
-  const projectScopeItems = useOrderWhileOpen(
+  const orderedProjectScopeItems = useOrderWhileOpen(
     lookupProjectScopeItems,
     (item) => item.value,
     projectScopeMenuState.open,
   );
+  type ProjectScopeItem = (typeof orderedProjectScopeItems)[number] & {
+    sectionId?: string;
+    sectionTitle?: boolean;
+  };
+  const scopeMenuItemsBySection = new Map<string, ProjectScopeItem[]>();
+  const unassignedScopeItems: ProjectScopeItem[] = [];
+  const fixedScopeItems: ProjectScopeItem[] = [];
+  for (const item of orderedProjectScopeItems) {
+    if (item.value === "all" || item.value === ADD_PROJECT_SCOPE_ITEM_VALUE) {
+      fixedScopeItems.push(item);
+      continue;
+    }
+    const sectionId = projectSections.sectionIdByProject.get(item.value);
+    if (sectionId === undefined) {
+      unassignedScopeItems.push(item);
+    } else {
+      const group = scopeMenuItemsBySection.get(sectionId) ?? [];
+      group.push({ ...item, sectionId });
+      scopeMenuItemsBySection.set(sectionId, group);
+    }
+  }
+  const sectionScopeItems = projectSections.sections.flatMap((section): ProjectScopeItem[] => [
+    {
+      value: sidebarProjectSectionRowId(section.id),
+      label: section.name,
+      sectionId: section.id,
+      sectionTitle: true,
+    },
+    ...(scopeMenuItemsBySection.get(section.id) ?? []),
+  ]);
+  const projectScopeItems: readonly ProjectScopeItem[] =
+    projectSections.sections.length === 0 && !projectSections.canEdit
+      ? orderedProjectScopeItems
+      : [
+          ...(projectSections.canEdit
+            ? [{ value: CREATE_PROJECT_SECTION_ITEM, label: gt("New section") }]
+            : []),
+          ...fixedScopeItems,
+          ...sectionScopeItems,
+          ...(sectionScopeItems.length > 0 && unassignedScopeItems.length > 0
+            ? [
+                {
+                  value: sidebarProjectSectionRowId(UNASSIGNED_PROJECT_SECTION),
+                  label: gt("Unassigned projects"),
+                  sectionId: UNASSIGNED_PROJECT_SECTION,
+                  sectionTitle: true,
+                },
+                ...unassignedScopeItems.map((item) => ({
+                  ...item,
+                  sectionId: UNASSIGNED_PROJECT_SECTION,
+                })),
+              ]
+            : unassignedScopeItems),
+        ];
+  const projectKeysForSection = (sectionId: string) =>
+    (sectionId === UNASSIGNED_PROJECT_SECTION
+      ? unassignedScopeItems
+      : (scopeMenuItemsBySection.get(sectionId) ?? [])
+    ).map((item) => item.value);
   const selectedProjectScopeItem =
     projectScopeKeys.length > 1
       ? null
       : (projectScopeItems.find((item) => item.value === (projectScopeKeys[0] ?? "all")) ??
         projectScopeItems.find((item) => item.value === "all")!);
-  const filteredProjectScopeItems = filterSidebarProjectScopeItems({
+  const filteredProjectScopeMatches = filterSidebarProjectScopeItems<ProjectScopeItem>({
     items: projectScopeItems,
     query: projectScopeMenuState.query,
     matches: (item, query) =>
       projectScopeFilter.contains(item, query, (candidate) => candidate.label),
   });
+  const matchedScopeValues = new Set(filteredProjectScopeMatches.map((item) => item.value));
+  const matchedScopeSections = new Set(filteredProjectScopeMatches.map((item) => item.sectionId));
+  const filteredProjectScopeItems =
+    projectScopeMenuState.query.trim() === ""
+      ? projectScopeItems
+      : projectScopeItems.filter(
+          (item) =>
+            item.value !== CREATE_PROJECT_SECTION_ITEM &&
+            (matchedScopeValues.has(item.value) ||
+              (item.sectionId !== undefined &&
+                (item.sectionTitle
+                  ? matchedScopeSections.has(item.sectionId)
+                  : matchedScopeValues.has(sidebarProjectSectionRowId(item.sectionId))))),
+        );
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
@@ -1266,6 +1385,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   ]
                 : []),
               { id: "project-settings", label: gt("Project settings"), icon: "settings" },
+              ...(!group.archived ? projectSections.projectMenu(group.projectKey) : []),
             ],
             position,
             source,
@@ -1286,11 +1406,39 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "project-settings":
             openProjectSettings(group);
             return;
+          default:
+            if (clicked.value === CREATE_PROJECT_SECTION_ITEM) {
+              setProjectSectionExpanded(true);
+              setThreadSearchQuery("");
+              setAttentionOnly(false);
+            }
+            projectSections.handleProjectMenu(group.projectKey, clicked.value);
         }
       })();
     },
   );
 
+  const scopedFolderGroups = scopedProjectGroups.length === 0 ? scopeGroups : scopedProjectGroups;
+  const foldersBySection = new Map<string, SidebarProjectSnapshot[]>();
+  const unassignedFolderGroups: SidebarProjectSnapshot[] = [];
+  for (const group of scopedFolderGroups) {
+    const sectionId = projectSections.sectionIdByProject.get(group.projectKey);
+    if (sectionId === undefined) {
+      unassignedFolderGroups.push(group);
+    } else {
+      const members = foldersBySection.get(sectionId) ?? [];
+      members.push(group);
+      foldersBySection.set(sectionId, members);
+    }
+  }
+  const hiddenFolderKeys =
+    collapsedProjectSectionIds.size === 0
+      ? null
+      : new Set(
+          [...collapsedProjectSectionIds].flatMap((id) =>
+            (foldersBySection.get(id) ?? []).map((group) => group.projectKey),
+          ),
+        );
   const {
     pinnedThreads,
     draggableThreadKeys,
@@ -1310,6 +1458,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     snoozedShelfExpanded,
     toggleSnoozedShelf,
     projectFolders,
+    visibleProjectFolders,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
     renderedSettledThreads,
@@ -1333,13 +1482,36 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,
-    folderGroups:
-      scopedProjectGroups.length === 0
-        ? // An archived project keeps a folder for its active threads, below the rest.
-          [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
-        : scopedProjectGroups,
+    folderGroups: [
+      ...projectSections.sections.flatMap((section) => foldersBySection.get(section.id) ?? []),
+      ...unassignedFolderGroups,
+      ...(scopedProjectGroups.length === 0
+        ? projectGroups.filter((project) => project.archived)
+        : []),
+    ],
+    hiddenFolderKeys,
     keepEmptyFolders: (group) => !group.archived,
   });
+  const folderRowsBySection = new Map<string, (typeof projectFolders)[number][]>();
+  const unassignedFolderRows: (typeof projectFolders)[number][] = [];
+  for (const folder of projectFolders) {
+    const sectionId = folder.group.archived
+      ? undefined
+      : projectSections.sectionIdByProject.get(folder.group.projectKey);
+    if (sectionId === undefined) {
+      unassignedFolderRows.push(folder);
+    } else {
+      const rows = folderRowsBySection.get(sectionId) ?? [];
+      rows.push(folder);
+      folderRowsBySection.set(sectionId, rows);
+    }
+  }
+  const draftSection =
+    projectSections.edit?.kind === "create" &&
+    !projectSections.sections.some(({ id }) => id === projectSections.edit?.id)
+      ? projectSections.edit
+      : null;
+  const hasCustomProjectSections = projectSections.sections.length > 0 || draftSection !== null;
 
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows
@@ -1516,6 +1688,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
     );
     const query = threadSearch.query;
+    const sectionId = sectionForThread(thread);
+    if (sectionId !== undefined) setProjectSectionCollapsed(sectionId, false);
     navigateToThread(ref);
     if (match) openThreadFindOnQuery(scopedThreadKey(ref), findForMessageMatch(match, query));
   };
@@ -1958,7 +2132,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         event.activatorEvent instanceof PointerEvent ? event.activatorEvent.clientY : null,
     });
   };
-  const hasProjectFolders = projectFolders.length > 0;
+  const hasProjectFolders = projectFolders.length > 0 || hasCustomProjectSections;
   const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {
     const rowsOf = (
       list: readonly EnvironmentThreadShell[],
@@ -1980,7 +2154,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     items.push(...pinnedRows);
     items.push({ kind: "marker", marker: "pinned-divider" });
     const activeRows = rowsOf(
-      projectFolders.flatMap((folder) => folder.threads),
+      visibleProjectFolders.flatMap((folder) => folder.threads),
       "active",
     );
     items.push({ kind: "marker", marker: "active-placeholder" });
@@ -2020,7 +2194,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Only order, section, or draft changes need layout reads and motion.
   const listMotionLayoutKey = [
     sidebarListItemsKey,
-    projectFolders
+    projectSections.sections
+      .map(({ id }) => `${id}:${collapsedProjectSectionIds.has(id)}`)
+      .join(","),
+    visibleProjectFolders
       .map(
         (folder) =>
           `${folder.group.projectKey}:${folder.canShowLess}:${folder.threads.map(threadShellKey).join(",")}`,
@@ -3079,7 +3256,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         fixedHeader={
           <SidebarGroup className="z-[1]">
             <SidebarThreadHeader
-              hasProjects={projectGroups.length > 0}
+              hasProjects={
+                projectGroups.length > 0 || hasCustomProjectSections || projectSections.canEdit
+              }
               expanded={projectSectionExpanded}
               onToggle={() => {
                 if (projectSectionExpanded) {
@@ -3130,7 +3309,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       return;
                     }
                     if (!item) return;
-                    if (item.value === ADD_PROJECT_SCOPE_ITEM_VALUE) {
+                    if (item.value === CREATE_PROJECT_SECTION_ITEM) {
+                      dispatchProjectScopeMenu({ type: "open-changed", open: false });
+                      setProjectSectionExpanded(true);
+                      clearThreadSearch();
+                      setAttentionOnly(false);
+                      projectSections.startCreate();
+                    } else if (item.sectionTitle && item.sectionId !== undefined) {
+                      const keys = projectKeysForSection(item.sectionId);
+                      if (keys.length > 0) {
+                        setProjectSectionCollapsed(item.sectionId, false);
+                        setProjectScopeKeys(keys);
+                      }
+                    } else if (item.value === ADD_PROJECT_SCOPE_ITEM_VALUE) {
                       dispatchProjectScopeMenu({ type: "open-changed", open: false });
                       openAddProjectCommandPalette();
                     } else if (item.value === "all") {
@@ -3143,6 +3334,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       eventDetails.cancel();
                       toggleProjectScopeKey(item.value);
                     } else {
+                      const sectionId = projectSections.sectionIdByProject.get(item.value);
+                      if (sectionId !== undefined) setProjectSectionCollapsed(sectionId, false);
                       setProjectScopeKeys([item.value]);
                     }
                   }}
@@ -3175,7 +3368,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     align="start"
                     collisionAvoidance={{ side: "flip", align: "shift" }}
                     className="w-[min(18rem,var(--available-width))] overflow-hidden"
-                    finalFocus={(closeType) => closeType === "keyboard"}
+                    finalFocus={(closeType) =>
+                      projectSections.edit === null && closeType === "keyboard"
+                    }
                     render={<TooltipScrollDismissArea holdPositionOnExit />}
                   >
                     <ComboboxSearchInput
@@ -3230,13 +3425,41 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     </ComboboxEmpty>
                     <ComboboxList aria-multiselectable>
                       {(item: (typeof projectScopeItems)[number]) => {
-                        if (item.value === ADD_PROJECT_SCOPE_ITEM_VALUE) {
+                        if (
+                          item.value === ADD_PROJECT_SCOPE_ITEM_VALUE ||
+                          item.value === CREATE_PROJECT_SECTION_ITEM
+                        ) {
                           return (
                             <ComboboxItem key={item.value} hideIndicator value={item}>
                               <FolderPlusIcon className="size-4 shrink-0" />
                               <span className="min-w-0 truncate text-sm">{item.label}</span>
                               {/* Keeps "Add project" as tall as the project rows. */}
                               <span className="ml-auto size-7 shrink-0 sm:size-6" />
+                            </ComboboxItem>
+                          );
+                        }
+                        if (item.sectionTitle && item.sectionId !== undefined) {
+                          const keys = projectKeysForSection(item.sectionId);
+                          const selected =
+                            keys.length > 0 && keys.every((key) => projectScopeKeys.includes(key));
+                          return (
+                            <ComboboxItem
+                              key={item.value}
+                              hideIndicator
+                              value={item}
+                              disabled={keys.length === 0}
+                              aria-selected={selected}
+                              data-selected={undefined}
+                            >
+                              <span className="min-w-0 flex-1 truncate text-xs font-semibold">
+                                {item.label}
+                              </span>
+                              {selected && (
+                                <CheckIcon
+                                  aria-hidden
+                                  className="size-3 shrink-0 text-icon-muted"
+                                />
+                              )}
                             </ComboboxItem>
                           );
                         }
@@ -3256,7 +3479,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               if (project) handleProjectSettings(event, project);
                             }}
                           >
-                            <ProjectFolderIcon className="size-4" />
+                            <ProjectFolderIcon
+                              className={cn("size-4", item.sectionId !== undefined && "ms-3")}
+                            />
                             <span className="min-w-0 truncate text-sm">{item.label}</span>
                             {isSelected ? (
                               <CheckIcon aria-hidden className="size-3 shrink-0 text-icon-muted" />
@@ -3480,6 +3705,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               <SortableContext items={sortableIds} strategy={sidebarSortingStrategy}>
                 <ul
                   ref={attachTreeRef}
+                  onDragOver={projectSections.onDragOver}
+                  onDragLeave={projectSections.onDragLeave}
+                  onDrop={projectSections.onDrop}
                   // Presentation flattens VoiceOver's list interaction boundary while preserving descendant
                   // controls.
                   role="presentation"
@@ -3631,7 +3859,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             isDropTarget={dragTargetSection === "active"}
                           />,
                         );
-                        for (const folder of projectFolders) {
+                        const renderFolder = (
+                          folder: (typeof projectFolders)[number],
+                          sectionId?: string,
+                        ) => {
                           const folderRow = sidebarFolderRowId(folder.group.projectKey);
                           const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
                           items.push(
@@ -3640,6 +3871,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               group={folder.group}
                               collapsed={folder.collapsed}
                               hiddenThreads={folder.hiddenThreads}
+                              sectionRowId={
+                                sectionId === undefined
+                                  ? undefined
+                                  : sidebarProjectSectionRowId(sectionId)
+                              }
+                              sectionDropTarget={
+                                hasCustomProjectSections
+                                  ? (sectionId ?? UNASSIGNED_PROJECT_SECTION)
+                                  : undefined
+                              }
+                              onDragStart={
+                                projectSections.canEdit &&
+                                hasCustomProjectSections &&
+                                !folder.group.archived
+                                  ? projectSections.startProjectDrag
+                                  : undefined
+                              }
+                              onDragEnd={projectSections.endDrag}
                               onToggle={toggleProjectFolder}
                               onNewThread={startThreadInProjectFolder}
                               onContextMenu={handleProjectFolderContextMenu}
@@ -3719,7 +3968,99 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               </li>,
                             );
                           }
+                        };
+                        const editProps = {
+                          onNameChange: projectSections.setEditName,
+                          onSave: () => void projectSections.saveName(),
+                          onCancel: projectSections.cancelEdit,
+                        };
+                        for (const section of projectSections.sections) {
+                          const folders = folderRowsBySection.get(section.id) ?? [];
+                          const collapsed = collapsedProjectSectionIds.has(section.id);
+                          items.push(
+                            <SidebarProjectSectionHeader
+                              key={sidebarProjectSectionRowId(section.id)}
+                              id={section.id}
+                              name={section.name}
+                              count={folders.length}
+                              collapsed={collapsed}
+                              hiddenThreads={
+                                collapsed
+                                  ? folders.flatMap((folder) => [
+                                      ...folder.threads,
+                                      ...folder.hiddenThreads,
+                                    ])
+                                  : EMPTY_THREADS
+                              }
+                              edit={
+                                projectSections.edit?.id === section.id
+                                  ? (projectSections.edit ?? undefined)
+                                  : undefined
+                              }
+                              {...editProps}
+                              onToggle={() => setProjectSectionCollapsed(section.id, !collapsed)}
+                              onMenu={
+                                projectSections.canEdit
+                                  ? (position, source) =>
+                                      void projectSections.openSectionMenu(
+                                        section,
+                                        position,
+                                        source,
+                                      )
+                                  : undefined
+                              }
+                              onDragStart={
+                                projectSections.canEdit
+                                  ? (event) =>
+                                      projectSections.startDrag(event, "section", section.id)
+                                  : undefined
+                              }
+                              onDragEnd={projectSections.endDrag}
+                            />,
+                          );
+                          if (collapsed) continue;
+                          if (folders.length === 0 && projectScopeKeys.length === 0) {
+                            items.push(
+                              <li
+                                key={`empty-project-section:${section.id}`}
+                                data-sidebar-project-section={section.id}
+                                className="ms-4 rounded-(--control-radius) px-2 py-1.5 text-xs text-sidebar-muted-foreground data-[project-section-drop]:bg-sidebar-row-selected"
+                              >
+                                {projectSections.canEdit
+                                  ? gt("Drop projects here")
+                                  : gt("No projects")}
+                              </li>,
+                            );
+                          }
+                          for (const folder of folders) renderFolder(folder, section.id);
                         }
+                        if (draftSection) {
+                          items.push(
+                            <SidebarProjectSectionHeader
+                              key={sidebarProjectSectionRowId(draftSection.id)}
+                              id={draftSection.id}
+                              name=""
+                              count={0}
+                              collapsed={false}
+                              hiddenThreads={EMPTY_THREADS}
+                              edit={draftSection}
+                              {...editProps}
+                              onToggle={() => {}}
+                            />,
+                          );
+                        }
+                        if (hasCustomProjectSections) {
+                          items.push(
+                            <li
+                              key="unassigned-project-section"
+                              data-sidebar-project-section={UNASSIGNED_PROJECT_SECTION}
+                              className="mt-2 rounded-(--control-radius) px-1.5 py-1 text-xs font-medium text-sidebar-muted-foreground data-[project-section-drop]:bg-sidebar-row-selected"
+                            >
+                              {gt("Unassigned projects")}
+                            </li>,
+                          );
+                        }
+                        for (const folder of unassignedFolderRows) renderFolder(folder);
                         continue;
                       }
                       switch (item.marker) {

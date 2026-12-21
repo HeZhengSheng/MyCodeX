@@ -83,6 +83,39 @@ export const SidebarProjectGroupingMode = Schema.Literals([
   "separate",
 ]);
 export type SidebarProjectGroupingMode = typeof SidebarProjectGroupingMode.Type;
+const SidebarProjectSection = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  projectKeys: Schema.Array(TrimmedNonEmptyString),
+});
+export type SidebarProjectSection = typeof SidebarProjectSection.Type;
+
+const SidebarProjectSectionChange = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("create"),
+    id: TrimmedNonEmptyString,
+    name: TrimmedNonEmptyString,
+    projectKey: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("rename"),
+    id: TrimmedNonEmptyString,
+    name: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({ kind: Schema.Literal("delete"), id: TrimmedNonEmptyString }),
+  Schema.Struct({
+    kind: Schema.Literal("move-project"),
+    projectKey: TrimmedNonEmptyString,
+    sectionId: Schema.NullOr(TrimmedNonEmptyString),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("reorder"),
+    id: TrimmedNonEmptyString,
+    targetId: TrimmedNonEmptyString,
+    position: Schema.Literals(["before", "after"]),
+  }),
+]);
+export type SidebarProjectSectionChange = typeof SidebarProjectSectionChange.Type;
 const DEFAULT_SIDEBAR_PROJECT_GROUPING_MODE: SidebarProjectGroupingMode = "repository";
 export const MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS = 1;
 export const MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS = 90;
@@ -1370,6 +1403,9 @@ export const ServerSettings = Schema.Struct({
   sidebarAutoSettleAfterDays: Schema.NullOr(SidebarAutoSettleAfterDays).pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS)),
   ),
+  sidebarProjectSections: Schema.Array(SidebarProjectSection).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   compactIdleThreads: LegacyCompactIdleThreads.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
@@ -1730,6 +1766,7 @@ const ModelSelectionPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  changeSidebarProjectSection: Schema.optionalKey(SidebarProjectSectionChange),
   setModelFavorites: Schema.optionalKey(
     Schema.Array(Schema.Struct({ ...ModelFavorite.fields, favorite: Schema.Boolean })),
   ),

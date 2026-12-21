@@ -20,6 +20,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     projectExpandedById: {},
     projectOrder: [],
     sidebarProjectScopeKeys: [],
+    collapsedSidebarProjectSectionIds: [],
     threadLastVisitedAtById: {},
     defaultAdvertisedEndpointKey: null,
     pullRequestMergeMethod: "merge",
@@ -106,6 +107,7 @@ describe("parsePersistedState", () => {
         invalid: "not-a-date",
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
+      collapsedSidebarProjectSectionIds: ["coding", "", "coding"],
     });
 
     expect(parsed).toEqual({
@@ -118,6 +120,7 @@ describe("parsePersistedState", () => {
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
+      collapsedSidebarProjectSectionIds: ["coding"],
       pullRequestMergeMethod: "merge",
     });
   });
@@ -204,6 +207,7 @@ describe("uiStateStore persistence", () => {
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
+      collapsedSidebarProjectSectionIds: [],
       sidebarProjectScopeKey: null,
       pullRequestMergeMethod: "merge",
     });
