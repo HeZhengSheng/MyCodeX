@@ -2110,6 +2110,102 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect(
+    "settles a silent background command when session/prompt stays open past the command hold bound",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-open-command-",
+        });
+        const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+        yield* fileSystem.makeDirectory(conversations, { recursive: true });
+        const dbPath = path.join(conversations, "mock-session-1.db");
+        const appendStep = (type: number, status: number, payload: string) => {
+          const database = new NodeSqlite.DatabaseSync(dbPath);
+          try {
+            database.exec(
+              "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+            );
+            database
+              .prepare("INSERT INTO steps (step_type, status, step_payload) VALUES (?, ?, ?)")
+              .run(type, status, Buffer.from(payload));
+          } finally {
+            database.close();
+          }
+        };
+        appendStep(14, 3, "chart the throughput");
+        const { command, offers, startTurn, until, throughTerminal } =
+          yield* openSessionWithRunningCommand(
+            { WaitMsBeforeAsync: 10000 },
+            undefined,
+            { agentVersion: "1.5.11", holdsFirstPrompt: true },
+            { profileDirectory },
+          );
+        yield* startTurn(1, false);
+        const prompt = yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
+        );
+        appendStep(15, 3, "I'll render once the fetch finishes.");
+        const terminal = yield* throughTerminal.pipe(Effect.forkScoped({ startImmediately: true }));
+
+        yield* TestClock.adjust("20 minutes");
+        assert.isUndefined(
+          terminal.pollUnsafe(),
+          "a silent running command holds past the 15-minute prompt inactivity deadline",
+        );
+        // Exactly the 30-minute command hold deadline so Effect.timeout on checkPromptOutcome does not expire on TestClock.
+        yield* TestClock.adjust("10 minutes");
+        const run = yield* Fiber.join(terminal);
+        const terminalEvent = run.at(-1);
+        assert.equal(terminalEvent?.type === "turn.terminal" && terminalEvent.status, "completed");
+        assert.lengthOf(offers, 0);
+        const commandItem = [...prompt, ...run].findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
+        );
+        assert.isTrue(
+          commandItem?.type === "turn_item.updated" && commandItem.turnItem.status === "completed",
+          "the silent command must be terminalized as completed when the turn retires",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "retires a held prompt at the inactivity deadline after t3_background_wait releases its running command",
+    () =>
+      Effect.gen(function* () {
+        const { session, providerThread, command, startTurn, until, throughTerminal } =
+          yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 }, undefined, {
+            agentVersion: "1.5.11",
+            holdsFirstPrompt: true,
+          });
+        yield* startTurn(1, false);
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
+        );
+        yield* session.awaitBackgroundTasks!({
+          providerThread,
+          taskIds: ["mock-session-1/task-2"],
+          awaited: false,
+        });
+        const terminal = yield* throughTerminal.pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* TestClock.adjust("15 minutes");
+        assert.isDefined(
+          terminal.pollUnsafe(),
+          "an unawaited command must not pause the prompt inactivity deadline",
+        );
+        const ended = (yield* Fiber.join(terminal)).at(-1);
+        assert.equal(ended?.type === "turn.terminal" && ended.status, "failed");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("keeps a silent scheduled wake in its run past the command hold bound", () =>
     Effect.gen(function* () {
       const { usage, offers, send, startTurn, until, throughPromptSettled } =
