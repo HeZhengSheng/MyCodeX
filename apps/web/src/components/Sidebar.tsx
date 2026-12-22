@@ -2318,6 +2318,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       cancelThreadDrag();
     }
   }, [cancelThreadDrag, dragState, sidebarListItems]);
+  const settledExpandScrollPendingRef = useRef(false);
+  const hasStickySettledShelf =
+    sidebarTab === "projects" &&
+    !isSearchingThreads &&
+    !attentionOnly &&
+    !settledShelfExpanded &&
+    sidebarListItems.some((item) => item.kind === "marker" && item.marker === "settled-header");
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- scrolls the newly expanded settled shelf header into view in the scroll viewport
+  useLayoutEffect(() => {
+    if (!settledShelfExpanded || !settledExpandScrollPendingRef.current) return;
+    settledExpandScrollPendingRef.current = false;
+    threadListRef.current
+      ?.querySelector<HTMLElement>('[data-testid="sidebar-settled-header"]')
+      ?.scrollIntoView({ block: "start" });
+  }, [settledShelfExpanded]);
   // Only order, section, or draft changes need layout reads and motion.
   const listMotionLayoutKey = [
     sidebarListItemsKey,
@@ -3381,6 +3396,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
+        bottomScrollFade={!hasStickySettledShelf}
         fixedHeader={
           <SidebarGroup className="z-[1]">
             <SidebarThreadHeader
@@ -4084,7 +4100,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   <li
                                     key={`${folderRow}:worktree:${worktreeKey}`}
                                     className={cn(
-                                      "ms-3 mt-1 flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-sidebar-muted-foreground",
+                                      "ms-6 mt-1 flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-sidebar-muted-foreground",
                                       active && "bg-sidebar-row-selected text-sidebar-foreground",
                                     )}
                                   >
@@ -4194,7 +4210,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 <li
                                   key={`empty-project-section:${section.id}`}
                                   data-sidebar-project-section={section.id}
-                                  className="ms-4 rounded-(--control-radius) px-2 py-1.5 text-xs text-sidebar-muted-foreground data-[project-section-drop]:bg-sidebar-row-selected"
+                                  className="ms-4.5 rounded-(--control-radius) px-2 py-1.5 text-xs text-sidebar-muted-foreground data-[project-section-drop]:bg-sidebar-row-selected"
                                 >
                                   {projectSections.canEdit
                                     ? gt("Drop projects here")
@@ -4305,8 +4321,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 key="settled-shelf-header"
                                 marker="settled-header"
                                 className={cn(
-                                  snoozedThreads.length === 0 &&
-                                    "mt-auto border-t border-sidebar-border/55 pt-1",
+                                  "z-10 mx-0 bg-sidebar px-0.5",
+                                  snoozedThreads.length === 0 && "mt-auto",
+                                  !settledShelfExpanded
+                                    ? "sticky bottom-0 -mb-(--sidebar-content-inset) border-t border-sidebar-border/55"
+                                    : cn(
+                                        "sticky top-0",
+                                        snoozedThreads.length === 0 &&
+                                          "border-t border-sidebar-border/55",
+                                      ),
                                 )}
                                 label={gt("Settled", { $context: "sidebar section" })}
                                 count={settledCount}
@@ -4314,7 +4337,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 isDropTarget={dragTargetSection === "settled"}
                                 toggle={{
                                   expanded: settledShelfExpanded,
-                                  onToggle: toggleSettledShelf,
+                                  onToggle: () => {
+                                    if (!settledShelfExpanded) {
+                                      settledExpandScrollPendingRef.current = true;
+                                    }
+                                    toggleSettledShelf();
+                                  },
                                 }}
                               />,
                             );

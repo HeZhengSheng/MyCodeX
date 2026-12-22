@@ -295,24 +295,20 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-sidebar-row-active: var(--sidebar-row-active);
   --color-sidebar-row-selected: var(--sidebar-row-selected);
   --color-sidebar-border: var(--contrast-sidebar-border);
-  --color-sidebar-section-foreground: color-mix(
-    in srgb,
-    var(--contrast-sidebar-foreground) 72%,
-    var(--sidebar)
-  );
+  --color-sidebar-section-foreground: var(--contrast-sidebar-foreground);
   --color-sidebar-folder-foreground: color-mix(
     in srgb,
-    var(--contrast-sidebar-foreground) 88%,
+    var(--contrast-sidebar-foreground) 86%,
     var(--sidebar)
   );
   --color-sidebar-thread-foreground: color-mix(
     in srgb,
-    var(--contrast-sidebar-foreground) 80%,
+    var(--contrast-sidebar-foreground) 68%,
     var(--sidebar)
   );
   --color-sidebar-thread-receded: color-mix(
     in srgb,
-    var(--contrast-sidebar-foreground) 66%,
+    var(--contrast-sidebar-foreground) 56%,
     var(--sidebar)
   );
   --color-sidebar-row-tint: var(--sidebar-row-tint);

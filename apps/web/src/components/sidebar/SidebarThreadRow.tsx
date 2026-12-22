@@ -1746,8 +1746,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
         {...(fileDropHandlers ?? {})}
         className={cn(
           "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(8)]",
-          inFolder && "ms-3.5",
-          props.inWorktree && "ms-5 border-s border-sidebar-border ps-1",
+          inFolder && "ms-6",
+          props.inWorktree && "ms-8 border-s border-sidebar-border ps-1",
           sortable?.isDragging && "relative z-20",
         )}
       >

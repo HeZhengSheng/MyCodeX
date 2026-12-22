@@ -51,7 +51,10 @@ export function SidebarProjectSectionHeader(props: {
     <li
       data-sidebar-project-section={props.id}
       data-sidebar-section-header="true"
-      className="group/project-section mt-2.5 first:mt-0.5 flex min-w-0 items-center gap-1 rounded-(--control-radius) border-y border-transparent data-[project-section-drop=move]:bg-sidebar-row-selected data-[project-section-drop=before]:border-t-primary data-[project-section-drop=after]:border-b-primary"
+      className={cn(
+        "group/project-section mt-3.5 first:mt-0.5 flex min-w-0 items-center gap-1 rounded-(--control-radius) border-y border-transparent data-[project-section-drop=move]:bg-sidebar-row-selected data-[project-section-drop=before]:border-t-primary data-[project-section-drop=after]:border-b-primary",
+        !props.edit && "bg-sidebar-foreground/[0.035]",
+      )}
     >
       {props.edit ? (
         <form
@@ -94,12 +97,12 @@ export function SidebarProjectSectionHeader(props: {
               event.preventDefault();
               props.onMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
             }}
-            className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-(--control-radius) px-1.5 text-left text-compact font-normal text-sidebar-section-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-(--control-radius) px-2 text-left text-sm font-semibold text-sidebar-section-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <ChevronRightIcon
               aria-hidden
               className={cn(
-                "size-3 shrink-0 text-sidebar-muted-foreground transition-transform rtl:rotate-180",
+                "size-3 shrink-0 text-sidebar-section-foreground/75 transition-transform rtl:rotate-180",
                 !props.collapsed && "rotate-90 rtl:rotate-90",
               )}
             />

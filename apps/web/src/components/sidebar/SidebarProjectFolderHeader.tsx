@@ -95,11 +95,11 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         }}
         className={cn(
           "flex h-8 w-full cursor-pointer items-center gap-2 rounded-(--control-radius) px-(--sidebar-row-content-inset) text-left outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          props.sectionRowId !== undefined && "ps-4",
+          props.sectionRowId !== undefined && "ps-4.5",
         )}
       >
         <ProjectFolderIcon open={!collapsed} className="size-3.5" />
-        <span className="min-w-0 flex-1 truncate text-compact font-normal text-sidebar-folder-foreground">
+        <span className="min-w-0 flex-1 truncate text-compact font-medium text-sidebar-folder-foreground">
           {group.displayName}
         </span>
         {dot ? (

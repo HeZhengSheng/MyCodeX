@@ -821,9 +821,11 @@ function SidebarFooter({ className, ...props }: React.ComponentProps<"div">) {
 function SidebarContent({
   className,
   fixedHeader,
+  bottomScrollFade = true,
   ...props
 }: React.ComponentProps<"div"> & {
   fixedHeader?: React.ReactNode;
+  bottomScrollFade?: boolean;
 }) {
   return (
     <>
@@ -831,6 +833,7 @@ function SidebarContent({
       <ScrollArea
         hideScrollbars
         scrollFade
+        bottomScrollFade={bottomScrollFade}
         scrollFadePadding={false}
         // Rows provide keyboard access; exclude the viewport from tab order to flatten VoiceOver's WebKit
         // interaction boundary.

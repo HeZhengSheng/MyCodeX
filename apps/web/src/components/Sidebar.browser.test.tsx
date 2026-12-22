@@ -877,4 +877,81 @@ describe("sidebar settled pagination", () => {
     await act(() => moreButton.click());
     expect(screen.container.querySelectorAll("[data-thread-item]")).toHaveLength(loadedRows);
   });
+
+  it("pins the collapsed settled shelf to the bottom of an overflowing sidebar", async () => {
+    using stack = new DisposableStack();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const focusController = createWorkspaceFocusController(document);
+    stack.defer(() => focusController.dispose());
+    localStorage.setItem("mxcode:sidebar:settled-expanded", "false");
+    stack.defer(() => localStorage.removeItem("mxcode:sidebar:settled-expanded"));
+    const activeProject = project("active");
+    const activeThreads = Array.from({ length: 24 }, (_, index) =>
+      threadShell(activeProject.id, index + 1),
+    );
+    const settledThread = makeThreadFixture({
+      environmentId: activeProject.environmentId,
+      projectId: activeProject.id,
+      id: ThreadId.make("settled-pinned-bottom"),
+      title: "Settled pinned check",
+      settledOverride: "settled",
+      settledAt: "2026-01-01T00:00:00.000Z",
+    });
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([...activeThreads, settledThread]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: { environmentId: activeProject.environmentId, threadId: activeThreads[0]!.id },
+    });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: {
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+      },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: {
+        environmentId: activeProject.environmentId,
+        threadId: activeThreads[0]!.id,
+      },
+    });
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          activeProject.environmentId,
+          {
+            scratchWorkspaceRoot: null,
+            shellThreadFamilies: false,
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    await using screen = await render(
+      <SidebarProvider
+        {...workspaceAreaProps("sidebar", 0, "Threads")}
+        style={{ height: 320, minHeight: 320 }}
+      >
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const shelfHeader = screen.container.querySelector<HTMLElement>(
+      '[data-testid="sidebar-settled-header"]',
+    )!;
+    const viewport = shelfHeader.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+    viewport.style.height = "220px";
+    viewport.style.maxHeight = "220px";
+    viewport.scrollTop = 0;
+    expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight);
+    const headerRect = shelfHeader.getBoundingClientRect();
+    const viewportRect = viewport.getBoundingClientRect();
+    expect(headerRect.top).toBeGreaterThanOrEqual(viewportRect.top);
+    expect(headerRect.bottom).toBeLessThanOrEqual(viewportRect.bottom + 1);
+    expect(Math.abs(viewportRect.bottom - headerRect.bottom)).toBeLessThanOrEqual(2);
+  });
 });
