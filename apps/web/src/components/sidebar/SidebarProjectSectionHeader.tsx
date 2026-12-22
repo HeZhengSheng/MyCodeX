@@ -97,7 +97,7 @@ export function SidebarProjectSectionHeader(props: {
               event.preventDefault();
               props.onMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
             }}
-            className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-(--control-radius) px-2 text-left text-sm font-semibold text-sidebar-section-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="flex h-8 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-(--control-radius) px-2 text-left text-compact font-semibold text-sidebar-section-foreground outline-none hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
             <ChevronRightIcon
               aria-hidden
