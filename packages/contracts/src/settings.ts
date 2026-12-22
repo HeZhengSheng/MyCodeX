@@ -59,6 +59,7 @@ import {
   McpServerProjectOverride,
   McpServerProjectOverrides,
   McpServers,
+  ProviderToolRules,
 } from "./agentTools.ts";
 
 export const TimestampFormat = Schema.Literals(["locale", "12-hour", "24-hour"]);
@@ -1157,6 +1158,8 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "responseStreamingMode",
   "mcpServers",
   "disabledSkills",
+  "providerToolRules",
+  "ignoreExternalAgentTools",
 ] as const;
 export type ProjectScopedServerSettingKey = (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number];
 
@@ -1199,6 +1202,8 @@ export const ProjectSettingsOverrides = Schema.Struct({
   // Sparse: merged per name over the environment's value, not a replacement.
   mcpServers: ForwardCompatibleOptional(McpServerProjectOverrides),
   disabledSkills: ForwardCompatibleOptional(DisabledSkillsProjectOverride),
+  providerToolRules: ForwardCompatibleOptional(ProviderToolRules),
+  ignoreExternalAgentTools: Schema.optionalKey(Schema.Boolean),
 } satisfies Record<ProjectScopedServerSettingKey | "providerInstances", unknown>);
 export type ProjectSettingsOverrides = typeof ProjectSettingsOverrides.Type;
 
@@ -1553,6 +1558,8 @@ export const ServerSettings = Schema.Struct({
   mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  providerToolRules: Schema.optionalKey(ProviderToolRules),
+  ignoreExternalAgentTools: Schema.optionalKey(Schema.Boolean),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -1936,6 +1943,15 @@ export const ServerSettingsPatch = Schema.Struct({
   disabledSkills: Schema.optionalKey(DisabledSkills),
   agentTools: Schema.optionalKey(
     Schema.Struct({
+      ignoreExternal: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+      providerSwitch: Schema.optionalKey(
+        Schema.Struct({
+          id: ProviderInstanceId,
+          kind: Schema.Literals(["mcpServers", "skills"]),
+          name: TrimmedNonEmptyString,
+          enabled: Schema.NullOr(Schema.Boolean),
+        }),
+      ),
       skill: Schema.optionalKey(
         Schema.Struct({
           name: TrimmedNonEmptyString,
@@ -1996,6 +2012,8 @@ export function requiredScopesForServerSettingsPatch(
     }
   }
   if (
+    patch.agentTools?.ignoreExternal !== undefined ||
+    patch.agentTools?.providerSwitch?.kind === "mcpServers" ||
     Object.values(patch.agentTools?.project?.mcpServers ?? {}).some(
       (server) => server === null || server.transport !== undefined,
     )

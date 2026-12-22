@@ -1,20 +1,12 @@
-import { ArrowLeftIcon, ArrowRightIcon, SettingsIcon } from "lucide-react";
+import { ArrowLeftIcon, PlugIcon, SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
-import { useAtomValue } from "@effect/atom-react";
-import { shortcutLabelForCommand } from "../../keybindings";
-import {
-  navigateHistory,
-  useCanNavigateHistory,
-  type HistoryDirection,
-} from "../../navigationHistory";
-import { primaryServerKeybindingsAtom } from "../../state/server";
+import { APP_VERSION } from "../../branding";
 import { cn } from "../../lib/utils";
 import { T3Wordmark } from "../T3Wordmark";
-import { Button } from "../ui/button";
 import {
   SidebarFooter,
   SidebarMenu,
@@ -54,14 +46,9 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
         />
       </div>
       <div className="relative z-10 flex min-w-0 flex-1 items-center gap-2">
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex min-w-0 shrink-0 items-center gap-1.5">
           <SidebarBrand />
-          {isElectron ? (
-            <div className="hidden items-center md:flex">
-              <HistoryNavigationButton direction="back" />
-              <HistoryNavigationButton direction="forward" />
-            </div>
-          ) : null}
+          <SidebarVersionBadge className="hidden md:inline-flex" />
         </div>
         <SidebarMenu className="min-w-8 flex-1 flex-row items-center empty:hidden">
           <SidebarUpdatePill />
@@ -72,10 +59,8 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
 });
 
 export function SidebarBrandWidthProbe({
-  isElectron,
   onWidthChange,
 }: {
-  isElectron: boolean;
   onWidthChange: (width: number) => void;
 }) {
   const observeWidth = (probe: HTMLDivElement) => {
@@ -90,47 +75,26 @@ export function SidebarBrandWidthProbe({
       className="pointer-events-none invisible fixed top-0 left-0 flex w-max gap-2 border-r border-transparent pr-3"
       ref={observeWidth}
     >
-      <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
+      <div className="ml-[var(--workspace-titlebar-content-left)] flex items-center gap-1.5">
         <SidebarBrandMark />
-        {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
+        <SidebarVersionBadge className="inline-flex" />
       </div>
       <div className="w-8" />
     </div>
   );
 }
 
-function HistoryNavigationButton({ direction }: { direction: HistoryDirection }) {
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const enabled = useCanNavigateHistory(direction);
-  const gt = useGT();
-  const label = direction === "back" ? gt("Go back") : gt("Go forward");
-  const shortcutLabel = shortcutLabelForCommand(
-    keybindings,
-    direction === "back" ? "navigation.back" : "navigation.forward",
-  );
-  const Icon = direction === "back" ? ArrowLeftIcon : ArrowRightIcon;
+function SidebarVersionBadge({ className }: { className?: string }) {
+  const versionLabel = `v${APP_VERSION}`;
   return (
-    <SharedTooltipTrigger
-      render={
-        <Button
-          aria-label={label}
-          className="[-webkit-app-region:no-drag]"
-          disabled={!enabled}
-          onClick={() => navigateHistory(direction)}
-          size="icon-sm"
-          variant="ghost"
-        />
-      }
-      label={
-        <>
-          {label}
-          {shortcutLabel ? ` (${shortcutLabel})` : ""}
-        </>
-      }
-      side="bottom"
+    <span
+      className={cn(
+        "max-w-28 truncate rounded-md border border-sidebar-border bg-sidebar-control-surface px-1.5 py-0.5 font-mono text-3xs font-medium leading-none text-sidebar-muted-foreground tabular-nums select-none",
+        className,
+      )}
     >
-      <Icon className="size-3.5" />
-    </SharedTooltipTrigger>
+      {versionLabel}
+    </span>
   );
 }
 
@@ -224,6 +188,14 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             onClick={handleSettingsClick}
           />
           <SidebarProviderQuotas />
+          <SidebarUtilityItem
+            icon={<PlugIcon />}
+            label={gt("MCP & Skills")}
+            onClick={() => {
+              closeMobileSidebar();
+              void navigate({ to: "/settings/tools" });
+            }}
+          />
         </>
       )}
       <SidebarThreadUndoNotice />

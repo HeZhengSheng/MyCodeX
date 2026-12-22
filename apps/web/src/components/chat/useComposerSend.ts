@@ -1,6 +1,9 @@
 import { selectedBotMentions, useBotDirectory } from "../bots/botMentions";
-import { applyThreadToolOverrides, withThreadToolOverride } from "@t3tools/shared/agentTools";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import {
+  effectiveAgentTools,
+  withProviderToolSwitch,
+  withThreadToolOverride,
+} from "@t3tools/shared/agentTools";
 import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -1158,29 +1161,49 @@ export function useComposerSend(input: ComposerSendInput) {
     const messageIdForSend = newMessageId();
     const messageCreatedAt = new Date().toISOString();
     const configuredSettings = readEnvironmentPresentation(environmentId)?.serverConfig?.settings;
-    const projectTools =
-      configuredSettings === undefined
-        ? null
-        : resolveProjectSettings(configuredSettings, activeProject.id).settings;
     const priorToolOverrides = isServerThread
       ? activeThread.toolOverrides
       : draftId === null
         ? undefined
         : useComposerDraftStore.getState().getDraftSession(draftId)?.toolOverrides;
     let toolOverrides = priorToolOverrides;
+    const toolProviderId = ctxSelectedModelSelection.instanceId;
+    const projectTools =
+      configuredSettings === undefined
+        ? null
+        : effectiveAgentTools(configuredSettings, activeProject.id, undefined, toolProviderId);
     const effectiveTools =
-      projectTools === null ? null : applyThreadToolOverrides(projectTools, priorToolOverrides);
+      configuredSettings === undefined
+        ? null
+        : effectiveAgentTools(
+            configuredSettings,
+            activeProject.id,
+            priorToolOverrides,
+            toolProviderId,
+          );
     for (const [, name] of (messageTextForSend ?? "").matchAll(
       /(?:^|\s)@mcp:([a-z][a-z0-9_-]{0,47})(?=$|[\s.,!?])/g,
     )) {
       if (name !== undefined && effectiveTools?.mcpServers[name]?.enabled === false) {
-        toolOverrides = withThreadToolOverride(
-          toolOverrides,
-          "mcpServers",
-          name,
-          true,
-          projectTools?.mcpServers[name]?.enabled === true,
-        );
+        toolOverrides =
+          toolOverrides?.providers?.[toolProviderId]?.mcpServers?.[name] === false
+            ? {
+                ...toolOverrides,
+                providers: withProviderToolSwitch(
+                  toolOverrides.providers,
+                  toolProviderId,
+                  "mcpServers",
+                  name,
+                  true,
+                ),
+              }
+            : withThreadToolOverride(
+                toolOverrides,
+                "mcpServers",
+                name,
+                true,
+                projectTools?.mcpServers[name]?.enabled === true,
+              );
       }
     }
     if (

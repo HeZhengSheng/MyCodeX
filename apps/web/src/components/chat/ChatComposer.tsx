@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { applyThreadToolOverrides, isSkillDisabled } from "@t3tools/shared/agentTools";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { effectiveAgentTools, isSkillDisabled } from "@t3tools/shared/agentTools";
 import { serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
@@ -1225,13 +1224,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   );
   const projectId = activeThread?.projectId ?? pullRequestProjectId;
   const toolOverrides = routeKind === "server" ? activeThread?.toolOverrides : draftToolOverrides;
-  const projectTools =
-    toolsSettings === null ? null : resolveProjectSettings(toolsSettings, projectId).settings;
   const effectiveTools =
-    projectTools === null ? null : applyThreadToolOverrides(projectTools, toolOverrides);
-  const enabledProviderSkills = selectedProviderSkills.filter(
-    (skill) => !isSkillDisabled(effectiveTools?.disabledSkills ?? [], skill.name),
-  );
+    toolsSettings === null
+      ? null
+      : effectiveAgentTools(
+          toolsSettings,
+          projectId,
+          toolOverrides,
+          selectedInstanceId ?? undefined,
+        );
   const mcpServers = Object.entries(effectiveTools?.mcpServers ?? {}).map(([name, config]) => ({
     name,
     enabled: config.enabled,
@@ -1249,6 +1250,42 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         })
       : null,
   );
+  const skillSuggestions = useEnvironmentQuery(
+    (composerTriggerKind === "skill" ||
+      (composerTriggerKind === "slash-command" && settings.showSkillsInSlashMenu)) &&
+      (selectedProvider === "codex" || selectedProvider === "antigravity")
+      ? serverEnvironment.toolsList({ environmentId, input: {} })
+      : null,
+  );
+  const managedSkills = (skillSuggestions.data?.skills ?? []).flatMap((skill) =>
+    skill.managedPath === undefined ||
+    selectedInstanceId == null ||
+    !skill.providers.includes(selectedInstanceId)
+      ? []
+      : [
+          {
+            name: skill.name,
+            path: skill.managedPath,
+            enabled: true,
+            scope: "user",
+            ...(skill.description === undefined ? {} : { description: skill.description }),
+          },
+        ],
+  );
+  const managedNames = new Set(managedSkills.map(({ name }) => name.toLowerCase()));
+  const enabledProviderSkills = [
+    ...managedSkills,
+    ...selectedProviderSkills.filter(
+      (skill) =>
+        !managedNames.has(skill.name.toLowerCase()) &&
+        !(
+          effectiveTools?.ignoreExternalAgentTools &&
+          (((selectedProvider === "codex" || selectedProvider === "antigravity") &&
+            skill.scope === "user") ||
+            (selectedProvider === "codex" && skill.scope === "repo"))
+        ),
+    ),
+  ].filter((skill) => !isSkillDisabled(effectiveTools?.disabledSkills ?? [], skill.name));
   const setToolOverrides = useOrchestrationCommand(threadEnvironment.setToolOverrides, {
     reportFailure: false,
   });

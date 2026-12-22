@@ -30,6 +30,7 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
+import { withProviderToolSwitch } from "./agentTools.ts";
 import { fromLenientJson } from "./schemaJson.ts";
 import { createModelSelection, readCustomModelEntries } from "./model.ts";
 import {
@@ -706,10 +707,29 @@ export function applyServerSettingsPatch(
     ...(automaticGitFetchInterval !== undefined ? { automaticGitFetchInterval } : {}),
     ...(providerHealthRefreshInterval !== undefined ? { providerHealthRefreshInterval } : {}),
   };
-  const { project, skill } = agentTools ?? {};
+  const { project, skill, providerSwitch, ignoreExternal } = agentTools ?? {};
+  function updateToolRules(target: {
+    providerToolRules?: ServerSettings["providerToolRules"];
+    ignoreExternalAgentTools?: boolean | undefined;
+  }) {
+    if (providerSwitch) {
+      const { id, kind, name, enabled } = providerSwitch;
+      target.providerToolRules = withProviderToolSwitch(
+        target.providerToolRules,
+        id,
+        kind,
+        name,
+        enabled,
+      );
+      if (Object.keys(target.providerToolRules).length === 0) delete target.providerToolRules;
+    }
+    if (ignoreExternal === null) delete target.ignoreExternalAgentTools;
+    else if (ignoreExternal !== undefined) target.ignoreExternalAgentTools = ignoreExternal;
+  }
   if (project !== undefined) {
     const entries = { ...nextWithReplacementsBase.projectSettingsOverrides };
     const entry = { ...entries[project.id] };
+    updateToolRules(entry);
     if (project.mcpServers !== undefined) {
       const changes = Object.entries(project.mcpServers).map(([name, server]) => {
         const transport = entry.mcpServers?.[name]?.transport;
@@ -737,12 +757,15 @@ export function applyServerSettingsPatch(
     if (Object.keys(entry).length === 0) delete entries[project.id];
     else entries[project.id] = entry;
     nextWithReplacementsBase.projectSettingsOverrides = entries;
-  } else if (skill !== undefined) {
-    const disabled = nextWithReplacementsBase.disabledSkills.filter(
-      (name) => name.toLowerCase() !== skill.name.toLowerCase(),
-    );
-    if (skill.enabled === false) disabled.push(skill.name);
-    nextWithReplacementsBase.disabledSkills = disabled;
+  } else {
+    updateToolRules(nextWithReplacementsBase);
+    if (skill !== undefined) {
+      const disabled = nextWithReplacementsBase.disabledSkills.filter(
+        (name) => name.toLowerCase() !== skill.name.toLowerCase(),
+      );
+      if (skill.enabled === false) disabled.push(skill.name);
+      nextWithReplacementsBase.disabledSkills = disabled;
+    }
   }
   const normalizedBackgroundActivity = normalizeBackgroundActivitySettings(
     nextWithReplacementsBase.backgroundActivity,

@@ -140,9 +140,16 @@ export type DisabledSkillsProjectOverride = typeof DisabledSkillsProjectOverride
  * name follows settings, and a name this environment doesn't define is
  * skipped: a thread switches servers, it never defines one.
  */
-export const ThreadToolOverrides = Schema.Struct({
+export const ProviderToolSwitches = Schema.Struct({
   mcpServers: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, Schema.Boolean)),
   skills: Schema.optionalKey(Schema.Record(TrimmedNonEmptyString, Schema.Boolean)),
+});
+export type ProviderToolSwitches = typeof ProviderToolSwitches.Type;
+export const ProviderToolRules = Schema.Record(ProviderInstanceId, ProviderToolSwitches);
+export type ProviderToolRules = typeof ProviderToolRules.Type;
+export const ThreadToolOverrides = Schema.Struct({
+  ...ProviderToolSwitches.fields,
+  providers: Schema.optionalKey(ProviderToolRules),
 });
 export type ThreadToolOverrides = typeof ThreadToolOverrides.Type;
 
@@ -190,6 +197,16 @@ export const AgentToolsMcpServer = Schema.Struct({
   settingsEnabled: Schema.Boolean,
   /** On for the thread's sessions. */
   enabled: Schema.Boolean,
+  providerStates: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        id: ProviderInstanceId,
+        label: Schema.optionalKey(Schema.String),
+        settingsEnabled: Schema.Boolean,
+        enabled: Schema.Boolean,
+      }),
+    ),
+  ),
 });
 export type AgentToolsMcpServer = typeof AgentToolsMcpServer.Type;
 
@@ -200,6 +217,9 @@ export const AgentToolsSkill = Schema.Struct({
   providers: Schema.Array(ProviderInstanceId),
   settingsEnabled: Schema.Boolean,
   enabled: Schema.Boolean,
+  managed: Schema.optionalKey(Schema.Boolean),
+  managedPath: Schema.optionalKey(Schema.String),
+  providerStates: AgentToolsMcpServer.fields.providerStates,
 });
 export type AgentToolsSkill = typeof AgentToolsSkill.Type;
 
@@ -216,3 +236,58 @@ export class AgentToolsListError extends Schema.TaggedError<AgentToolsListError>
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
+
+export const LocalAgentTool = Schema.Struct({
+  source: Schema.Literals(["codex", "antigravity"]),
+  kind: Schema.Literals(["mcp", "skill"]),
+  name: TrimmedNonEmptyString,
+  managed: Schema.Boolean,
+});
+export type LocalAgentTool = typeof LocalAgentTool.Type;
+
+export const ManagedSkillFile = Schema.Struct({
+  path: TrimmedNonEmptyString,
+  text: Schema.String.check(Schema.isMaxLength(1_000_000)),
+  encoding: Schema.optionalKey(Schema.Literal("base64")),
+});
+
+export const AgentToolsManageInput = Schema.Union([
+  Schema.Struct({ operation: Schema.Literal("scan") }),
+  Schema.Struct({
+    operation: Schema.Literal("import"),
+    entries: Schema.Array(LocalAgentTool).check(Schema.isMaxLength(100)),
+  }),
+  Schema.Struct({
+    operation: Schema.Literal("test"),
+    name: McpServerName,
+    projectId: Schema.optionalKey(ProjectId),
+  }),
+  Schema.Struct({ operation: Schema.Literals(["delete", "open"]), name: TrimmedNonEmptyString }),
+  Schema.Struct({
+    operation: Schema.Literal("save"),
+    name: TrimmedNonEmptyString,
+    text: ManagedSkillFile.fields.text,
+  }),
+  Schema.Struct({
+    operation: Schema.Literal("create"),
+    name: Schema.optionalKey(TrimmedNonEmptyString),
+    files: Schema.Array(ManagedSkillFile).check(Schema.isMaxLength(100)),
+  }),
+]);
+export type AgentToolsManageInput = typeof AgentToolsManageInput.Type;
+
+export const AgentToolsManageResult = Schema.Struct({
+  entries: Schema.optionalKey(Schema.Array(LocalAgentTool)),
+  files: Schema.optionalKey(Schema.Array(Schema.String)),
+  text: Schema.optionalKey(Schema.String),
+  skillName: Schema.optionalKey(Schema.String),
+  tools: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        description: Schema.optionalKey(Schema.String),
+      }),
+    ),
+  ),
+});
+export type AgentToolsManageResult = typeof AgentToolsManageResult.Type;

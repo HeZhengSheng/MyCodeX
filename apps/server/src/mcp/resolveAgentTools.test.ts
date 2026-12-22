@@ -45,6 +45,42 @@ const settings = {
 } satisfies ServerSettings;
 
 describe("listAgentTools", () => {
+  it("applies provider switches at environment, project and conversation scope", () => {
+    const agy = ProviderInstanceId.make("antigravity");
+    const tuned: ServerSettings = {
+      ...settings,
+      providerToolRules: {
+        [codex]: { mcpServers: { docs: false }, skills: { "shared-skill": false } },
+      },
+      projectSettingsOverrides: {
+        [projectId]: {
+          ...settings.projectSettingsOverrides[projectId],
+          providerToolRules: { [codex]: { mcpServers: { docs: true } } },
+          ignoreExternalAgentTools: true,
+        },
+      },
+    };
+    const overrides = {
+      providers: { [codex]: { mcpServers: { docs: false }, skills: { "shared-skill": true } } },
+    };
+    expect(
+      resolveAgentTools(tuned, null, undefined, codex).servers.map(({ name }) => name),
+    ).toEqual([]);
+    expect(
+      resolveAgentTools(tuned, projectId, undefined, codex).servers.map(({ name }) => name),
+    ).toEqual(["docs", "tracker"]);
+    expect(resolveAgentTools(tuned, projectId, overrides, codex)).toMatchObject({
+      disabledSkills: ["grill-me"],
+      ignoreExternal: true,
+      managedMcpNames: ["github", "docs", "tracker"],
+    });
+    expect(
+      resolveAgentTools(tuned, projectId, overrides, codex).servers.map(({ name }) => name),
+    ).toEqual(["tracker"]);
+    expect(
+      resolveAgentTools(tuned, projectId, overrides, agy).servers.map(({ name }) => name),
+    ).toEqual(["docs", "tracker"]);
+  });
   it("shows the thread's switches next to what settings give", () => {
     const overrides = { mcpServers: { github: true, docs: false }, skills: { "grill-me": true } };
     const listed = listAgentTools({

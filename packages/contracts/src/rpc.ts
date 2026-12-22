@@ -6,7 +6,13 @@ import {
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
-import { AgentToolsList, AgentToolsListError, AgentToolsListInput } from "./agentTools.ts";
+import {
+  AgentToolsList,
+  AgentToolsListError,
+  AgentToolsListInput,
+  AgentToolsManageInput,
+  AgentToolsManageResult,
+} from "./agentTools.ts";
 import {
   McpAppCallToolInput,
   McpAppCallToolResult,
@@ -608,6 +614,8 @@ export const WS_METHODS = {
   serverGetNpmRelease: "server.getNpmRelease",
   serverRefreshProviders: "server.refreshProviders",
   toolsList: "tools.list",
+  toolsReadSkill: "tools.readSkill",
+  toolsManage: "tools.manage",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
   serverUpdateProvider: "server.updateProvider",
   serverUpdateServer: "server.updateServer",
@@ -998,6 +1006,16 @@ const WsToolsListRpc = Rpc.make(WS_METHODS.toolsList, {
   payload: AgentToolsListInput,
   success: AgentToolsList,
   error: Schema.Union([AgentToolsListError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+const WsToolsManageRpc = Rpc.make(WS_METHODS.toolsManage, {
+  payload: AgentToolsManageInput,
+  success: AgentToolsManageResult,
+  error: Schema.Union([AgentToolsListError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+const WsToolsReadSkillRpc = Rpc.make(WS_METHODS.toolsReadSkill, {
+  payload: Schema.Struct({ name: Schema.String }),
+  success: AgentToolsManageResult,
+  error: Schema.Union([AgentToolsListError, EnvironmentAuthorizationError]),
 });
 
 const WsServerRunStorageCleanupRpc = Rpc.make(WS_METHODS.serverRunStorageCleanup, {
@@ -2683,6 +2701,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,
   WsToolsListRpc,
+  WsToolsManageRpc,
+  WsToolsReadSkillRpc,
   WsServerUpdateProviderRpc,
   WsProviderConsumeResetCreditRpc,
   WsProviderAuthStartRpc,

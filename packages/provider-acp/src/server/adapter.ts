@@ -272,6 +272,7 @@ export interface AcpAdapterV2RuntimeInput {
   readonly mcpServers: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
+  readonly toolSettings?: McpProviderSession.McpProviderSessionTools;
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly resumeSessionId?: string;
   readonly interruptPromptOnCancel?: boolean;
@@ -1143,6 +1144,7 @@ function negotiatedCapabilities(
 }
 
 interface AcpMcpContext {
+  readonly toolSettings?: McpProviderSession.McpProviderSessionTools;
   readonly servers: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly acpServers: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly httpServers: ReadonlyArray<EffectAcpSchema.McpServer>;
@@ -1242,6 +1244,7 @@ function acpMcpContext(
   const hasT3Mcp = session.endpoint.trim().length > 0;
   // codex-acp 1.2.0 and pi-acp drop injected HTTP servers, so HTTP is opt-in per flavor.
   return {
+    ...(session.tools === undefined ? {} : { toolSettings: session.tools }),
     servers: hasT3Mcp
       ? [
           {
@@ -3613,6 +3616,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             mcpServers: mcpContext.servers,
             acpMcpServers: mcpContext.acpServers,
             httpMcpServers: mcpContext.httpServers,
+            ...(mcpContext.toolSettings === undefined
+              ? {}
+              : { toolSettings: mcpContext.toolSettings }),
             ...(mcpContext.processEnvironment === undefined
               ? {}
               : { processEnvironment: mcpContext.processEnvironment }),

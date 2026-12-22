@@ -1,9 +1,16 @@
-import type { ServerSettings, ThreadToolOverrides } from "@t3tools/contracts";
+import type {
+  ProjectId,
+  ProviderInstanceId,
+  ProviderToolRules,
+  ProviderToolSwitches,
+  ServerSettings,
+  ThreadToolOverrides,
+} from "@t3tools/contracts";
 
-import { mergeProjectDisabledSkills } from "./projectSettings.ts";
+import { mergeProjectDisabledSkills, resolveProjectSettings } from "./projectSettings.ts";
 
 type EffectiveTools = Pick<ServerSettings, "disabledSkills" | "mcpServers">;
-type OverrideKind = keyof ThreadToolOverrides;
+type OverrideKind = keyof ProviderToolSwitches;
 
 export function isSkillDisabled(disabledSkills: ReadonlyArray<string>, name: string): boolean {
   const lowered = name.toLowerCase();
@@ -28,7 +35,15 @@ export function threadToolOverridesEqual(
   right: ThreadToolOverrides | undefined,
 ): boolean {
   return (
-    switchesEqual(left?.mcpServers, right?.mcpServers) && switchesEqual(left?.skills, right?.skills)
+    switchesEqual(left?.mcpServers, right?.mcpServers) &&
+    switchesEqual(left?.skills, right?.skills) &&
+    [
+      ...new Set([...Object.keys(left?.providers ?? {}), ...Object.keys(right?.providers ?? {})]),
+    ].every((id) => {
+      const a = left?.providers?.[id as ProviderInstanceId];
+      const b = right?.providers?.[id as ProviderInstanceId];
+      return switchesEqual(a?.mcpServers, b?.mcpServers) && switchesEqual(a?.skills, b?.skills);
+    })
   );
 }
 
@@ -76,4 +91,63 @@ export function withThreadToolOverride(
   const switches = on === settingsEnabled ? rest : { ...rest, [name]: on };
   const { [kind]: _kind, ...others } = overrides ?? {};
   return Object.keys(switches).length === 0 ? others : { ...others, [kind]: switches };
+}
+
+export function withProviderToolSwitch(
+  rules: ProviderToolRules | undefined,
+  id: ProviderInstanceId,
+  kind: OverrideKind,
+  name: string,
+  enabled: boolean | null,
+): ProviderToolRules {
+  const { [id]: current, ...others } = rules ?? {};
+  const { [kind]: switches, ...remaining } = current ?? {};
+  const key = kind === "skills" ? name.toLowerCase() : name;
+  const { [key]: _previous, ...rest } = switches ?? {};
+  const next = enabled === null ? rest : { ...rest, [key]: enabled };
+  const entry = Object.keys(next).length === 0 ? remaining : { ...remaining, [kind]: next };
+  return Object.keys(entry).length === 0 ? others : { ...others, [id]: entry };
+}
+
+export function effectiveAgentTools(
+  settings: ServerSettings,
+  projectId: ProjectId | null,
+  overrides: ThreadToolOverrides | undefined,
+  providerId: ProviderInstanceId | undefined,
+): ServerSettings {
+  const project = resolveProjectSettings(settings, projectId);
+  if (providerId === undefined) return applyThreadToolOverrides(project.settings, overrides);
+  const global = settings.providerToolRules?.[providerId];
+  const local = project.overrides.providerToolRules?.[providerId];
+  const thread = overrides?.providers?.[providerId];
+  const skillRules = (rules: ProviderToolSwitches["skills"]) =>
+    Object.fromEntries(
+      Object.entries(rules ?? {}).map(([name, enabled]) => [name.toLowerCase(), enabled]),
+    );
+  return applyThreadToolOverrides(project.settings, {
+    mcpServers: {
+      ...global?.mcpServers,
+      ...Object.fromEntries(
+        Object.entries(project.overrides.mcpServers ?? {}).map(([name, rule]) => [
+          name,
+          rule.enabled,
+        ]),
+      ),
+      ...local?.mcpServers,
+      ...overrides?.mcpServers,
+      ...thread?.mcpServers,
+    },
+    skills: {
+      ...skillRules(global?.skills),
+      ...Object.fromEntries(
+        Object.entries(project.overrides.disabledSkills ?? {}).map(([name, off]) => [
+          name.toLowerCase(),
+          !off,
+        ]),
+      ),
+      ...skillRules(local?.skills),
+      ...skillRules(overrides?.skills),
+      ...skillRules(thread?.skills),
+    },
+  });
 }

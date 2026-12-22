@@ -1,4 +1,9 @@
-import type { AgentToolsList, ThreadToolOverrides } from "@t3tools/contracts";
+import type {
+  AgentToolsList,
+  ProviderInstanceId,
+  ProviderToolSwitches,
+  ThreadToolOverrides,
+} from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
@@ -13,7 +18,7 @@ import {
 } from "../ui/dialog";
 import { Switch } from "../ui/switch";
 import type { EnvironmentQueryView } from "../../state/query";
-import { withThreadToolOverride } from "@t3tools/shared/agentTools";
+import { withProviderToolSwitch, withThreadToolOverride } from "@t3tools/shared/agentTools";
 
 export function ThreadToolsDialog({
   query,
@@ -31,48 +36,86 @@ export function ThreadToolsDialog({
   const gt = useGT();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  function rows(kind: keyof ThreadToolOverrides, tools: AgentToolsList[keyof AgentToolsList]) {
-    return tools.map((tool) => {
-      const entry = Object.entries(overrides?.[kind] ?? {}).find(([name]) =>
-        kind === "skills" ? name.toLowerCase() === tool.name.toLowerCase() : name === tool.name,
-      );
-      const change = async (enabled: boolean) => {
-        setBusy(true);
-        const error = await save(
-          withThreadToolOverride(overrides, kind, tool.name, enabled, tool.settingsEnabled),
+  function rows(kind: keyof ProviderToolSwitches, tools: AgentToolsList[keyof AgentToolsList]) {
+    return tools.flatMap((tool) => {
+      const switches: ReadonlyArray<{
+        id?: ProviderInstanceId;
+        label?: string;
+        settingsEnabled: boolean;
+        enabled: boolean;
+      }> = [
+        { settingsEnabled: tool.settingsEnabled, enabled: tool.enabled },
+        ...(tool.providerStates ?? []),
+      ];
+      return switches.map(({ id, label, settingsEnabled, enabled }) => {
+        const source = id === undefined ? overrides : overrides?.providers?.[id];
+        const entry = Object.entries(source?.[kind] ?? {}).find(([name]) =>
+          kind === "skills" ? name.toLowerCase() === tool.name.toLowerCase() : name === tool.name,
         );
-        setError(error ?? "");
-        setBusy(false);
-      };
-      return (
-        <div
-          key={tool.name}
-          className="flex flex-wrap items-center justify-between gap-2 border-b py-2 text-sm last:border-0"
-        >
-          <div className="min-w-0 flex-1">
-            <p className="truncate font-medium">{tool.name}</p>
-            <p className="text-xs text-muted-foreground">
-              {entry ? gt("Conversation override") : gt("Follows settings")}
-            </p>
-          </div>
-          <Switch
-            aria-label={gt("Enable {name}", { name: tool.name })}
-            checked={entry?.[1] ?? tool.settingsEnabled}
-            disabled={!writable || busy}
-            onCheckedChange={(enabled) => void change(enabled)}
-          />
-          {entry && (
-            <Button
-              variant="ghost"
-              size="xs"
+        const defaultEntry = Object.entries(overrides?.[kind] ?? {}).find(([name]) =>
+          kind === "skills" ? name.toLowerCase() === tool.name.toLowerCase() : name === tool.name,
+        );
+        const inherited =
+          id === undefined ? settingsEnabled : (defaultEntry?.[1] ?? settingsEnabled);
+        const change = async (enabled: boolean) => {
+          setBusy(true);
+          try {
+            const error = await save(
+              id === undefined
+                ? {
+                    ...withThreadToolOverride(overrides, kind, tool.name, enabled, settingsEnabled),
+                    ...(overrides?.providers ? { providers: overrides.providers } : {}),
+                  }
+                : {
+                    ...overrides,
+                    providers: withProviderToolSwitch(
+                      overrides?.providers,
+                      id,
+                      kind,
+                      tool.name,
+                      enabled === inherited ? null : enabled,
+                    ),
+                  },
+            );
+            setError(error ?? "");
+          } finally {
+            setBusy(false);
+          }
+        };
+        return (
+          <div
+            key={JSON.stringify([tool.name, id])}
+            className="flex flex-wrap items-center justify-between gap-2 border-b py-2 text-sm last:border-0"
+          >
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-medium">
+                {id === undefined
+                  ? tool.name
+                  : gt("{name} · {provider}", { name: tool.name, provider: label ?? id })}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {entry ? gt("Conversation override") : gt("Follows settings")}
+              </p>
+            </div>
+            <Switch
+              aria-label={gt("Enable {name}", { name: tool.name })}
+              checked={entry?.[1] ?? enabled}
               disabled={!writable || busy}
-              onClick={() => void change(tool.settingsEnabled)}
-            >
-              <T>Restore inheritance</T>
-            </Button>
-          )}
-        </div>
-      );
+              onCheckedChange={(enabled) => void change(enabled)}
+            />
+            {entry && (
+              <Button
+                variant="ghost"
+                size="xs"
+                disabled={!writable || busy}
+                onClick={() => void change(inherited)}
+              >
+                <T>Restore inheritance</T>
+              </Button>
+            )}
+          </div>
+        );
+      });
     });
   }
   return (
@@ -128,12 +171,6 @@ export function ThreadToolsDialog({
                 <h3 className="text-sm font-medium">
                   <T>Skills</T>
                 </h3>
-                <p className="text-xs text-muted-foreground">
-                  <T>
-                    Skill switches are applied by Codex, Claude and OpenCode. Other providers may
-                    still load these skills.
-                  </T>
-                </p>
                 {query.data.skills.length ? (
                   rows("skills", query.data.skills)
                 ) : (

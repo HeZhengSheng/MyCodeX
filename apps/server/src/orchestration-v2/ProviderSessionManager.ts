@@ -526,7 +526,12 @@ export const layerWithOptions = (
             missing: expanded.missing,
           });
         }
-        return agentTools(expanded.servers, tools.disabledSkills);
+        return agentTools(expanded.servers, tools.disabledSkills, {
+          ...(tools.ignoreExternal === undefined ? {} : { ignoreExternal: tools.ignoreExternal }),
+          ...(tools.managedMcpNames === undefined
+            ? {}
+            : { managedMcpNames: tools.managedMcpNames }),
+        });
       });
       const eventSink = yield* EventSink.EventSinkV2;
       const commandOutput = yield* CommandOutputHub.CommandOutputHub;
@@ -554,7 +559,7 @@ export const layerWithOptions = (
             Effect.orElseSucceed(() => "off" as const),
           );
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
-        function* (threadId: ThreadId) {
+        function* (threadId: ThreadId, providerInstanceId: ProviderInstanceId) {
           if (Option.isNone(serverSettings))
             return {
               browser: true,
@@ -577,7 +582,12 @@ export const layerWithOptions = (
                   // Project tool settings are keyed by id, so they apply without the project.
                   tools: yield* withEnvironmentReferences(
                     threadId,
-                    resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+                    resolveAgentTools(
+                      settings,
+                      thread.projectId,
+                      thread.toolOverrides,
+                      providerInstanceId,
+                    ),
                   ),
                 };
             }
@@ -586,7 +596,12 @@ export const layerWithOptions = (
               browser: effective.enableAgentBrowserAccess,
               tools: yield* withEnvironmentReferences(
                 threadId,
-                resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
+                resolveAgentTools(
+                  settings,
+                  thread.projectId,
+                  thread.toolOverrides,
+                  providerInstanceId,
+                ),
               ),
             };
           }).pipe(
@@ -699,8 +714,10 @@ export const layerWithOptions = (
               threadId,
               Effect.gen(function* () {
                 // Live providers build MCP clients once; reuse credentials across workspace handoffs.
-                const { browser: browserToolsAvailable, tools } =
-                  yield* agentAccessSettings(threadId);
+                const { browser: browserToolsAvailable, tools } = yield* agentAccessSettings(
+                  threadId,
+                  providerInstanceId,
+                );
                 const capabilities = new Set<
                   import("../mcp/McpInvocationContext.ts").McpCapability
                 >(["orchestration", "worktree", "pull-requests", "issues"]);

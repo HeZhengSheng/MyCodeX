@@ -1,5 +1,9 @@
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
+  createAntigravityToolProfile,
+  removeAntigravityToolProfile,
+} from "./AntigravityToolProfile.ts";
+import {
   AntigravitySettings,
   ProviderDriverKind,
   ProviderSetupError,
@@ -246,10 +250,12 @@ export const AntigravityDriver: ProviderDriver<
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
+      toolSettings?: AntigravityAdapterV2RuntimeInput["toolSettings"],
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
         readonly spawn: AcpSessionRuntime.AcpSpawnInput;
+        readonly activeProfileDirectory: string;
       },
       AcpErrors.AcpError | ProviderSetupError,
       Scope.Scope
@@ -293,11 +299,33 @@ export const AntigravityDriver: ProviderDriver<
             : cause,
         ),
       );
+      const toolProfile =
+        toolSettings === undefined
+          ? undefined
+          : yield* Effect.acquireRelease(
+              Effect.tryPromise({
+                try: () =>
+                  createAntigravityToolProfile({
+                    profile: profile.geminiHome,
+                    platform: profile.platform,
+                    managedSkillsRoot: path.join(host.paths.stateDir, "skills"),
+                    tools: toolSettings,
+                  }),
+                catch: (cause) =>
+                  new AcpErrors.AcpTransportError({
+                    detail: "Could not prepare Antigravity's MCP and skill configuration.",
+                    cause,
+                  }),
+              }),
+              (directory) =>
+                Effect.promise(() => removeAntigravityToolProfile(directory)).pipe(Effect.ignore),
+            );
       return {
         executable,
+        activeProfileDirectory: toolProfile ?? profile.geminiHome,
         spawn: buildAntigravityAcpSpawnInput({
           installation: executable,
-          profile,
+          profile: toolProfile === undefined ? profile : { ...profile, geminiHome: toolProfile },
           cwd,
           baseEnv,
           auth,
@@ -359,18 +387,19 @@ export const AntigravityDriver: ProviderDriver<
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterV2RuntimeInput,
     ): Effect.fn.Return<
-      AcpSessionRuntime.AcpSessionRuntime["Service"],
+      AcpSessionRuntime.AcpSessionRuntime["Service"] & { readonly activeProfileDirectory: string },
       AcpErrors.AcpError | ProviderSetupError,
       Scope.Scope
     > {
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
-      const { processEnvironment: threadEnvironment, ...runtimeInput } = input;
-      const { executable, spawn } = yield* prepareSpawn(
+      const { processEnvironment: threadEnvironment, toolSettings, ...runtimeInput } = input;
+      const { executable, spawn, activeProfileDirectory } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
+        toolSettings,
       );
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
@@ -399,6 +428,7 @@ export const AntigravityDriver: ProviderDriver<
       });
       return {
         ...runtime,
+        activeProfileDirectory,
         setMode: (modeId: string) =>
           runtime.getModeState.pipe(
             Effect.flatMap((modeState) =>

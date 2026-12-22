@@ -1,5 +1,8 @@
 import {
   AgentToolsListError,
+  type AgentToolsManageResult,
+  type McpServerConfig,
+  type ServerSettingsError,
   GitCommandError,
   OrchestrationDispatchCommandError,
 } from "@t3tools/contracts";
@@ -8,9 +11,21 @@ import * as NodeCrypto from "node:crypto";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
+import * as Semaphore from "effect/Semaphore";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
+import { scanLocalAgentTools, testManagedMcp } from "./mcp/AgentToolsManagement.ts";
+import {
+  createManagedSkill,
+  deleteManagedSkill,
+  importManagedSkill,
+  listManagedSkills,
+  readManagedSkill,
+  readSkillMetadata,
+  saveManagedSkill,
+  skillDirectory,
+} from "./mcp/ManagedSkills.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
@@ -1517,6 +1532,15 @@ export const layerWsRpc = (
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const hostEnvironment = yield* HostProcess.Environment;
+      const hostHome = yield* HostProcess.HomeDirectory;
+      const hostPath = yield* Path.Path;
+      const managedSkillsRoot = hostPath.join(config.stateDir, "skills");
+      const managedToolsWriteLock = yield* Semaphore.make(1);
+      const toolsOperation = <A>(run: (signal: AbortSignal) => Promise<A>, message: string) =>
+        Effect.tryPromise({
+          try: run,
+          catch: () => new AgentToolsListError({ message }),
+        });
       const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
       const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
@@ -2852,7 +2876,158 @@ export const layerWsRpc = (
             overrides: thread?.toolOverrides,
             providers: yield* providerRegistry.getProviders,
             cwd,
+            managedSkills: yield* toolsOperation(
+              async () =>
+                (await listManagedSkills(managedSkillsRoot)).map((skill) => ({
+                  ...skill,
+                  managedPath: hostPath.join(managedSkillsRoot, skill.name, "SKILL.md"),
+                })),
+              "Couldn't read the managed skills.",
+            ),
           });
+        }),
+        [WS_METHODS.toolsReadSkill]: ({ name }) =>
+          toolsOperation(
+            () => readManagedSkill(managedSkillsRoot, name),
+            "Couldn't read this skill.",
+          ),
+        [WS_METHODS.toolsManage]: Effect.fnUntraced(function* (input): Effect.fn.Return<
+          AgentToolsManageResult,
+          AgentToolsListError | ServerSettingsError
+        > {
+          const scan = serverSettings.getSettings.pipe(
+            Effect.flatMap((settings) =>
+              toolsOperation(
+                () =>
+                  scanLocalAgentTools({
+                    home: hostHome,
+                    ...(hostEnvironment.CODEX_HOME
+                      ? { codexHome: hostEnvironment.CODEX_HOME }
+                      : {}),
+                    root: managedSkillsRoot,
+                    settings,
+                  }),
+                "Couldn't scan local tools. Check the local MCP configuration files.",
+              ),
+            ),
+          );
+          switch (input.operation) {
+            case "scan":
+              return { entries: (yield* scan).map(({ entry }) => entry) };
+            case "open": {
+              const cwd = yield* toolsOperation(
+                () => skillDirectory(managedSkillsRoot, input.name),
+                "Couldn't find this skill folder.",
+              );
+              yield* externalLauncher
+                .launchEditor({ cwd, editor: "file-manager", position: {} })
+                .pipe(
+                  Effect.mapError(
+                    () =>
+                      new AgentToolsListError({
+                        message: "Couldn't open the folder on this environment.",
+                      }),
+                  ),
+                );
+              return {};
+            }
+            case "create":
+              return yield* managedToolsWriteLock.withPermit(
+                toolsOperation(async () => {
+                  const files = input.files.map(({ path, text, encoding }) => ({
+                    path,
+                    contents: encoding === "base64" ? Buffer.from(text, "base64") : text,
+                  }));
+                  const manifest = files.find(({ path }) => path === "SKILL.md")?.contents;
+                  const name = input.name ?? readSkillMetadata(manifest?.toString() ?? "").name;
+                  await createManagedSkill(managedSkillsRoot, name, files);
+                  return { skillName: name };
+                }, "Couldn't add this skill. Check its name, SKILL.md header, file paths and size."),
+              );
+            case "save":
+              yield* managedToolsWriteLock.withPermit(
+                toolsOperation(
+                  () => saveManagedSkill(managedSkillsRoot, input.name, input.text),
+                  "Couldn't save SKILL.md. Keep its original name and include a description.",
+                ),
+              );
+              return {};
+            case "delete":
+              yield* managedToolsWriteLock.withPermit(
+                toolsOperation(
+                  () => deleteManagedSkill(managedSkillsRoot, input.name),
+                  "Couldn't delete this skill.",
+                ),
+              );
+              return {};
+            case "test": {
+              const settings = yield* serverSettings.getSettings;
+              const project =
+                input.projectId === undefined
+                  ? Option.none()
+                  : yield* projectService
+                      .getById(input.projectId)
+                      .pipe(Effect.orElseSucceed(() => Option.none()));
+              const tools = yield* toolsOperation(
+                (signal) =>
+                  testManagedMcp({
+                    name: input.name,
+                    projectId: input.projectId ?? null,
+                    ...(Option.isSome(project) ? { cwd: project.value.workspaceRoot } : {}),
+                    settings,
+                    signal,
+                  }),
+                "Couldn't connect to this MCP server or list its tools. Check its setup and credentials.",
+              );
+              return { tools };
+            }
+            case "import":
+              return yield* managedToolsWriteLock.withPermit(
+                Effect.gen(function* () {
+                  const candidates = yield* scan;
+                  const chosen = input.entries.map((selection) =>
+                    candidates.find(
+                      ({ entry }) =>
+                        entry.source === selection.source &&
+                        entry.kind === selection.kind &&
+                        entry.name === selection.name,
+                    ),
+                  );
+                  if (chosen.some((item) => item === undefined)) {
+                    return yield* new AgentToolsListError({
+                      message: "The local configuration changed. Scan it again before importing.",
+                    });
+                  }
+                  const entries = chosen
+                    .filter((item) => item !== undefined)
+                    .filter((item) => !item.entry.managed);
+                  const seen = new Set<string>();
+                  const servers: Record<string, McpServerConfig> = {};
+                  for (const item of entries) {
+                    const key = item.entry.kind + ":" + item.entry.name;
+                    if (seen.has(key)) {
+                      return yield* new AgentToolsListError({
+                        message: "Select one source per tool or skill name.",
+                      });
+                    }
+                    seen.add(key);
+                    if ("config" in item) servers[item.entry.name] = item.config;
+                  }
+                  if (Object.keys(servers).length > 0)
+                    yield* serverSettings.updateSettings({ mcpServers: servers });
+                  for (const item of entries) {
+                    if ("directory" in item) {
+                      yield* toolsOperation(
+                        () =>
+                          importManagedSkill(managedSkillsRoot, item.entry.name, item.directory),
+                        `Couldn't import the skill "${item.entry.name}".`,
+                      );
+                    }
+                  }
+                  return { entries: entries.map(({ entry }) => ({ ...entry, managed: true })) };
+                }),
+              );
+          }
         }),
         [WS_METHODS.threadHandoffOptions]: ({ threadId }) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId }).pipe(

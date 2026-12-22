@@ -10,7 +10,11 @@ import {
   type ServerSettings,
   type ThreadToolOverrides,
 } from "@t3tools/contracts";
-import { applyThreadToolOverrides, isSkillDisabled } from "@t3tools/shared/agentTools";
+import {
+  applyThreadToolOverrides,
+  effectiveAgentTools,
+  isSkillDisabled,
+} from "@t3tools/shared/agentTools";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
@@ -24,28 +28,33 @@ export function resolveAgentTools(
   settings: ServerSettings,
   projectId: ProjectId | null,
   threadOverrides?: ThreadToolOverrides,
+  providerId?: ProviderInstanceId,
 ): McpProviderSessionTools {
-  const effective = applyThreadToolOverrides(
-    resolveProjectSettings(settings, projectId).settings,
-    threadOverrides,
-  );
-  const servers: ResolvedMcpServer[] = Object.entries(effective.mcpServers)
+  const rules = effectiveAgentTools(settings, projectId, threadOverrides, providerId);
+  const servers: ResolvedMcpServer[] = Object.entries(rules.mcpServers)
     .filter(([, server]) => server.enabled)
     .map(([name, server]) => ({ name, transport: server.transport }))
     .toSorted((left, right) => left.name.localeCompare(right.name));
-  return agentTools(servers, effective.disabledSkills);
+  return agentTools(servers, rules.disabledSkills, {
+    ignoreExternal: rules.ignoreExternalAgentTools === true,
+    managedMcpNames: Object.keys(rules.mcpServers),
+  });
 }
 
 export function agentTools(
   servers: ReadonlyArray<ResolvedMcpServer>,
   skills: ReadonlyArray<string>,
+  options: Pick<McpProviderSessionTools, "ignoreExternal" | "managedMcpNames"> = {},
 ): McpProviderSessionTools {
   const disabledSkills = [...new Set(skills)].toSorted();
   const fingerprint =
-    servers.length === 0 && disabledSkills.length === 0
+    servers.length === 0 &&
+    disabledSkills.length === 0 &&
+    !options.ignoreExternal &&
+    !options.managedMcpNames?.length
       ? ""
-      : JSON.stringify({ servers, disabledSkills });
-  return { servers, disabledSkills, fingerprint };
+      : JSON.stringify({ servers, disabledSkills, ...options });
+  return { servers, disabledSkills, ...options, fingerprint };
 }
 
 const byName = (left: { readonly name: string }, right: { readonly name: string }) =>
@@ -63,9 +72,23 @@ export function listAgentTools(input: {
   readonly providers: ReadonlyArray<ServerProvider>;
   /** The folder the thread's agents work in; its scanned skills replace the machine's, as in the composer. */
   readonly cwd?: string | undefined;
+  readonly managedSkills?: ReadonlyArray<{
+    readonly name: string;
+    readonly description: string;
+    readonly managedPath: string;
+  }>;
 }): AgentToolsList {
   const project = resolveProjectSettings(input.settings, input.projectId).settings;
   const effective = applyThreadToolOverrides(project, input.overrides);
+  const supported = input.providers.filter(
+    ({ driver }) => driver === "codex" || driver === "antigravity",
+  );
+  const providerTools = supported.map(({ instanceId: id, displayName }) => ({
+    id,
+    ...(displayName === undefined ? {} : { label: displayName }),
+    settings: resolveAgentTools(input.settings, input.projectId, undefined, id),
+    thread: resolveAgentTools(input.settings, input.projectId, input.overrides, id),
+  }));
   const projectEntries =
     input.projectId === null
       ? undefined
@@ -79,13 +102,36 @@ export function listAgentTools(input: {
         definedBy: own && projectEntries[name]!.transport !== undefined ? "project" : "settings",
         settingsEnabled: server.enabled,
         enabled: effective.mcpServers[name]!.enabled,
+        ...(providerTools.length === 0
+          ? {}
+          : {
+              providerStates: providerTools.map(({ id, label, settings, thread }) => ({
+                id,
+                ...(label === undefined ? {} : { label }),
+                settingsEnabled: settings.servers.some((entry) => entry.name === name),
+                enabled: thread.servers.some((entry) => entry.name === name),
+              })),
+            }),
       };
     })
     .toSorted(byName);
   const skills = new Map<
     string,
-    { name: string; description?: string; providers: ProviderInstanceId[] }
+    {
+      name: string;
+      description?: string;
+      providers: ProviderInstanceId[];
+      managed?: boolean;
+      managedPath?: string;
+    }
   >();
+  for (const skill of input.managedSkills ?? []) {
+    skills.set(skill.name.toLowerCase(), {
+      ...skill,
+      managed: true,
+      providers: supported.map((provider) => provider.instanceId),
+    });
+  }
   for (const provider of input.providers) {
     const workspace = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === input.cwd);
     for (const skill of workspace?.skills ?? provider.skills) {
@@ -107,6 +153,18 @@ export function listAgentTools(input: {
         ...skill,
         settingsEnabled: !isSkillDisabled(project.disabledSkills, skill.name),
         enabled: !isSkillDisabled(effective.disabledSkills, skill.name),
+        ...(providerTools.length === 0
+          ? {}
+          : {
+              providerStates: providerTools
+                .filter(({ id }) => skill.providers.includes(id))
+                .map(({ id, label, settings, thread }) => ({
+                  id,
+                  ...(label === undefined ? {} : { label }),
+                  settingsEnabled: !isSkillDisabled(settings.disabledSkills, skill.name),
+                  enabled: !isSkillDisabled(thread.disabledSkills, skill.name),
+                })),
+            }),
       }))
       .toSorted(byName),
   };

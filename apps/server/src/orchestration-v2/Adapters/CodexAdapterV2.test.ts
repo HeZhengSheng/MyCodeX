@@ -3415,6 +3415,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   it.effect("adds the user's MCP servers and skill switches as their own config keys", () =>
     Effect.gen(function* () {
       const scenario = "user-mcp-servers";
+      const skillPath = "/workspace/.agents/skills/grill-me/SKILL.md";
+      const skillsConfig = {
+        config: [
+          { name: "grill-me", enabled: false },
+          { path: skillPath, enabled: false },
+        ],
+      };
       yield* (yield* McpProviderSessions.McpProviderSessions).set({
         environmentId: EnvironmentId.make("environment-codex-user-tools"),
         threadId: ThreadId.make(`thread-${scenario}`),
@@ -3447,6 +3454,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             },
           ],
           disabledSkills: ["grill-me"],
+          ignoreExternal: true,
+          managedMcpNames: ["linear", "gmail", "unused"],
           fingerprint: "a",
         },
       });
@@ -3461,22 +3470,101 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             prompt: "unused",
           })
             .slice(0, 5)
-            .map((entry) =>
+            .flatMap((entry): Array<CodexReplay.CodexAppServerReplayEntry> =>
               entry.type === "expect_outbound" && entry.label === "thread/start"
-                ? {
-                    ...entry,
-                    frame: {
-                      id: 2,
-                      method: "thread/start",
-                      params: {
-                        config: {
-                          ...CodexAdapterV2.CODEX_THREAD_CONFIG,
-                          skills: { config: [{ name: "grill-me", enabled: false }] },
+                ? [
+                    {
+                      type: "expect_outbound",
+                      label: "config/read",
+                      frame: {
+                        id: 2,
+                        method: "config/read",
+                        params: { cwd: "/workspace", includeLayers: false },
+                      },
+                    },
+                    {
+                      type: "emit_inbound",
+                      label: "config/read",
+                      frame: { id: 2, result: { config: {}, origins: {} } },
+                    },
+                    {
+                      type: "expect_outbound",
+                      label: "skills/list",
+                      frame: {
+                        id: 3,
+                        method: "skills/list",
+                        params: { cwds: ["/workspace"], forceReload: true },
+                      },
+                    },
+                    {
+                      type: "emit_inbound",
+                      label: "skills/list",
+                      frame: {
+                        id: 3,
+                        result: {
+                          data: [
+                            {
+                              cwd: "/workspace",
+                              errors: [],
+                              skills: [
+                                {
+                                  name: "grill-me",
+                                  path: skillPath,
+                                  enabled: true,
+                                  scope: "repo",
+                                  description: "Fixture skill",
+                                },
+                              ],
+                            },
+                          ],
                         },
                       },
                     },
-                  }
-                : entry,
+                    {
+                      type: "expect_outbound",
+                      label: "config/read",
+                      frame: {
+                        id: 4,
+                        method: "config/read",
+                        params: { cwd: "/workspace", includeLayers: false },
+                      },
+                    },
+                    {
+                      type: "emit_inbound",
+                      label: "config/read",
+                      frame: {
+                        id: 4,
+                        result: {
+                          config: {
+                            mcp_servers: {
+                              linear: { command: "native-linear" },
+                              native_extra: { command: "native-extra" },
+                            },
+                          },
+                          origins: {},
+                        },
+                      },
+                    },
+                    {
+                      ...entry,
+                      frame: {
+                        id: 5,
+                        method: "thread/start",
+                        params: {
+                          config: {
+                            ...CodexAdapterV2.CODEX_THREAD_CONFIG,
+                            "mcp_servers.native_extra.enabled": false,
+                            skills: skillsConfig,
+                          },
+                        },
+                      },
+                    },
+                  ]
+                : [
+                    entry.type === "emit_inbound" && entry.label === "thread/start"
+                      ? withReplayRequestId(entry, 5)
+                      : entry,
+                  ],
             ),
         }),
         () => Effect.void,
@@ -3500,7 +3588,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         oauth: { client_id: "client-id", client_secret: "client-secret" },
       });
       assert.isUndefined(config.mcp_servers);
-      assert.deepEqual(config.skills, { config: [{ name: "grill-me", enabled: false }] });
+      assert.equal(config["mcp_servers.native_extra.enabled"], false);
+      assert.isUndefined(config["mcp_servers.linear.enabled"]);
+      assert.deepEqual(config.skills, skillsConfig);
     }).pipe(
       Effect.scoped,
       Effect.provide(

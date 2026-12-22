@@ -1632,6 +1632,15 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.toolsList,
       refreshTrigger: ({ environmentId }) => toolsListInputs(environmentId),
     }),
+    manageTools: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:manage-tools",
+      tag: WS_METHODS.toolsManage,
+    }),
+    managedSkill: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:managed-skill",
+      tag: WS_METHODS.toolsReadSkill,
+      staleTimeMs: 2_000,
+    }),
     providerAuthState: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:provider:auth-state",
       tag: WS_METHODS.providerAuthSubscribe,
