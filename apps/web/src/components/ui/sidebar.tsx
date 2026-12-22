@@ -821,36 +821,40 @@ function SidebarFooter({ className, ...props }: React.ComponentProps<"div">) {
 function SidebarContent({
   className,
   fixedHeader,
-  bottomScrollFade = true,
+  fixedFooter,
+  treeRef,
   ...props
 }: React.ComponentProps<"div"> & {
   fixedHeader?: React.ReactNode;
-  bottomScrollFade?: boolean;
+  fixedFooter?: React.ReactNode;
+  treeRef?: React.Ref<HTMLDivElement>;
 }) {
   return (
     <>
       {fixedHeader ? <div className="w-full shrink-0">{fixedHeader}</div> : null}
-      <ScrollArea
-        hideScrollbars
-        scrollFade
-        bottomScrollFade={bottomScrollFade}
-        scrollFadePadding={false}
-        // Rows provide keyboard access; exclude the viewport from tab order to flatten VoiceOver's WebKit
-        // interaction boundary.
-        viewportTabIndex={-1}
-        className="h-auto min-h-0 flex-1 [&>[data-slot=scroll-area-viewport]]:[--fade-size:0.75rem]"
-      >
-        <div
-          className={cn(
-            "flex w-full min-w-0 flex-col [overflow-anchor:none] group-data-[collapsible=icon]:overflow-hidden [&>[data-sidebar=group]+[data-sidebar=group]]:pt-0",
-            fixedHeader && "[&>[data-sidebar=group]:first-child]:pt-0",
-            className,
-          )}
-          data-sidebar="content"
-          data-slot="sidebar-content"
-          {...props}
-        />
-      </ScrollArea>
+      <div ref={treeRef} className="flex min-h-0 flex-1 flex-col">
+        <ScrollArea
+          hideScrollbars
+          scrollFade
+          scrollFadePadding={false}
+          // Rows provide keyboard access; exclude the viewport from tab order to flatten VoiceOver's WebKit
+          // interaction boundary.
+          viewportTabIndex={-1}
+          className="h-auto min-h-0 flex-1 [&>[data-slot=scroll-area-viewport]]:[--fade-size:0.75rem]"
+        >
+          <div
+            className={cn(
+              "flex w-full min-w-0 flex-col [overflow-anchor:none] group-data-[collapsible=icon]:overflow-hidden [&>[data-sidebar=group]+[data-sidebar=group]]:pt-0",
+              fixedHeader && "[&>[data-sidebar=group]:first-child]:pt-0",
+              className,
+            )}
+            data-sidebar="content"
+            data-slot="sidebar-content"
+            {...props}
+          />
+        </ScrollArea>
+        {fixedFooter ? <div className="w-full shrink-0">{fixedFooter}</div> : null}
+      </div>
     </>
   );
 }

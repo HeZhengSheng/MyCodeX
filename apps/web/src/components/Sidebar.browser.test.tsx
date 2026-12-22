@@ -943,15 +943,20 @@ describe("sidebar settled pagination", () => {
     const shelfHeader = screen.container.querySelector<HTMLElement>(
       '[data-testid="sidebar-settled-header"]',
     )!;
-    const viewport = shelfHeader.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
-    viewport.style.height = "220px";
-    viewport.style.maxHeight = "220px";
+    expect(shelfHeader.closest('[data-slot="scroll-area-viewport"]')).toBeNull();
+    const viewport = screen.container.querySelector<HTMLElement>(
+      '[data-slot="scroll-area-viewport"]',
+    )!;
+    viewport.style.height = "180px";
+    viewport.style.maxHeight = "180px";
     viewport.scrollTop = 0;
     expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight);
-    const headerRect = shelfHeader.getBoundingClientRect();
+    const beforeRect = shelfHeader.getBoundingClientRect();
     const viewportRect = viewport.getBoundingClientRect();
-    expect(headerRect.top).toBeGreaterThanOrEqual(viewportRect.top);
-    expect(headerRect.bottom).toBeLessThanOrEqual(viewportRect.bottom + 1);
-    expect(Math.abs(viewportRect.bottom - headerRect.bottom)).toBeLessThanOrEqual(2);
+    expect(beforeRect.top).toBeGreaterThanOrEqual(viewportRect.bottom - 1);
+    viewport.scrollTop = 180;
+    const afterRect = shelfHeader.getBoundingClientRect();
+    expect(afterRect.top).toBe(beforeRect.top);
+    expect(afterRect.bottom).toBe(beforeRect.bottom);
   });
 });
