@@ -19,7 +19,7 @@ function normalizePathSeparators(pathValue: string): string {
   return pathValue.replaceAll("\\", "/");
 }
 
-export function dedupeProviderSkillsByName(
+function dedupeProviderSkillsByName(
   skills: ReadonlyArray<ServerProviderSkill>,
 ): ServerProviderSkill[] {
   const seenNames = new Set<string>();
@@ -43,21 +43,23 @@ export function isProviderSkillUserInvocable(
   return skill.enabled && skill.userInvocable !== false;
 }
 
-export function getProviderSkillsForSlashMenu(
+export function getUserInvocableSkills(
   skills: ReadonlyArray<ServerProviderSkill>,
-  showSkillsInSlashMenu: boolean,
 ): ServerProviderSkill[] {
-  return showSkillsInSlashMenu
-    ? dedupeProviderSkillsByName(skills.filter(isProviderSkillUserInvocable))
-    : [];
+  return dedupeProviderSkillsByName(skills.filter(isProviderSkillUserInvocable));
 }
 
 export function getProviderSlashCommandsForSlashMenu(
   slashCommands: ReadonlyArray<ServerProviderSlashCommand>,
   visibleSkills: ReadonlyArray<ServerProviderSkill>,
 ): ServerProviderSlashCommand[] {
-  const skillNames = new Set(visibleSkills.map((skill) => skill.name.trim().toLowerCase()));
-  return slashCommands.filter((command) => !skillNames.has(command.name.trim().toLowerCase()));
+  const skillNames = new Set(
+    getUserInvocableSkills(visibleSkills).map((skill) => skill.name.trim().toLowerCase()),
+  );
+  return slashCommands.filter((command) => {
+    const name = command.name.trim().toLowerCase();
+    return !name.startsWith("skill:") && !skillNames.has(name);
+  });
 }
 
 export function resolveProviderSkillSourceKind(

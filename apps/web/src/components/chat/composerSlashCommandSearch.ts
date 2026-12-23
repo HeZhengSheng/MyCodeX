@@ -5,11 +5,10 @@ import {
 } from "@t3tools/shared/searchRanking";
 
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
-import { scoreProviderSkill } from "../../providerSkillSearch";
 
 type SlashSearchItem = Extract<
   ComposerCommandItem,
-  { type: "slash-command" | "provider-slash-command" | "skill" }
+  { type: "slash-command" | "provider-slash-command" }
 >;
 
 /** Provider commands, `/side`, `/btw` and `/clear` work only at the message start. */
@@ -22,27 +21,14 @@ export function slashCommandItemsForPromptPosition(
   }
   return items.filter(
     (item) =>
-      item.type === "skill" ||
-      (item.type === "slash-command" &&
-        item.command !== "side" &&
-        item.command !== "btw" &&
-        item.command !== "clear"),
+      item.type === "slash-command" &&
+      item.command !== "side" &&
+      item.command !== "btw" &&
+      item.command !== "clear",
   );
 }
 
 function scoreSlashCommandItem(item: SlashSearchItem, query: string): number | null {
-  if (item.type === "skill") {
-    if (query === "skill") {
-      return 0;
-    }
-    const skillQuery = query.startsWith("skill:") ? query.slice("skill:".length) : query;
-    const skillScore = skillQuery ? scoreProviderSkill(item.skill, skillQuery) : 0;
-    if (skillScore !== null) {
-      return skillScore;
-    }
-    return "skill".startsWith(query) ? Number.MAX_SAFE_INTEGER : null;
-  }
-
   const primaryValue =
     item.type === "slash-command" ? item.command.toLowerCase() : item.command.name.toLowerCase();
   const description = item.description.toLowerCase();
@@ -104,9 +90,7 @@ export function searchSlashCommandItems(
         tieBreaker:
           item.type === "slash-command"
             ? `0\u0000${item.command}`
-            : item.type === "provider-slash-command"
-              ? `1\u0000${item.command.name}\u0000${item.provider}`
-              : `2\u0000${item.skill.name}\u0000${item.provider}`,
+            : `1\u0000${item.command.name}\u0000${item.provider}`,
       },
       Number.POSITIVE_INFINITY,
     );

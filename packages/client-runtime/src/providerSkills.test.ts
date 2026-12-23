@@ -10,7 +10,8 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createProviderWorkspaceSnapshotRefreshAtomFamily,
-  getProviderSkillsForSlashMenu,
+  getUserInvocableSkills,
+  getProviderSlashCommandsForSlashMenu,
   hasCompleteProviderWorkspaceSnapshot,
   isProviderWorkspaceSnapshotScanning,
   isSkillReloadCommand,
@@ -41,7 +42,7 @@ const provider = {
   ],
 } satisfies ServerProvider;
 
-describe("getProviderSkillsForSlashMenu", () => {
+describe("getUserInvocableSkills", () => {
   it("shows one row when enabled skills share a name", () => {
     const skills = [
       {
@@ -61,7 +62,7 @@ describe("getProviderSkillsForSlashMenu", () => {
       },
     ];
 
-    expect(getProviderSkillsForSlashMenu(skills, true).map((skill) => skill.name)).toEqual([
+    expect(getUserInvocableSkills(skills).map((skill) => skill.name)).toEqual([
       "babysit-pr",
       "browser",
     ]);
@@ -82,8 +83,17 @@ describe("getProviderSkillsForSlashMenu", () => {
       enabledSkill,
     ];
 
-    expect(getProviderSkillsForSlashMenu(skills, true)).toEqual([enabledSkill]);
+    expect(getUserInvocableSkills(skills)).toEqual([enabledSkill]);
   });
+});
+
+it("keeps skills out of slash commands while retaining ordinary provider commands", () => {
+  const skills = [{ name: "pdf", path: "/pdf/SKILL.md", enabled: true }];
+  const commands = ["skill:other", "PDF", "compact", "reload-skills"].map((name) => ({ name }));
+  expect(
+    getProviderSlashCommandsForSlashMenu(commands, skills).map((command) => command.name),
+  ).toEqual(["compact", "reload-skills"]);
+  expect(getUserInvocableSkills(skills)).toEqual(skills);
 });
 
 describe("isSkillReloadCommand", () => {
