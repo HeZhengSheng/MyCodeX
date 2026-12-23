@@ -5,8 +5,10 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { SidebarProviderQuotas } from "./SidebarProviderQuotas";
 import type { SidebarProviderQuotaPresentations } from "./sidebarProviderQuotas.logic";
 
@@ -52,6 +54,8 @@ vi.mock("../ui/sidebar", async (importOriginal) => ({
     setOpenMobile: mocks.setOpenMobile,
   }),
 }));
+
+vi.mock("../../hooks/useNowMinute", () => ({ useNowMinute: () => "2026-12-08T08:00" }));
 
 const checkedAt = "2026-12-08T08:00:00.000Z";
 
@@ -143,6 +147,7 @@ describe("SidebarProviderQuotas", () => {
               kind: "session",
               label: "Gemini Models · 5-hour",
               usedPercent: 20,
+              resetsAt: "2026-12-08T11:12:00.000Z",
               windowDurationMins: 300,
             },
             {
@@ -150,6 +155,7 @@ describe("SidebarProviderQuotas", () => {
               kind: "weekly",
               label: "Gemini Models · Weekly",
               usedPercent: 35,
+              resetsAt: "2026-12-10T07:56:00.000Z",
               windowDurationMins: 10_080,
             },
           ],
@@ -195,16 +201,18 @@ describe("SidebarProviderQuotas", () => {
     ]);
 
     await using screen = await render(
-      <ul>
-        <SidebarProviderQuotas />
-      </ul>,
+      <SharedTooltipProvider>
+        <ul>
+          <SidebarProviderQuotas />
+        </ul>
+      </SharedTooltipProvider>,
     );
 
     const codexButton = screen.container.querySelector<HTMLButtonElement>(
       'button[aria-label="Codex · 5h 15% · Weekly 72%"]',
     );
     const antigravityButton = screen.container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Antigravity Gemini · 5h 80% · Weekly 65%"]',
+      'button[aria-label="Antigravity · 5h 80%(3h 12m) · Weekly 65%(1d 23h 56m)"]',
     );
     const claudeButton = screen.container.querySelector<HTMLButtonElement>(
       'button[aria-label="Claude · Weekly 5%"]',
@@ -221,6 +229,11 @@ describe("SidebarProviderQuotas", () => {
     expect(claudeButton?.querySelector(".text-error-foreground")).not.toBeNull();
     expect(cursorButton?.textContent).toBe("--");
     expect(screen.container.querySelectorAll("button")).toHaveLength(5);
+
+    await userEvent.hover(antigravityButton!);
+    await expect
+      .element(page.getByText("5h 80%(3h 12m) · Weekly 65%(1d 23h 56m)", { exact: true }))
+      .toBeVisible();
   });
 
   it("opens usage on click and closes mobile sidebar when mobile", async () => {

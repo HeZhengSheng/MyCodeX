@@ -18,8 +18,6 @@ import {
 const FIVE_HOUR_WINDOW_MINUTES = 5 * 60;
 const SEVEN_DAY_WINDOW_MINUTES = 7 * 24 * 60;
 
-const GENERIC_WINDOW_PREFIXES = new Set(["session", "weekly", "monthly", "5-hour", "quota"]);
-
 const PREFERRED_FIVE_HOUR_IDS: Partial<Record<ProviderDriverKind, readonly string[]>> = {
   [ProviderDriverKind.make("antigravity")]: ["gemini-5h"],
   [ProviderDriverKind.make("codex")]: ["primary"],
@@ -47,9 +45,9 @@ export interface SidebarProviderQuotaItem {
   readonly acpRegistryIconUrl: string | undefined;
   readonly showBadge: boolean;
   readonly fiveHourRemainingPercent: number | null;
-  readonly fiveHourScopeLabel: string | null;
+  readonly fiveHourResetsAt: string | undefined;
   readonly weeklyRemainingPercent: number | null;
-  readonly weeklyScopeLabel: string | null;
+  readonly weeklyResetsAt: string | undefined;
   readonly displayRemainingPercent: number | null;
   readonly tone: SidebarProviderQuotaTone;
 }
@@ -113,48 +111,21 @@ export function selectPrimaryWeeklyWindow(
   return selectPrimaryWindow(provider, isWeeklyWindow, PREFERRED_WEEKLY_IDS);
 }
 
-export function extractWindowScopeLabel(
-  driver: ProviderDriverKind,
-  displayName: string,
-  window: Pick<ServerProviderUsageWindow, "id" | "label">,
-): string | null {
-  if (driver === "antigravity") {
-    const id = window.id.toLowerCase();
-    // oxlint-disable-next-line mxcode/no-untranslated-copy -- model family brand name
-    if (id === "gemini-5h" || id === "gemini-weekly" || id.startsWith("gemini-")) return "Gemini";
-    // oxlint-disable-next-line mxcode/no-untranslated-copy -- model family brand name
-    if (id === "3p-5h" || id === "3p-weekly" || id.startsWith("3p-")) return "Claude/GPT";
-    const prefix = window.label.split("·")[0]?.trim() ?? "";
-    const cleaned = prefix.replace(/\s+models?$/i, "").trim();
-    if (
-      cleaned.length > 0 &&
-      cleaned.toLowerCase() !== "antigravity" &&
-      cleaned.toLowerCase() !== displayName.toLowerCase()
-    ) {
-      return cleaned;
-    }
-    return null;
-  }
+export function appendQuotaResetCountdown(
+  quota: string,
+  resetsAt: string | undefined,
+  now: number,
+): string {
+  if (resetsAt === undefined) return quota;
+  const resetTime = Date.parse(resetsAt);
+  if (!Number.isFinite(resetTime)) return quota;
 
-  if (window.label.includes("·")) {
-    const [left = "", right = ""] = window.label.split("·").map((part) => part.trim());
-    if (
-      GENERIC_WINDOW_PREFIXES.has(left.toLowerCase()) &&
-      right.length > 0 &&
-      !GENERIC_WINDOW_PREFIXES.has(right.toLowerCase()) &&
-      right.toLowerCase() !== displayName.toLowerCase()
-    ) {
-      return right;
-    }
-    if (
-      left.length > 0 &&
-      !GENERIC_WINDOW_PREFIXES.has(left.toLowerCase()) &&
-      left.toLowerCase() !== displayName.toLowerCase()
-    ) {
-      return left;
-    }
-  }
-  return null;
+  const totalMinutes = Math.max(0, Math.floor((resetTime - now) / 60_000));
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor(totalMinutes / 60) % 24;
+  const minutes = totalMinutes % 60;
+  const duration = days > 0 ? `${days}d ${hours}h ${minutes}m` : `${hours}h ${minutes}m`;
+  return `${quota}(${duration})`;
 }
 
 export function quotaTone(remaining: number | null): SidebarProviderQuotaTone {
@@ -210,13 +181,9 @@ export function collectSidebarProviderQuotaItems(
         acpRegistryIconUrl: entry.acpRegistryIconUrl,
         showBadge: shouldShowInstanceBadge(entry, configured),
         fiveHourRemainingPercent,
-        fiveHourScopeLabel: fiveHourWindow
-          ? extractWindowScopeLabel(entry.driverKind, entry.displayName, fiveHourWindow)
-          : null,
+        fiveHourResetsAt: fiveHourWindow?.resetsAt,
         weeklyRemainingPercent,
-        weeklyScopeLabel: weeklyWindow
-          ? extractWindowScopeLabel(entry.driverKind, entry.displayName, weeklyWindow)
-          : null,
+        weeklyResetsAt: weeklyWindow?.resetsAt,
         displayRemainingPercent,
         tone: quotaTone(displayRemainingPercent),
       });

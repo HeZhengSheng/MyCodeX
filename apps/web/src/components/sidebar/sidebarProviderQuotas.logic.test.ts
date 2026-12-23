@@ -9,7 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   collectSidebarProviderQuotaItems,
-  extractWindowScopeLabel,
+  appendQuotaResetCountdown,
   quotaTone,
   selectPrimaryFiveHourWindow,
   selectPrimaryWeeklyWindow,
@@ -158,44 +158,17 @@ describe("selectPrimaryFiveHourWindow and selectPrimaryWeeklyWindow", () => {
   });
 });
 
-describe("extractWindowScopeLabel", () => {
-  it("extracts concise scope labels for Antigravity, Claude, and OpenCode while omitting generic labels", () => {
-    expect(
-      extractWindowScopeLabel(ProviderDriverKind.make("antigravity"), "Antigravity", {
-        id: "gemini-weekly",
-        label: "Gemini Models · Weekly",
-      }),
-    ).toBe("Gemini");
-    expect(
-      extractWindowScopeLabel(ProviderDriverKind.make("antigravity"), "Antigravity", {
-        id: "3p-weekly",
-        label: "Claude and GPT models · Weekly",
-      }),
-    ).toBe("Claude/GPT");
-    expect(
-      extractWindowScopeLabel(ProviderDriverKind.make("claudeAgent"), "Claude", {
-        id: "seven_day_sonnet",
-        label: "Weekly · Sonnet",
-      }),
-    ).toBe("Sonnet");
-    expect(
-      extractWindowScopeLabel(ProviderDriverKind.make("codex"), "Codex", {
-        id: "primary",
-        label: "Session",
-      }),
-    ).toBeNull();
-    expect(
-      extractWindowScopeLabel(ProviderDriverKind.make("codex"), "Codex", {
-        id: "secondary",
-        label: "Weekly",
-      }),
-    ).toBeNull();
-    expect(
-      extractWindowScopeLabel(ProviderDriverKind.make("opencode"), "OpenCode", {
-        id: "go_weekly",
-        label: "Go · Weekly",
-      }),
-    ).toBe("Go");
+describe("appendQuotaResetCountdown", () => {
+  const now = Date.parse("2026-12-08T08:00:00.000Z");
+
+  it.each([
+    ["2026-12-09T07:56:00.000Z", "Weekly 20%(23h 56m)"],
+    ["2026-12-10T07:56:00.000Z", "Weekly 20%(1d 23h 56m)"],
+    ["2026-12-08T07:59:00.000Z", "Weekly 20%(0h 0m)"],
+    [undefined, "Weekly 20%"],
+    ["invalid", "Weekly 20%"],
+  ])("formats the countdown for %s", (resetsAt, expected) => {
+    expect(appendQuotaResetCountdown("Weekly 20%", resetsAt, now)).toBe(expected);
   });
 });
 
@@ -315,9 +288,7 @@ describe("collectSidebarProviderQuotaItems", () => {
         displayName: "Codex Personal",
         showBadge: true,
         fiveHourRemainingPercent: 15,
-        fiveHourScopeLabel: null,
         weeklyRemainingPercent: 70,
-        weeklyScopeLabel: null,
         displayRemainingPercent: 15,
         tone: "warning",
         environmentLabel: null,
@@ -327,9 +298,7 @@ describe("collectSidebarProviderQuotaItems", () => {
         displayName: "Codex Work",
         showBadge: true,
         fiveHourRemainingPercent: null,
-        fiveHourScopeLabel: null,
         weeklyRemainingPercent: 5,
-        weeklyScopeLabel: null,
         displayRemainingPercent: 5,
         tone: "error",
         environmentLabel: null,
@@ -339,9 +308,7 @@ describe("collectSidebarProviderQuotaItems", () => {
         displayName: "Antigravity",
         showBadge: false,
         fiveHourRemainingPercent: 80,
-        fiveHourScopeLabel: "Gemini",
         weeklyRemainingPercent: 65,
-        weeklyScopeLabel: "Gemini",
         displayRemainingPercent: 80,
         tone: null,
         environmentLabel: null,

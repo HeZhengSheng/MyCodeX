@@ -5,6 +5,7 @@ import { environmentIdsKey, refreshUsageLimits } from "@t3tools/client-runtime/s
 import { useGT } from "gt-react";
 import { memo, useEffect, useEffectEvent, useRef, useState, type WheelEvent } from "react";
 
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { cn } from "../../lib/utils";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { environmentPresentations } from "../../state/presentation";
@@ -15,6 +16,7 @@ import { RefreshIcon } from "../ui/refresh-icon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenuItem, useSidebarMobile } from "../ui/sidebar";
 import {
+  appendQuotaResetCountdown,
   collectSidebarProviderQuotaItems,
   type SidebarProviderQuotaItem,
   type SidebarProviderQuotaTone,
@@ -40,6 +42,7 @@ function handleStripWheel(event: WheelEvent<HTMLDivElement>) {
 
 export const SidebarProviderQuotas = memo(function SidebarProviderQuotas() {
   const gt = useGT();
+  const now = Date.parse(`${useNowMinute()}:00.000Z`);
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
@@ -107,43 +110,26 @@ export const SidebarProviderQuotas = memo(function SidebarProviderQuotas() {
   };
 
   const formatTooltip = (item: SidebarProviderQuotaItem): string => {
-    const sharedScope =
-      item.fiveHourRemainingPercent !== null && item.weeklyRemainingPercent !== null
-        ? item.fiveHourScopeLabel !== null && item.fiveHourScopeLabel === item.weeklyScopeLabel
-          ? item.fiveHourScopeLabel
-          : null
-        : (item.fiveHourScopeLabel ?? item.weeklyScopeLabel);
-    const providerLabel = sharedScope ? `${item.displayName} ${sharedScope}` : item.displayName;
-    const includeScope = sharedScope === null;
-
     const parts: string[] = [];
     if (item.fiveHourRemainingPercent !== null) {
       parts.push(
-        includeScope && item.fiveHourScopeLabel !== null
-          ? gt("{scope} 5h {remaining}%", {
-              scope: item.fiveHourScopeLabel,
-              remaining: item.fiveHourRemainingPercent,
-            })
-          : gt("5h {remaining}%", { remaining: item.fiveHourRemainingPercent }),
+        appendQuotaResetCountdown(
+          gt("5h {remaining}%", { remaining: item.fiveHourRemainingPercent }),
+          item.fiveHourResetsAt,
+          now,
+        ),
       );
     }
     if (item.weeklyRemainingPercent !== null) {
       parts.push(
-        includeScope && item.weeklyScopeLabel !== null
-          ? gt("{scope} Weekly {remaining}%", {
-              scope: item.weeklyScopeLabel,
-              remaining: item.weeklyRemainingPercent,
-            })
-          : gt("Weekly {remaining}%", { remaining: item.weeklyRemainingPercent }),
+        appendQuotaResetCountdown(
+          gt("Weekly {remaining}%", { remaining: item.weeklyRemainingPercent }),
+          item.weeklyResetsAt,
+          now,
+        ),
       );
     }
-
-    const summary =
-      parts.length > 0
-        ? `${providerLabel} · ${parts.join(" · ")}`
-        : gt("{provider} · No 5h or weekly usage", { provider: item.displayName });
-
-    return item.environmentLabel !== null ? `${summary} · ${item.environmentLabel}` : summary;
+    return parts.length > 0 ? parts.join(" · ") : gt("No 5h or weekly usage");
   };
 
   const refreshLabel = gt("Refresh limits");
@@ -156,6 +142,9 @@ export const SidebarProviderQuotas = memo(function SidebarProviderQuotas() {
       >
         {items.map((item) => {
           const label = formatTooltip(item);
+          const accessibleLabel = [item.displayName, label, item.environmentLabel]
+            .filter(Boolean)
+            .join(" · ");
           return (
             <SharedTooltipTrigger
               key={item.key}
@@ -163,7 +152,7 @@ export const SidebarProviderQuotas = memo(function SidebarProviderQuotas() {
               render={
                 <button
                   type="button"
-                  aria-label={label}
+                  aria-label={accessibleLabel}
                   className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 outline-hidden ring-ring transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset active:bg-sidebar-row-active"
                   onClick={handleOpenUsage}
                 >
