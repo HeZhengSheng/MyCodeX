@@ -1,7 +1,10 @@
 import type { AgentToolsManageInput, AgentToolsManageResult } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
+import { FolderUpIcon } from "lucide-react";
 import { useRef, useState } from "react";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   Dialog,
   DialogDescription,
@@ -35,25 +38,44 @@ export function ImportManagedSkillButton({
   imported,
   error,
   disabled,
+  compact = false,
 }: {
   manage: ManageAgentTools;
   imported: (name: string) => void;
   error: (message: string) => void;
   disabled: boolean;
+  compact?: boolean;
 }) {
   const gt = useGT();
   const input = useRef<HTMLInputElement>(null);
   const [reading, setReading] = useState(false);
   return (
     <>
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={disabled || reading}
-        onClick={() => input.current?.click()}
-      >
-        <T>Import skill folder</T>
-      </Button>
+      {compact ? (
+        <SharedTooltipTrigger
+          label={<T>Import skill folder</T>}
+          render={
+            <Button
+              size="icon-sm"
+              variant="outline"
+              aria-label={gt("Import skill folder")}
+              disabled={disabled || reading}
+              onClick={() => input.current?.click()}
+            >
+              <FolderUpIcon />
+            </Button>
+          }
+        />
+      ) : (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={disabled || reading}
+          onClick={() => input.current?.click()}
+        >
+          <T>Import skill folder</T>
+        </Button>
+      )}
       <input
         ref={input}
         type="file"
@@ -70,32 +92,32 @@ export function ImportManagedSkillButton({
           );
           event.currentTarget.value = "";
           if (files.length === 0) return;
+          if (
+            files.length > 100 ||
+            files.some((file) => file.size > 750_000) ||
+            files.reduce((total, file) => total + file.size, 0) > 4_000_000
+          ) {
+            error(gt("This skill folder is too large to import."));
+            return;
+          }
           setReading(true);
+          let encoded: Array<{ path: string; text: string; encoding: "base64" }> | null = null;
           try {
-            if (
-              files.length > 100 ||
-              files.some((file) => file.size > 750_000) ||
-              files.reduce((total, file) => total + file.size, 0) > 4_000_000
-            ) {
-              error(gt("This skill folder is too large to import."));
-              return;
-            }
-            const result = await manage({
-              operation: "create",
-              files: await Promise.all(
-                files.map(async (file) => ({
-                  path: file.webkitRelativePath.split("/").slice(1).join("/"),
-                  text: await readEncodedSkillFile(file),
-                  encoding: "base64" as const,
-                })),
-              ),
-            });
-            if (result?.skillName) imported(result.skillName);
+            encoded = await Promise.all(
+              files.map(async (file) => ({
+                path: file.webkitRelativePath.split("/").slice(1).join("/"),
+                text: await readEncodedSkillFile(file),
+                encoding: "base64" as const,
+              })),
+            );
           } catch {
             error(gt("This skill folder could not be read."));
-          } finally {
             setReading(false);
+            return;
           }
+          const result = await manage({ operation: "create", files: encoded });
+          setReading(false);
+          if (result?.skillName) imported(result.skillName);
         }}
       />
     </>
@@ -123,9 +145,16 @@ export function ManagedSkillEditor({
   return (
     <section className="space-y-3 border-t pt-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold">
-          <T>Skill files</T>
-        </h3>
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="text-sm font-semibold">
+            <T>Skill files</T>
+          </h3>
+          {saved !== draft && (
+            <Badge variant="warning" size="sm">
+              <T>Unsaved changes</T>
+            </Badge>
+          )}
+        </div>
         <Button
           size="xs"
           disabled={!writable || busy || saved === draft}
