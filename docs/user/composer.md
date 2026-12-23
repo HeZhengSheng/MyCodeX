@@ -123,9 +123,8 @@ If you stop the agent or the server restarts, queued messages pause in order. Cl
 
 ## Commands and skills
 
-Type `/` for commands or `$` for skills from the selected environment and provider.
+Type `/` on any line to search skills from the selected environment and provider. Choose a skill to insert it into the prompt.
 
-- Provider commands must start the message; MX Code commands (like `/model`) and `$` skills work on any line.
 - `/compact` reduces context usage when supported by the provider.
 - `/clear` starts a fresh provider session in the same thread (earlier messages and diffs stay visible above a **New session** divider).
 - After adding or changing skills, plugins, or MCP servers, run **Restart agent session** from the command palette so your next message picks up the new config.

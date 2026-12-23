@@ -1457,7 +1457,7 @@ it("the alternate steer shortcut sends the first queued message from an empty co
   });
 });
 
-it("picking /clear while editing a queued message does not arm a fresh session", async () => {
+it("submitting /clear while editing a queued message saves it without arming a fresh session", async () => {
   const name = "clear-queued-edit";
   const history = threadWithHistory(name, 2);
   const thread = {
@@ -1486,12 +1486,23 @@ it("picking /clear while editing a queued message does not arm a fresh session",
   const editor = page.getByTestId("composer-editor");
   await userEvent.click(editor);
   await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
-  await insertText("/");
-  await expect.element(page.getByRole("option", { name: /^\/model/ })).toBeVisible();
-
-  // The queued edit owns the composer, as on mobile, so /clear must not arm the next send.
+  await insertText("/clear");
+  await expect
+    .element(page.getByText(/Searching workspace skills\.\.\.|No skills found\./).first())
+    .toBeVisible();
   expect(page.getByRole("option", { name: /^\/clear/ }).query()).toBeNull();
-  await expect.element(page.getByText("Editing in the composer")).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+
+  // The queued edit owns the composer, so /clear saves as text instead of arming a fresh session.
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({
+        type: "queued-run.edit",
+        runId: thread.runs[1]!.id,
+        text: "/clear",
+      }),
+    ),
+  );
   await expect
     .element(page.getByText("Your next message starts a fresh session"))
     .not.toBeInTheDocument();

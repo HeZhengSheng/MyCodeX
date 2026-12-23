@@ -1,8 +1,6 @@
 import { parseMarkdownFileLink } from "./markdownLinks.ts";
 
-export type ComposerTriggerKind = "path" | "slash-command" | "skill";
-export type ComposerSlashCommand = "model" | "plan" | "default";
-
+export type ComposerTriggerKind = "path" | "skill";
 export interface ComposerTrigger {
   kind: ComposerTriggerKind;
   query: string;
@@ -71,7 +69,7 @@ function isWhitespace(char: string): boolean {
 }
 
 /** A second slash or backslash makes the whole word a path, even when the caret precedes it. */
-export function isPathWord(
+function isPathWord(
   text: string,
   wordStart: number,
   cursor: number,
@@ -82,15 +80,6 @@ export function isPathWord(
     wordEnd += 1;
   }
   return /[/\\]/.test(text.slice(wordStart + 1, wordEnd));
-}
-
-/**
- * `$5`, `€9.99` and `$10k` are money, not skills. Matches the amounts the inline skill
- * token regexes already refuse to render as skills, plus the punctuation prose puts after
- * one (`$10k.`, `($5)`).
- */
-export function isCurrencyAmountQuery(query: string): boolean {
-  return /^\.?[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?[.,;:!?)]*$/.test(query);
 }
 
 export function detectComposerTrigger(
@@ -110,18 +99,8 @@ export function detectComposerTrigger(
   if (token.startsWith("/")) {
     if (isPathWord(text, tokenStart, cursor, wsCheck)) return null;
     return {
-      kind: "slash-command",
-      query: token.slice(1),
-      rangeStart: tokenStart,
-      rangeEnd: cursor,
-    };
-  }
-  const skillPrefix = /^\p{Sc}/u.exec(token);
-  if (skillPrefix) {
-    if (isCurrencyAmountQuery(token.slice(skillPrefix[0].length))) return null;
-    return {
       kind: "skill",
-      query: token.slice(skillPrefix[0].length),
+      query: token.slice(1),
       rangeStart: tokenStart,
       rangeEnd: cursor,
     };

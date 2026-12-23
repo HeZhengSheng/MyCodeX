@@ -25,7 +25,6 @@ import {
   isPathSuggestionCurrent,
   replaceTextRange,
 } from "./composer-logic";
-import { slashCommandItemsForPromptPosition } from "./components/chat/composerSlashCommandSearch";
 import { carryDisplacedCustomAnswerIntoPrompt } from "./pendingUserInput";
 import { formatTerminalContextReference } from "./lib/terminalContext";
 
@@ -272,8 +271,8 @@ describe("detectComposerTrigger", () => {
   it.each(["\u3000", "\u00a0"])("detects completion after Unicode space %j", (space) => {
     for (const [token, kind, query] of [
       ["@src", "path", "src"],
-      ["$review", "skill", "review"],
-      ["/model", "slash-command", "model"],
+      ["/review", "skill", "review"],
+      ["/", "skill", ""],
     ]) {
       const prefix = `日本語${space}`;
       const text = `${prefix}${token}`;
@@ -294,20 +293,26 @@ describe("detectComposerTrigger", () => {
     expect(detectComposerTrigger(text, cursor)).toBeNull();
   });
 
-  it.each(["Use ", "Use\t", "Use\n  "])("detects inline slash commands after %j", (prefix) => {
+  it.each(["Use ", "Use\t", "Use\n  "])("detects inline skill searches after %j", (prefix) => {
     const text = `${prefix}/model later`;
     const cursor = `${prefix}/model`.length;
     expect(detectComposerTrigger(text, cursor)).toEqual({
-      kind: "slash-command",
+      kind: "skill",
       query: "model",
       rangeStart: prefix.length,
       rangeEnd: cursor,
     });
   });
 
-  it.each(["Use/review", "https://example.com/review", "Use /review "])(
-    "does not trigger for %j",
-    (text) => expect(detectComposerTrigger(text, text.length)).toBeNull(),
+  it.each([
+    "$",
+    "$review",
+    "Use $review",
+    "Use/review",
+    "https://example.com/review",
+    "Use /review ",
+  ])("does not trigger for %j", (text) =>
+    expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 
   it("does not keep a subcommand trigger active after /model arguments", () => {
@@ -589,7 +594,7 @@ describe("literal editor answer cursor state", () => {
         trigger: null,
       });
     }
-    expect(composerStateAtPromptEnd("Use $my").trigger?.kind).toBe("skill");
+    expect(composerStateAtPromptEnd("Use /my").trigger?.kind).toBe("skill");
   });
 });
 
@@ -599,20 +604,5 @@ describe("extendReplacementRangeForTrailingSpace", () => {
     expect(extendReplacementRangeForTrailingSpace("@firest", 3, "@file ")).toBe(3);
     expect(extendReplacementRangeForTrailingSpace("@fi rest", 3, "@file")).toBe(3);
     expect(extendReplacementRangeForTrailingSpace("@fi", 3, "@file ")).toBe(3);
-  });
-});
-
-describe("side chat slash commands", () => {
-  it("are not offered after the start of a message", () => {
-    const items = (["side", "btw", "clear", "model"] as const).map((command) => ({
-      id: `slash:${command}`,
-      type: "slash-command" as const,
-      command,
-      label: `/${command}`,
-      description: "",
-    }));
-    expect(slashCommandItemsForPromptPosition(items, false).map((item) => item.id)).toEqual([
-      "slash:model",
-    ]);
   });
 });

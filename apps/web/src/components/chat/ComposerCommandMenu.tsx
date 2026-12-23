@@ -11,7 +11,6 @@ import {
   type ProviderInstanceId,
   type ScopedThreadRef,
   type ServerProviderSkill,
-  type ServerProviderSlashCommand,
 } from "@t3tools/contracts";
 import {
   BlocksIcon,
@@ -25,7 +24,7 @@ import {
 import { msg, useGT, useMessages } from "gt-react";
 import { memo, useLayoutEffect, useRef, useState } from "react";
 
-import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../composer-logic";
+import type { ComposerTriggerKind } from "../../composer-logic";
 import { Badge } from "../ui/badge";
 import { Command, CommandGroup, CommandGroupLabel, CommandItem, CommandList } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -56,21 +55,6 @@ export type ComposerCommandItem =
       id: string;
       type: "mcp";
       name: string;
-      label: string;
-      description: string;
-    }
-  | {
-      id: string;
-      type: "slash-command";
-      command: ComposerSlashCommand;
-      label: string;
-      description: string;
-    }
-  | {
-      id: string;
-      type: "provider-slash-command";
-      provider: ProviderDriverKind;
-      command: ServerProviderSlashCommand;
       label: string;
       description: string;
     }
@@ -212,10 +196,8 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                   : gt("Loading...")
                 : (props.emptyStateText ??
                   (props.triggerKind === "skill"
-                    ? gt("No skills found. Try / to browse provider commands.")
-                    : props.triggerKind === "path"
-                      ? gt("No matches found.")
-                      : gt("No matching command.")))}
+                    ? gt("No skills found.")
+                    : gt("No matches found.")))}
             </p>
           </div>
         )}
@@ -327,7 +309,6 @@ export function composerSuggestionOptionId(listId: string, itemId: string): stri
 
 const LISTBOX_LABEL_BY_TRIGGER: Record<ComposerTriggerKind, string> = {
   path: msg("Search results"),
-  "slash-command": msg("Commands"),
   skill: msg("Skills"),
 };
 

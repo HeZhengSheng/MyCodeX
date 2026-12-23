@@ -7,8 +7,8 @@ import { ComposerCommandMenu, type ComposerCommandItem } from "./ComposerCommand
 const LONG = "A description long enough to be cut off in a narrow menu row";
 const items: ComposerCommandItem[] = Array.from({ length: 30 }, (_, index) => ({
   id: `command:${index}`,
-  type: "slash-command",
-  command: "model",
+  type: "mcp",
+  name: "example",
   label: `/command-${index}`,
   description: `${LONG} ${index}`,
 }));
@@ -21,7 +21,7 @@ function Menu(props: { activeItemId: string }) {
         items={items}
         resolvedTheme="light"
         isLoading={false}
-        triggerKind="slash-command"
+        triggerKind="path"
         activeItemId={props.activeItemId}
         onHighlightedItemChange={() => {}}
         onSelect={() => {}}

@@ -29,8 +29,8 @@ describe("detectComposerTrigger", () => {
   it.each(["\u3000", "\u00a0"])("detects completion after Unicode space %j", (space) => {
     for (const [token, kind, query] of [
       ["@src", "path", "src"],
-      ["$review", "skill", "review"],
-      ["/model", "slash-command", "model"],
+      ["/review", "skill", "review"],
+      ["/model", "skill", "model"],
     ]) {
       const prefix = `日本語${space}`;
       const text = `${prefix}${token}`;
@@ -56,9 +56,9 @@ describe("detectComposerTrigger", () => {
   it.each([
     ["/model", 0],
     ["Question\n/MODEL", 9],
-  ])("offers typed %j as a slash command", (text, rangeStart) => {
+  ])("offers typed %j as a skill query", (text, rangeStart) => {
     expect(detectComposerTrigger(text, text.length)).toEqual({
-      kind: "slash-command",
+      kind: "skill",
       query: text.slice(rangeStart + 1),
       rangeStart,
       rangeEnd: text.length,
@@ -71,7 +71,7 @@ describe("detectComposerTrigger", () => {
 
   it.each(["Use /", "Use /review"])("detects the inline slash token in %j", (text) => {
     expect(detectComposerTrigger(text, text.length)).toEqual({
-      kind: "slash-command",
+      kind: "skill",
       query: text.slice(5),
       rangeStart: 4,
       rangeEnd: text.length,
@@ -112,7 +112,7 @@ describe("detectComposerTrigger", () => {
 
   it.each([
     ["@src/(#1", "path", "src/(#1"],
-    ["$review(#1", "skill", "review(#1"],
+    ["/review(#1", "skill", "review(#1"],
   ])("keeps explicit completion for %j", (token, kind, query) => {
     const text = `Use ${token}`;
     expect(detectComposerTrigger(text, text.length)).toEqual({
@@ -123,17 +123,9 @@ describe("detectComposerTrigger", () => {
     });
   });
 
-  it.each(["$", "€", "𑿝"])("detects %s skill prefixes and their source range", (prefix) => {
-    const text = `Use ${prefix}review`;
-    expect(detectComposerTrigger(text, text.length)).toEqual({
-      kind: "skill",
-      query: "review",
-      rangeStart: 4,
-      rangeEnd: text.length,
-    });
-  });
-
   it.each([
+    "$",
+    "Use $review",
     "budget $9.99",
     "only $.99",
     "about €20",
@@ -141,11 +133,11 @@ describe("detectComposerTrigger", () => {
     "$1,000",
     "£2e6",
     "raise $10k.",
-  ])("does not open the skill menu for the amount in %j", (text) =>
+  ])("does not open the skill menu for currency text in %j", (text) =>
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 
-  it.each(["$", "$1password", "$2fa"])("still detects the skill prefix %j", (text) => {
+  it.each(["/", "/1password", "/2fa"])("still detects the skill prefix %j", (text) => {
     expect(detectComposerTrigger(text, text.length)).toMatchObject({
       kind: "skill",
       query: text.slice(1),

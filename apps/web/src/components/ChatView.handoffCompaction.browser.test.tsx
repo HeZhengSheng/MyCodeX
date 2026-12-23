@@ -167,14 +167,18 @@ it("drops the compact offer on a cold Claude thread while /clear is armed", asyn
   await expect.element(compactAndSend).toBeVisible();
 });
 
-it("/compact stays in the slash menu while a turn runs, since a typed command queues", async () => {
+it("typing /compact while a turn runs queues it instead of offering a slash menu command", async () => {
   const history = threadWithHistory("compact-mid-turn", 2, {
     instanceId: CLAUDE,
     model: "claude-opus-4-6",
   });
-  using _environment = installFakeEnvironment([history], { providers: [CLAUDE_PROVIDER] });
+  using _environment = installFakeEnvironment([history], {
+    acceptCommands: true,
+    providers: [CLAUDE_PROVIDER],
+  });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
+    followUpBehavior: "queue",
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const router = getRouter(
@@ -183,13 +187,20 @@ it("/compact stays in the slash menu while a turn runs, since a typed command qu
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
   await expect.element(page.getByText(`Answer 1 for ${history.id}.`)).toBeVisible();
-  const compact = page.getByRole("option", { name: /^\/compact/ });
-
-  await userEvent.type(page.getByTestId("composer-editor"), "/compact");
-  await expect.element(compact).toBeVisible();
 
   const running = { ...history.runs[1]!, status: "running" as const, completedAt: null };
   await act(() => emitThreadEvent(history.id, { type: "run.updated", payload: running }));
-  await expect.element(page.getByRole("button", { name: "Steer message" })).toBeVisible();
-  await expect.element(compact).toBeVisible();
+  await userEvent.type(page.getByTestId("composer-editor"), "/compact");
+  await expect.element(page.getByRole("button", { name: "Queue message" })).toBeVisible();
+  await expect
+    .element(page.getByText(/Searching workspace skills\.\.\.|No skills found\./).first())
+    .toBeVisible();
+  expect(page.getByRole("option", { name: /^\/compact/ }).query()).toBeNull();
+  await userEvent.keyboard("{Enter}");
+
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "message.dispatch", text: "/compact" }),
+    ),
+  );
 });
