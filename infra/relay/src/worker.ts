@@ -333,7 +333,8 @@ export const layer = Api.make(
       Layer.provide(layerRuntime),
     );
 
-    yield* Cloudflare.Workers.cron("*/5 * * * *", () =>
+    // Run once daily (20:00 UTC / 04:00 CST) so serverless Postgres (e.g. Neon) can auto-suspend between sweeps.
+    yield* Cloudflare.Workers.cron("0 20 * * *", () =>
       Effect.all(
         [
           DpopProofs.DpopProofReplay.pipe(
