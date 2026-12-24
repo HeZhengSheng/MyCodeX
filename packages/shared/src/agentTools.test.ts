@@ -66,6 +66,7 @@ describe("project tools overrides", () => {
 
   it("merges servers per name so environment servers still reach the project", () => {
     const projectSupabase: McpServerConfig = {
+      description: "Project database",
       enabled: true,
       transport: { ...supabase.transport, args: ["--project-ref", "project-db"] } as never,
     };

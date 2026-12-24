@@ -45,6 +45,7 @@ export function McpServerDialog({
   const gt = useGT();
   const id = useId();
   const [name, setName] = useState(initial?.name ?? "");
+  const [description, setDescription] = useState(initial?.config.description ?? "");
   const [enabled, setEnabled] = useState(initial?.config.enabled ?? true);
   const [transport, setTransport] = useState<McpServerTransport>(
     initial?.config.transport ?? stdio,
@@ -64,6 +65,7 @@ export function McpServerDialog({
 
   function selectImport(entry: McpEditorEntry) {
     setName(entry.name);
+    setDescription(entry.config.description ?? "");
     setEnabled(entry.config.enabled);
     setTransport(entry.config.transport);
     setFieldIds(
@@ -166,7 +168,14 @@ export function McpServerDialog({
     }
     setSaving(true);
     setError("");
-    const saved = await onSave({ name: validName.value, config: { enabled, transport: next } });
+    const saved = await onSave({
+      name: validName.value,
+      config: {
+        enabled,
+        transport: next,
+        ...(description.trim() ? { description: description.trim() } : {}),
+      },
+    });
     setSaving(false);
     if (saved) onClose();
     else setError(gt("Changes could not be saved."));
@@ -247,6 +256,14 @@ export function McpServerDialog({
               value={name}
               disabled={inherited || saving}
               onChange={(event) => setName(event.target.value)}
+            />
+          </label>
+          <label className="block space-y-1 text-sm">
+            <T>Description</T>
+            <Input
+              value={description}
+              disabled={saving}
+              onChange={(event) => setDescription(event.target.value)}
             />
           </label>
           <label className="flex items-center justify-between text-sm">

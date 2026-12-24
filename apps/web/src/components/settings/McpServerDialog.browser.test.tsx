@@ -17,7 +17,11 @@ it("imports MCP JSON into the form and marks authorization headers as secrets", 
     page.getByLabelText("MCP configuration JSON"),
     JSON.stringify({
       mcpServers: {
-        notes: { url: "https://example.test/mcp", headers: { Authorization: "test-value" } },
+        notes: {
+          description: "Read notes",
+          url: "https://example.test/mcp",
+          headers: { Authorization: "test-value" },
+        },
       },
     }),
   );
@@ -28,6 +32,7 @@ it("imports MCP JSON into the form and marks authorization headers as secrets", 
     name: "notes",
     config: {
       enabled: true,
+      description: "Read notes",
       transport: {
         type: "http",
         url: "https://example.test/mcp",

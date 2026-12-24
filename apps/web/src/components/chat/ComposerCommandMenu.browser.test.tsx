@@ -8,6 +8,7 @@ const LONG = "A description long enough to be cut off in a narrow menu row";
 const items: ComposerCommandItem[] = Array.from({ length: 30 }, (_, index) => ({
   id: `command:${index}`,
   type: "mcp",
+  status: index % 2 ? "Not enabled" : "Enabled",
   name: "example",
   label: `/command-${index}`,
   description: `${LONG} ${index}`,
@@ -73,4 +74,19 @@ it("keeps the tooltip open when highlighting scrolls a row into view", async () 
   await screen.rerender(<Menu activeItemId="command:25" />);
   await vi.waitFor(() => expect(onScroll).toHaveBeenCalled());
   expect(tooltipText()).toBe(`${LONG} 25`);
+});
+
+it("keeps MCP status at the right edge and truncates only long descriptions", async () => {
+  await using screen = await render(<Menu activeItemId="command:0" />);
+  const rows = viewport().querySelectorAll("[data-composer-item-id]");
+  const status = (i: number) => rows[i]!.querySelector("span")!.lastElementChild!;
+  expect(status(0).textContent).toBe("Enabled");
+  expect(status(1).textContent).toBe("Not enabled");
+  expect(status(0).getBoundingClientRect().right).toBe(status(1).getBoundingClientRect().right);
+  expect(rows[0]!.textContent).toContain("/command-0：");
+  await vi.waitFor(() => expect(tooltipText()).toBe(LONG + " 0"));
+  await screen.rerender(
+    <Menu activeItemId="command:0" items={[{ ...items[0]!, description: "Short" }]} />,
+  );
+  await vi.waitFor(() => expect(tooltipText()).toBeNull());
 });

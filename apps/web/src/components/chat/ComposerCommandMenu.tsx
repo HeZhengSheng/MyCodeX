@@ -55,6 +55,7 @@ export type ComposerCommandItem =
   | {
       id: string;
       type: "mcp";
+      status: string;
       name: string;
       label: string;
       description: string;
@@ -260,9 +261,12 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   useLayoutEffect(() => {
     const description = descriptionRef.current;
     setDescriptionTruncated(
-      props.isActive && !!description && description.scrollWidth > description.clientWidth,
+      props.isActive &&
+        Boolean(props.item.description) &&
+        !!description &&
+        description.scrollWidth > description.clientWidth,
     );
-  }, [props.isActive]);
+  }, [props.isActive, props.item.description]);
 
   return (
     <CommandItem
@@ -312,6 +316,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
       <span className="flex min-w-0 flex-1 items-center gap-2">
         <span className="min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium">
           {props.item.label}
+          {props.item.type === "mcp" ? "：" : null}
         </span>
         <Tooltip open={descriptionTruncated && !props.descriptionDismissed}>
           <TooltipTrigger
@@ -327,6 +332,11 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           </TooltipTrigger>
           <TooltipPopup>{props.item.description}</TooltipPopup>
         </Tooltip>
+        {props.item.type === "mcp" ? (
+          <span className="shrink-0 text-right text-xs text-secondary-label">
+            {props.item.status}
+          </span>
+        ) : null}
         {skillSourceKind ? (
           <SkillSourceBadge
             kind={skillSourceKind}

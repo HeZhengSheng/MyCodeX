@@ -8,7 +8,7 @@ import type { DraftId } from "../../composerDraftStore";
 import { searchProviderSkills } from "../../providerSkillSearch";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { useBotDirectory } from "../bots/botMentions";
-import { matchChatMentions } from "./matchChatMentions";
+import { matchChatMentions, type McpMentionCandidate } from "./matchChatMentions";
 import {
   searchSlashCommandItems,
   slashCommandItemsForPromptPosition,
@@ -30,7 +30,7 @@ export function useComposerMenuItems({
   questionAttachmentTarget,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
-  readonly mcpServers?: readonly { name: string; enabled: boolean }[];
+  readonly mcpServers?: readonly McpMentionCandidate[];
   readonly toolsAvailable?: boolean;
   readonly environmentId: EnvironmentId;
   readonly sideChatAvailable: boolean;
@@ -63,14 +63,13 @@ export function useComposerMenuItems({
           label: `@${bot.name}`,
           description: bot.paused ? gt("已暂停") : gt("Bot"),
         })),
-        ...matches.servers.map(({ name, enabled }) => ({
+        ...matches.servers.map(({ name, enabled, description }) => ({
           id: `mcp:${name}`,
           type: "mcp" as const,
           name,
-          label: `@mcp:${name}`,
-          description: enabled
-            ? gt("MCP server enabled")
-            : gt("Enable this MCP server when sending"),
+          label: name,
+          description: description?.trim() || gt("No description"),
+          status: enabled ? gt("Enabled") : gt("Not enabled"),
         })),
       ];
     }

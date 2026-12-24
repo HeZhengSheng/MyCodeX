@@ -359,7 +359,7 @@ function EnvironmentTools({
                     entry === null
                       ? [[name, null] as const]
                       : entry.transport
-                        ? [[name, { enabled: entry.enabled, transport: entry.transport }] as const]
+                        ? [[name, { ...entry, transport: entry.transport }] as const]
                         : [],
                 ),
               ),

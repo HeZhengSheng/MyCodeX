@@ -1228,6 +1228,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const mcpServers = Object.entries(effectiveTools?.mcpServers ?? {}).map(([name, config]) => ({
     name,
     enabled: config.enabled,
+    description: config.description ?? "",
   }));
   const toolList = useEnvironmentQuery(
     toolsOpen

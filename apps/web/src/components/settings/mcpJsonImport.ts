@@ -35,6 +35,7 @@ export function parseMcpImport(json: string): Array<{ name: string; config: McpS
     const oauth = server.oauth === undefined ? undefined : record(server.oauth);
     const config = decodeConfig({
       enabled: server.enabled,
+      ...(typeof server.description === "string" ? { description: server.description } : {}),
       transport:
         server.command !== undefined
           ? {
