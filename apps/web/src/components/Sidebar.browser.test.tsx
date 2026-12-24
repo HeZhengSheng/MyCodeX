@@ -11,11 +11,13 @@ import * as shelfHooks from "../state/olderSettledShelf";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../lib/workspaceFocus";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
+  AuthSettingsWriteScope,
   DEFAULT_CLIENT_SETTINGS,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   type LocalApi,
   ProjectId,
+  type ServerConfig,
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -34,7 +36,7 @@ import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
 import { useConnectedEnvironmentIds, usePrimaryEnvironmentId } from "../state/environments";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
-import { primaryServerSettingsAtom } from "../state/server";
+import { serverEnvironment } from "../state/server";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
@@ -62,7 +64,6 @@ vi.mock("../localApi", { spy: true });
 vi.mock("../state/terminalSessions", { spy: true });
 vi.mock(import("../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
-  const { DEFAULT_SERVER_SETTINGS } = await import("@t3tools/contracts");
   const { compileResolvedKeybindingsConfig } = await import("@t3tools/shared/keybindings");
   // The desktop defaults: holding Mod alone already matches a thread jump.
   const keybindings = compileResolvedKeybindingsConfig([
@@ -73,7 +74,6 @@ vi.mock(import("../state/server"), async (original) => {
   return {
     ...(await original()),
     primaryServerKeybindingsAtom: Atom.make(keybindings),
-    primaryServerSettingsAtom: Atom.make(DEFAULT_SERVER_SETTINGS),
   };
 });
 vi.mock("../commandPaletteBus", () => ({
@@ -288,7 +288,7 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
   });
 }
 
-it("groups project folders, reveals a collapsed section on navigation, and filters the whole section", async () => {
+it.each([false, true])("groups and filters project folders (hosted: %s)", async (hosted) => {
   using cleanup = new DisposableStack();
   const sectionId = "sidebar-test-work";
   const previousScope = useUiStateStore.getState().sidebarProjectScopeKeys;
@@ -299,6 +299,19 @@ it("groups project folders, reveals a collapsed section on navigation, and filte
   useUiStateStore.getState().setSidebarProjectScopeKeys([]);
   const work = project("Work project");
   const other = project("Other project");
+  vi.mocked(usePrimaryEnvironmentId).mockReturnValue(hosted ? null : work.environmentId);
+  vi.mocked(useConnectedEnvironmentIds).mockReturnValue(
+    hosted ? [work.environmentId] : [EnvironmentId.make("other-machine"), work.environmentId],
+  );
+  vi.mocked(useEnvironmentScope).mockImplementation(
+    (environmentId, scope) =>
+      environmentId === work.environmentId && scope === AuthSettingsWriteScope,
+  );
+  cleanup.defer(() => {
+    vi.mocked(usePrimaryEnvironmentId).mockRestore();
+    vi.mocked(useConnectedEnvironmentIds).mockRestore();
+    vi.mocked(useEnvironmentScope).mockRestore();
+  });
   const thread = { ...threadShell(work.id, 1), hasPendingApprovals: true };
   const workRef = scopeProjectRef(work.environmentId, work.id);
   vi.mocked(useProjects).mockReturnValue([other, work]);
@@ -313,22 +326,22 @@ it("groups project folders, reveals a collapsed section on navigation, and filte
     routeDraftId: null,
     routeThreadRef: null,
   });
-  const registry = AtomRegistry.make({
-    initialValues: [
-      [
-        primaryServerSettingsAtom,
-        {
-          ...DEFAULT_SERVER_SETTINGS,
-          sidebarProjectSections: [
-            {
-              id: sectionId,
-              name: "Work section",
-              projectKeys: [`${work.environmentId}:${work.workspaceRoot}`],
-            },
-          ],
-        },
-      ],
+  const settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    sidebarProjectSections: [
+      {
+        id: sectionId,
+        name: "Work section",
+        projectKeys: [`${work.environmentId}:${work.workspaceRoot}`],
+      },
     ],
+  };
+  const serverConfig = {
+    environment: { capabilities: { sidebarProjectSections: true } },
+    settings,
+  } as unknown as ServerConfig;
+  const registry = AtomRegistry.make({
+    initialValues: [[serverEnvironment.configValueAtom(work.environmentId), serverConfig]],
   });
   const routeReveal = { observedKey: null, pendingKey: null };
   const ui = () => (
@@ -369,6 +382,7 @@ it("groups project folders, reveals a collapsed section on navigation, and filte
   await expect.element(heading).toHaveAttribute("aria-expanded", "true");
   await expect.element(workFolder).toBeVisible();
   await userEvent.click(screen.getByLabelText("Project filters"));
+  await expect.element(page.getByRole("option", { name: "New section" })).toBeVisible();
   await userEvent.click(page.getByRole("option", { name: "Work section" }));
   await expect.element(workFolder).toBeVisible();
   await expect.element(otherFolder).not.toBeInTheDocument();

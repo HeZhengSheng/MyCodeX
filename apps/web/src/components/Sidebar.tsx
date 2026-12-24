@@ -1019,7 +1019,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const projectSections = useSidebarProjectSections(primaryEnvironmentId);
+  const connectedEnvironmentIds = useConnectedEnvironmentIds();
+  const sectionEnvironmentId = primaryEnvironmentId ?? connectedEnvironmentIds[0] ?? null;
+  const projectSections = useSidebarProjectSections(sectionEnvironmentId);
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
   const rangeSelectTo = useThreadSelectionStore((s) => s.rangeSelectTo);
@@ -1072,7 +1074,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const localLastVisitedAt = useUiStateStore((state) => state.threadLastVisitedAtById);
   const [threadSearchQuery, setThreadSearchQuery] = useState("");
   const [searchHighlightKey, setSearchHighlightKey] = useState<string | null>(null);
-  const connectedEnvironmentIds = useConnectedEnvironmentIds();
   const queuePendingFileDrop = useSidebarPendingFileDropStore((s) => s.queuePendingFileDrop);
   const clearPendingFileDrop = useSidebarPendingFileDropStore((s) => s.clearPendingFileDrop);
   const [renamingThreadRef, setRenamingThreadRef] = useState<ScopedThreadRef | null>(null);
@@ -1480,7 +1481,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               setThreadSearchQuery("");
               setAttentionOnly(false);
             }
-            projectSections.handleProjectMenu(group.projectKey, clicked.value);
+            projectSections.handleProjectMenu(
+              group.projectKey,
+              clicked.value,
+              sectionEnvironmentId,
+            );
         }
       })();
     },

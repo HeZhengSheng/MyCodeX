@@ -2,11 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthSettingsWriteScope,
+  DEFAULT_SERVER_SETTINGS,
   type ContextMenuItem,
   type ContextMenuSource,
   type EnvironmentId,
   type ServerConfig,
-  type ServerSettings,
   type SidebarProjectSection,
   type SidebarProjectSectionChange,
 } from "@t3tools/contracts";
@@ -16,11 +16,7 @@ import { useRef, useState, type DragEvent } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { readLocalApi } from "../../localApi";
 import { randomUUID } from "~/lib/utils";
-import {
-  primaryServerConfigAtom,
-  primaryServerSettingsAtom,
-  serverEnvironment,
-} from "../../state/server";
+import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useUiStateStore } from "../../uiStateStore";
@@ -29,11 +25,13 @@ export const UNASSIGNED_PROJECT_SECTION = "unassigned";
 export const CREATE_PROJECT_SECTION_ITEM = "create-project-section";
 
 const DRAG_TYPE = "application/x-mxcode-project-section";
-const readSections = (settings: ServerSettings) => settings.sidebarProjectSections;
+const readSections = (config: ServerConfig | null) =>
+  config?.settings.sidebarProjectSections ?? DEFAULT_SERVER_SETTINGS.sidebarProjectSections;
 const supportsSections = (config: ServerConfig | null) =>
   config?.environment.capabilities.sidebarProjectSections === true;
 
 type SectionEdit = {
+  environmentId: EnvironmentId | null;
   id: string;
   name: string;
   saving: boolean;
@@ -41,15 +39,17 @@ type SectionEdit = {
 
 export function useSidebarProjectSections(environmentId: EnvironmentId | null) {
   const gt = useGT();
-  const sections = useAtomValue(primaryServerSettingsAtom, readSections);
-  const supported = useAtomValue(primaryServerConfigAtom, supportsSections);
+  const configAtom = serverEnvironment.configValueAtom(environmentId);
+  const sections = useAtomValue(configAtom, readSections);
+  const supported = useAtomValue(configAtom, supportsSections);
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canEdit = supported && canWriteSettings;
   const save = useAtomCommand(serverEnvironment.updateSettings, {
     label: "project section update",
     reportFailure: true,
   });
-  const [edit, setEdit] = useState<SectionEdit | null>(null);
+  const [activeEdit, setEdit] = useState<SectionEdit | null>(null);
+  const edit = activeEdit?.environmentId === environmentId ? activeEdit : null;
   const editSaving = useRef(false);
   const collapsedIds = useUiStateStore((state) => state.collapsedSidebarProjectSectionIds);
   const setCollapsed = useUiStateStore((state) => state.setSidebarProjectSectionCollapsed);
@@ -58,18 +58,22 @@ export function useSidebarProjectSections(environmentId: EnvironmentId | null) {
     for (const key of section.projectKeys) sectionIdByProject.set(key, section.id);
   }
 
-  const changeSection = useStableCallback(async (change: SidebarProjectSectionChange) => {
-    if (!canEdit || environmentId === null) return false;
+  const canEditEnvironment = useStableCallback(
+    (target: EnvironmentId | null) => canEdit && target === environmentId,
+  );
+  const changeSection = async (change: SidebarProjectSectionChange) => {
+    if (environmentId === null || !canEditEnvironment(environmentId)) return false;
     const result = await save({
       environmentId,
       input: { patch: { changeSidebarProjectSection: change } },
     });
     return result._tag === "Success";
-  });
+  };
   const startCreate = useStableCallback((projectKey?: string) => {
     if (!canEdit || editSaving.current) return;
     setEdit({
       kind: "create",
+      environmentId,
       id: randomUUID(),
       name: "",
       saving: false,
@@ -119,9 +123,15 @@ export function useSidebarProjectSections(environmentId: EnvironmentId | null) {
           source,
         ),
       );
-      if (result._tag === "Failure") return;
+      if (result._tag === "Failure" || !canEditEnvironment(environmentId)) return;
       if (result.value === "rename" && !editSaving.current) {
-        setEdit({ kind: "rename", id: section.id, name: section.name, saving: false });
+        setEdit({
+          kind: "rename",
+          environmentId,
+          id: section.id,
+          name: section.name,
+          saving: false,
+        });
       }
       if (result.value === "delete") {
         const isEmpty = section.projectKeys.length === 0;
@@ -174,19 +184,26 @@ export function useSidebarProjectSections(environmentId: EnvironmentId | null) {
       },
     ];
   };
-  const handleProjectMenu = useStableCallback((projectKey: string, action: string | null) => {
-    if (action === CREATE_PROJECT_SECTION_ITEM) startCreate(projectKey);
-    else if (action === "remove-from-project-section") {
-      void changeSection({ kind: "move-project", projectKey, sectionId: null });
-    } else if (action?.startsWith("move-to-project-section:")) {
-      const sectionId = action.slice("move-to-project-section:".length);
-      if (sectionId !== sectionIdByProject.get(projectKey)) {
-        void changeSection({ kind: "move-project", projectKey, sectionId });
+  const handleProjectMenu = useStableCallback(
+    (projectKey: string, action: string | null, target: EnvironmentId | null) => {
+      if (!canEditEnvironment(target)) return;
+      if (action === CREATE_PROJECT_SECTION_ITEM) startCreate(projectKey);
+      else if (action === "remove-from-project-section") {
+        void changeSection({ kind: "move-project", projectKey, sectionId: null });
+      } else if (action?.startsWith("move-to-project-section:")) {
+        const sectionId = action.slice("move-to-project-section:".length);
+        if (sectionId !== sectionIdByProject.get(projectKey)) {
+          void changeSection({ kind: "move-project", projectKey, sectionId });
+        }
       }
-    }
-  });
+    },
+  );
 
-  const drag = useRef<{ kind: "project" | "section"; id: string } | null>(null);
+  const drag = useRef<{
+    kind: "project" | "section";
+    id: string;
+    environmentId: EnvironmentId | null;
+  } | null>(null);
   const highlighted = useRef<HTMLElement | null>(null);
   const clearDropTarget = () => {
     highlighted.current?.removeAttribute("data-project-section-drop");
@@ -204,7 +221,7 @@ export function useSidebarProjectSections(environmentId: EnvironmentId | null) {
       }
       event.dataTransfer.setData(DRAG_TYPE, id);
       event.dataTransfer.effectAllowed = "move";
-      drag.current = { kind, id };
+      drag.current = { kind, id, environmentId };
     },
   );
   const startProjectDrag = useStableCallback((event: DragEvent<HTMLElement>) => {
@@ -215,6 +232,7 @@ export function useSidebarProjectSections(environmentId: EnvironmentId | null) {
     const dragged = drag.current;
     if (
       !dragged ||
+      !canEditEnvironment(dragged.environmentId) ||
       !(event.target instanceof Element) ||
       !event.dataTransfer.types.includes(DRAG_TYPE)
     )
