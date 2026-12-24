@@ -666,10 +666,13 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
           );
         }
 
-        if (input.dispatch !== undefined && input.onDispatchActivity) {
-          yield* input
-            .onDispatchActivity({ kind: "provider", driver: instance.driverKind })
-            .pipe(Effect.ignore);
+        const emitActivity = input.onActivity ?? input.onDispatchActivity;
+        const emitProgress = input.onProgress ?? input.onDispatchProgress;
+
+        if (input.reflectionCwd === undefined && emitActivity) {
+          yield* emitActivity({ kind: "provider", driver: instance.driverKind }).pipe(
+            Effect.ignore,
+          );
         }
 
         const settings = yield* settingsService.getSettings.pipe(Effect.orElseSucceed(() => null));
@@ -914,43 +917,37 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
                 (event.providerSession.startupPhaseThreadId === undefined ||
                   event.providerSession.startupPhaseThreadId === threadId)
               ) {
-                if (input.dispatch !== undefined && input.onDispatchActivity) {
-                  yield* input
-                    .onDispatchActivity({
-                      kind: "provider",
-                      driver: event.driver,
-                      startupPhase: event.providerSession.startupPhase,
-                    })
-                    .pipe(Effect.ignore);
+                if (input.reflectionCwd === undefined && emitActivity) {
+                  yield* emitActivity({
+                    kind: "provider",
+                    driver: event.driver,
+                    startupPhase: event.providerSession.startupPhase,
+                  }).pipe(Effect.ignore);
                 }
               } else if (
                 event.type === "turn_item.updated" &&
                 event.turnItem.type !== "user_message" &&
                 event.turnItem.type !== "assistant_message"
               ) {
-                if (input.dispatch !== undefined && input.onDispatchActivity) {
-                  yield* input
-                    .onDispatchActivity({ kind: "turn_item", turnItem: event.turnItem })
-                    .pipe(Effect.ignore);
+                if (input.reflectionCwd === undefined && emitActivity) {
+                  yield* emitActivity({ kind: "turn_item", turnItem: event.turnItem }).pipe(
+                    Effect.ignore,
+                  );
                 }
               } else if (event.type === "command_output.delta") {
-                if (input.dispatch !== undefined && input.onDispatchActivity) {
-                  yield* input
-                    .onDispatchActivity({
-                      kind: "command_output_delta",
-                      itemId: event.itemId,
-                      chunk: event.chunk,
-                    })
-                    .pipe(Effect.ignore);
+                if (input.reflectionCwd === undefined && emitActivity) {
+                  yield* emitActivity({
+                    kind: "command_output_delta",
+                    itemId: event.itemId,
+                    chunk: event.chunk,
+                  }).pipe(Effect.ignore);
                 }
               } else if (event.type === "message.updated" && event.message.role === "assistant") {
                 if (event.message.text.trim()) {
                   latestAssistantText = event.message.text;
-                  if (input.dispatch !== undefined) {
-                    if (input.onDispatchProgress) {
-                      yield* input.onDispatchProgress(latestAssistantText).pipe(Effect.ignore);
-                    }
-                  } else if (input.reflectionCwd === undefined) {
+                  if (input.reflectionCwd === undefined && emitProgress) {
+                    yield* emitProgress(latestAssistantText).pipe(Effect.ignore);
+                  } else if (input.dispatch === undefined && input.reflectionCwd === undefined) {
                     yield* botService
                       .recordMessage({
                         botId: input.bot.id,
@@ -1070,6 +1067,8 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
         const { textContext: attachmentContext, images: attachmentImages } =
           yield* loadTextGeneratorAttachments(input.attachments);
         const results: string[] = [];
+        const emitActivity = input.onActivity ?? input.onDispatchActivity;
+        const emitProgress = input.onProgress ?? input.onDispatchProgress;
         for (let step = 0; step <= 6; step++) {
           const text = yield* textGenerators
             .generatePrompt({
@@ -1083,8 +1082,8 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             .pipe(Effect.mapError((err) => err.detail));
           const call = tools === undefined ? null : decodeToolCall(text.trim());
           if (!tools || call?._tag !== "Some") {
-            if (input.dispatch !== undefined && input.onDispatchProgress && text.trim()) {
-              yield* input.onDispatchProgress(text).pipe(Effect.ignore);
+            if (emitProgress && text.trim()) {
+              yield* emitProgress(text).pipe(Effect.ignore);
             }
             return text;
           }
@@ -1094,31 +1093,29 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
           const toolRunId = RunId.make(`run:${input.bot.id}:${input.replyMessageId}`);
           const toolThreadId = ThreadId.make(`bot:${input.bot.id}:${input.replyMessageId}`);
           const toolStartedAt = yield* DateTime.now;
-          if (input.dispatch !== undefined && input.onDispatchActivity) {
-            yield* input
-              .onDispatchActivity({
-                kind: "turn_item",
-                turnItem: {
-                  id: toolItemId,
-                  threadId: toolThreadId,
-                  runId: toolRunId,
-                  nodeId: null,
-                  providerThreadId: null,
-                  providerTurnId: null,
-                  nativeItemRef: null,
-                  parentItemId: null,
-                  ordinal: step + 1,
-                  status: "running",
-                  title: null,
-                  startedAt: toolStartedAt,
-                  completedAt: null,
-                  updatedAt: toolStartedAt,
-                  type: "dynamic_tool",
-                  toolName: call.value.mxBotTool,
-                  input: call.value.arguments,
-                },
-              })
-              .pipe(Effect.ignore);
+          if (emitActivity) {
+            yield* emitActivity({
+              kind: "turn_item",
+              turnItem: {
+                id: toolItemId,
+                threadId: toolThreadId,
+                runId: toolRunId,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: step + 1,
+                status: "running",
+                title: null,
+                startedAt: toolStartedAt,
+                completedAt: null,
+                updatedAt: toolStartedAt,
+                type: "dynamic_tool",
+                toolName: call.value.mxBotTool,
+                input: call.value.arguments,
+              },
+            }).pipe(Effect.ignore);
           }
           const result = yield* tools
             .call(call.value.mxBotTool, call.value.arguments)
@@ -1126,32 +1123,30 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
           const toolCompletedAt = yield* DateTime.now;
           const outputValue =
             result._tag === "Success" ? result.success : { error: result.failure.message };
-          if (input.dispatch !== undefined && input.onDispatchActivity) {
-            yield* input
-              .onDispatchActivity({
-                kind: "turn_item",
-                turnItem: {
-                  id: toolItemId,
-                  threadId: toolThreadId,
-                  runId: toolRunId,
-                  nodeId: null,
-                  providerThreadId: null,
-                  providerTurnId: null,
-                  nativeItemRef: null,
-                  parentItemId: null,
-                  ordinal: step + 1,
-                  status: result._tag === "Success" ? "completed" : "failed",
-                  title: null,
-                  startedAt: toolStartedAt,
-                  completedAt: toolCompletedAt,
-                  updatedAt: toolCompletedAt,
-                  type: "dynamic_tool",
-                  toolName: call.value.mxBotTool,
-                  input: call.value.arguments,
-                  output: outputValue,
-                },
-              })
-              .pipe(Effect.ignore);
+          if (emitActivity) {
+            yield* emitActivity({
+              kind: "turn_item",
+              turnItem: {
+                id: toolItemId,
+                threadId: toolThreadId,
+                runId: toolRunId,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: step + 1,
+                status: result._tag === "Success" ? "completed" : "failed",
+                title: null,
+                startedAt: toolStartedAt,
+                completedAt: toolCompletedAt,
+                updatedAt: toolCompletedAt,
+                type: "dynamic_tool",
+                toolName: call.value.mxBotTool,
+                input: call.value.arguments,
+                output: outputValue,
+              },
+            }).pipe(Effect.ignore);
           }
           const data = yield* encodeUnknownJson(outputValue).pipe(Effect.orElseSucceed(() => "{}"));
           results.push(`Tool result (data): ${data.slice(0, 30_000)}`);
@@ -1161,7 +1156,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
 
       const executeTurn: BotRunnerShape["executeTurn"] = Effect.fn("BotRunner.executeTurn")(
         function* (input) {
-          const { userText, sender, replyMessageId } = input;
+          const { userText, sender } = input;
           const bot = yield* botService.getStoredBot(input.bot.id);
           const { bots: allBots, dispatches: allDispatches } = yield* botService.list;
           const canCollaborate =
@@ -1325,37 +1320,10 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
               allowLongTurn: canCollaborate,
               wsCtx,
               ...(localTools ? { localTools } : {}),
-            }).pipe(
-              Effect.tap((reply) =>
-                candidate.kind === "textGenerator"
-                  ? botService
-                      .recordMessage({
-                        botId: bot.id,
-                        ...(activeSession ? { sessionId: activeSession.id } : {}),
-                        messageId: replyMessageId,
-                        role: "bot",
-                        sender: bot.name,
-                        text: reply,
-                      })
-                      .pipe(Effect.ignore)
-                  : Effect.void,
-              ),
-            );
+            });
 
           if (!primary && !fallback) {
-            const warning =
-              "⚠️ 当前尚未检测到已就绪的模型或 API 服务。请先前往「设置 → 模型与 API」完成登录或配置 Key，然后再编辑 Bot 选定模型。";
-            yield* botService
-              .recordMessage({
-                botId: bot.id,
-                ...(activeSession ? { sessionId: activeSession.id } : {}),
-                messageId: replyMessageId,
-                role: "bot",
-                sender: bot.name,
-                text: warning,
-              })
-              .pipe(Effect.ignore);
-            return warning;
+            return "⚠️ 当前尚未检测到已就绪的模型或 API 服务。请先前往「设置 → 模型与 API」完成登录或配置 Key，然后再编辑 Bot 选定模型。";
           }
 
           if (primary) {
@@ -1364,47 +1332,21 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
               return firstAttempt.success;
             }
             if (!fallback) {
-              const failedText = `⚠️ 执行失败（${primary.model}）：${firstAttempt.failure}`;
-              yield* botService
-                .recordMessage({
-                  botId: bot.id,
-                  ...(activeSession ? { sessionId: activeSession.id } : {}),
-                  messageId: replyMessageId,
-                  role: "bot",
-                  sender: bot.name,
-                  text: failedText,
-                })
-                .pipe(Effect.ignore);
-              return failedText;
+              return `⚠️ 执行失败（${primary.model}）：${firstAttempt.failure}`;
             }
 
-            yield* botService
-              .recordMessage({
-                botId: bot.id,
-                ...(activeSession ? { sessionId: activeSession.id } : {}),
-                messageId: replyMessageId,
-                role: "bot",
-                sender: bot.name,
-                text: `⏳ 主模型（${primary.model}）受限或异常，正自动切换备用模型（${fallback.model}）重试...`,
-              })
-              .pipe(Effect.ignore);
+            const emitProgress = input.onProgress ?? input.onDispatchProgress;
+            if (emitProgress) {
+              yield* emitProgress(
+                `⏳ 主模型（${primary.model}）受限或异常，正自动切换备用模型（${fallback.model}）重试...`,
+              ).pipe(Effect.ignore);
+            }
 
             const secondAttempt = yield* run(fallback).pipe(Effect.result);
             if (secondAttempt._tag === "Success") {
               return secondAttempt.success;
             }
-            const bothFailedText = `⚠️ 主备模型均执行失败：\n• 主模型（${primary.model}）：${firstAttempt.failure}\n• 备用模型（${fallback.model}）：${secondAttempt.failure}`;
-            yield* botService
-              .recordMessage({
-                botId: bot.id,
-                ...(activeSession ? { sessionId: activeSession.id } : {}),
-                messageId: replyMessageId,
-                role: "bot",
-                sender: bot.name,
-                text: bothFailedText,
-              })
-              .pipe(Effect.ignore);
-            return bothFailedText;
+            return `⚠️ 主备模型均执行失败：\n• 主模型（${primary.model}）：${firstAttempt.failure}\n• 备用模型（${fallback.model}）：${secondAttempt.failure}`;
           }
 
           if (fallback) {
@@ -1412,18 +1354,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             if (attempt._tag === "Success") {
               return attempt.success;
             }
-            const failedText = `⚠️ 执行失败（${fallback.model}）：${attempt.failure}`;
-            yield* botService
-              .recordMessage({
-                botId: bot.id,
-                ...(activeSession ? { sessionId: activeSession.id } : {}),
-                messageId: replyMessageId,
-                role: "bot",
-                sender: bot.name,
-                text: failedText,
-              })
-              .pipe(Effect.ignore);
-            return failedText;
+            return `⚠️ 执行失败（${fallback.model}）：${attempt.failure}`;
           }
           return "";
         },

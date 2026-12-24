@@ -139,11 +139,21 @@ export function reflectedMessages(
   const start = previousId === undefined ? 0 : messages.findIndex((m) => m.id === previousId) + 1;
   const pending = messages.slice(start);
   const lastCompleted = pending.findLastIndex(
-    (m) => m.role === "bot" && m.dispatchId === undefined && !m.text.startsWith("⏳ "),
+    (m) =>
+      m.role === "bot" &&
+      m.dispatchId === undefined &&
+      m.status !== "running" &&
+      !m.text.startsWith("⏳ "),
   );
   return pending
     .slice(0, lastCompleted + 1)
-    .filter((m) => m.dispatchId === undefined && m.role !== "system" && !m.text.startsWith("⏳ "));
+    .filter(
+      (m) =>
+        m.dispatchId === undefined &&
+        m.role !== "system" &&
+        m.status !== "running" &&
+        !m.text.startsWith("⏳ "),
+    );
 }
 
 function evidenceIds(quotes: ReadonlyArray<string>, evidence: ReflectionBatch["evidence"]) {

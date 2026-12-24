@@ -46,7 +46,7 @@ const MAX_DISPATCHES_PER_ROOT = 32;
 const MAX_DISPATCH_TURN_ITEMS = 120;
 const MAX_DISPATCH_ITEM_TEXT_CHARS = 8_000;
 
-function compactDispatchTurnItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+export function compactDispatchTurnItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
     case "reasoning":
       return item.text.length > MAX_DISPATCH_ITEM_TEXT_CHARS
@@ -65,7 +65,7 @@ function compactDispatchTurnItem(item: OrchestrationV2TurnItem): OrchestrationV2
   }
 }
 
-function upsertDispatchTurnItem(
+export function upsertDispatchTurnItem(
   items: ReadonlyArray<OrchestrationV2TurnItem> | undefined,
   nextItem: OrchestrationV2TurnItem,
 ): ReadonlyArray<OrchestrationV2TurnItem> {
@@ -81,7 +81,7 @@ function upsertDispatchTurnItem(
     : appended;
 }
 
-function appendCommandOutputDelta(
+export function appendCommandOutputDelta(
   items: ReadonlyArray<OrchestrationV2TurnItem> | undefined,
   itemId: TurnItemId,
   chunk: string,
@@ -103,7 +103,7 @@ function appendCommandOutputDelta(
   return changed ? next : items;
 }
 
-function settleDispatchTurnItems(
+export function settleDispatchTurnItems(
   items: ReadonlyArray<OrchestrationV2TurnItem> | undefined,
   status: "completed" | "failed" | "cancelled",
   settledAt: DateTime.Utc,
@@ -221,6 +221,7 @@ export const makeBotDispatch = Effect.fn("BotService.makeDispatch")(function* (s
   readonly bots: () => Effect.Effect<ReadonlyArray<BotRecord>>;
   readonly resumeBot: (id: BotId) => Effect.Effect<unknown, BotError>;
   readonly notify: Effect.Effect<unknown>;
+  readonly notifyLive?: Effect.Effect<unknown>;
   readonly onCompleted: (card: BotDispatchRequest) => Effect.Effect<void>;
   readonly run: (input: BotTurnExecutionInput) => Effect.Effect<string, BotError>;
 }) {
@@ -298,6 +299,8 @@ export const makeBotDispatch = Effect.fn("BotService.makeDispatch")(function* (s
     yield* publish(archived ? { ...active, archivedAt: yield* services.now() } : active);
   }, lock.withPermit);
 
+  const notifyLive = services.notifyLive ?? services.notify;
+
   const publishStreamingText = Effect.fn("BotService.publishDispatchStream")(function* (
     dispatchId: string,
     text: string,
@@ -306,7 +309,7 @@ export const makeBotDispatch = Effect.fn("BotService.makeDispatch")(function* (s
     if (!existing || existing.status !== "running") return;
     if (existing.streamingText === text) return;
     cards.set(dispatchId, { ...existing, streamingText: text });
-    yield* services.notify;
+    yield* notifyLive;
   });
 
   const publishActivity = Effect.fn("BotService.publishDispatchActivity")(function* (
@@ -339,7 +342,7 @@ export const makeBotDispatch = Effect.fn("BotService.makeDispatch")(function* (s
       next = { ...existing, ...(nextItems ? { turnItems: nextItems } : {}) };
     }
     cards.set(dispatchId, next);
-    yield* services.notify;
+    yield* notifyLive;
   });
 
   const action = Effect.fn("BotService.dispatchAction")(function* (input: BotDispatchActionInput) {

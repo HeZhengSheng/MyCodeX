@@ -1,7 +1,9 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  type BotChatMessage,
   type BotId,
   type BotMemoryId,
+  type BotRecord,
   type BotSession,
   type BotSessionId,
   type BotUpsertInput,
@@ -108,7 +110,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarInset } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
 
-import { BotAvatar } from "./BotAvatar";
+import { BotAvatar, BotUserAvatar } from "./BotAvatar";
 import {
   BotComposerAttachmentStrip,
   BotFilePreviewDialog,
@@ -118,6 +120,7 @@ import {
 } from "./BotChatAttachments";
 import { BotDetailsDrawer } from "./BotDetailsDrawer";
 import { BotDispatchCard, BotDispatchCards } from "./BotDispatchCards";
+import { BotMessageWorkLog, BotWorkLog } from "./BotDispatchWorkLog";
 import { BotGrowthNotice } from "./BotGrowthPanel";
 import { BotPromptEditor } from "./BotPromptEditor";
 import {
@@ -237,6 +240,198 @@ function renderUserTextWithMentions(
   });
 }
 
+function BotTimelineMessageRow({
+  msg,
+  idx,
+  showDivider,
+  samePrev,
+  sameNext,
+  bot,
+  bots,
+  activeSessionId,
+  primaryEnvironmentId,
+  resolvedTheme,
+  todayLabel,
+  yesterdayLabel,
+  copiedMsgId,
+  onCopyMessage,
+  onExpandImage,
+  onPreviewFile,
+  onDownloadFile,
+  growthNotices,
+}: {
+  readonly msg: BotChatMessage;
+  readonly idx: number;
+  readonly showDivider: boolean;
+  readonly samePrev: boolean;
+  readonly sameNext: boolean;
+  readonly bot: BotRecord;
+  readonly bots: ReadonlyArray<BotRecord>;
+  readonly activeSessionId: BotSessionId;
+  readonly primaryEnvironmentId: EnvironmentId;
+  readonly resolvedTheme: "light" | "dark";
+  readonly todayLabel: string;
+  readonly yesterdayLabel: string;
+  readonly copiedMsgId: string | null;
+  readonly onCopyMessage: (msgId: string, text: string) => void;
+  readonly onExpandImage: (preview: ExpandedImagePreview) => void;
+  readonly onPreviewFile: (target: BotFilePreviewTarget) => void;
+  readonly onDownloadFile: (file: ChatFileAttachment) => void;
+  readonly growthNotices: ReactNode;
+}) {
+  const gt = useGT();
+  const isUser = msg.role === "user";
+  const msgAttachments = msg.attachments ?? [];
+  const richWide = !isUser && isRichWideMarkdown(msg.text);
+  const showWorkLog =
+    !isUser &&
+    (msg.status === "running" || (msg.turnItems !== undefined && msg.turnItems.length > 0));
+
+  return (
+    <div className={cn(samePrev ? "mt-0.5" : idx > 0 ? "mt-3" : undefined)}>
+      {showDivider ? (
+        <div className="my-3.5 text-center text-2xs text-muted-foreground/75 tabular-nums select-none">
+          {formatDayTimeDivider(msg.createdAt, todayLabel, yesterdayLabel)}
+        </div>
+      ) : null}
+
+      <div className={cn("group/msg flex flex-col gap-1", isUser ? "items-end" : "items-start")}>
+        {isUser ? (
+          <>
+            <div className="flex w-full max-w-full flex-row-reverse items-start gap-2.5">
+              {samePrev ? (
+                <span aria-hidden className="size-8 shrink-0" />
+              ) : (
+                <BotUserAvatar size="chat" className="mt-0.5" />
+              )}
+              <div className="flex min-w-0 flex-1 flex-col items-end gap-1">
+                {msgAttachments.length > 0 ? (
+                  <BotMessageAttachments
+                    attachments={msgAttachments}
+                    environmentId={primaryEnvironmentId}
+                    resolvedTheme={resolvedTheme}
+                    alignEnd
+                    onExpandImage={onExpandImage}
+                    onPreviewFile={onPreviewFile}
+                    onDownloadFile={onDownloadFile}
+                  />
+                ) : null}
+                {msg.text.trim().length > 0 ? (
+                  <div className="flex max-w-full flex-row-reverse items-end gap-2">
+                    <div
+                      style={botUserBubbleStyle(bot.avatarColor)}
+                      className={cn(
+                        "bot-bubble-in max-w-[min(82%,560px)] rounded-3xl border px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap wrap-break-word text-foreground",
+                        samePrev && "rounded-tr-md",
+                        sameNext && "rounded-br-md",
+                      )}
+                    >
+                      {renderUserTextWithMentions(msg.text, bots)}
+                    </div>
+                    <div className="mb-1 flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover/msg:opacity-100">
+                      <button
+                        type="button"
+                        aria-label={gt("复制消息")}
+                        onClick={() => onCopyMessage(msg.id, msg.text)}
+                        className="grid size-5.5 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        {copiedMsgId === msg.id ? (
+                          <CheckIcon className="size-3 text-success" />
+                        ) : (
+                          <CopyIcon className="size-3" />
+                        )}
+                      </button>
+                      <span className="text-2xs text-muted-foreground/75 tabular-nums">
+                        {formatMessageTime(msg.createdAt)}
+                      </span>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+            <BotDispatchCards
+              environmentId={primaryEnvironmentId}
+              sourceKind="bot"
+              messageId={msg.id}
+              sourceId={bot.id}
+              sessionId={activeSessionId}
+            />
+          </>
+        ) : (
+          <div className="flex w-full max-w-full items-start gap-2.5">
+            {samePrev ? (
+              <span aria-hidden className="size-8 shrink-0" />
+            ) : (
+              <BotAvatar
+                name={bot.name}
+                avatar={bot.avatar}
+                avatarColor={bot.avatarColor}
+                size="chat"
+                className="mt-0.5"
+              />
+            )}
+            <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
+              {showWorkLog ? (
+                <BotMessageWorkLog
+                  message={msg}
+                  environmentId={primaryEnvironmentId}
+                  cwd={bot.workspaceDir}
+                />
+              ) : null}
+              {msgAttachments.length > 0 ? (
+                <BotMessageAttachments
+                  attachments={msgAttachments}
+                  environmentId={primaryEnvironmentId}
+                  resolvedTheme={resolvedTheme}
+                  onExpandImage={onExpandImage}
+                  onPreviewFile={onPreviewFile}
+                  onDownloadFile={onDownloadFile}
+                />
+              ) : null}
+              {msg.text.trim().length > 0 ? (
+                <div className="flex max-w-full items-end gap-2">
+                  <div
+                    className={cn(
+                      "bot-bubble-in rounded-3xl bg-bot-surface px-4 py-2.5 text-sm leading-relaxed wrap-break-word text-foreground",
+                      richWide ? "w-full max-w-[min(96%,690px)]" : "w-fit max-w-[min(84%,580px)]",
+                      samePrev && "rounded-tl-md",
+                      sameNext && "rounded-bl-md",
+                    )}
+                  >
+                    <ChatMarkdown
+                      text={msg.text}
+                      cwd={bot.workspaceDir}
+                      environmentId={primaryEnvironmentId}
+                    />
+                  </div>
+                  <div className="mb-1 flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover/msg:opacity-100">
+                    <span className="text-2xs text-muted-foreground/75 tabular-nums">
+                      {formatMessageTime(msg.createdAt)}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={gt("复制消息")}
+                      onClick={() => onCopyMessage(msg.id, msg.text)}
+                      className="grid size-5.5 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      {copiedMsgId === msg.id ? (
+                        <CheckIcon className="size-3 text-success" />
+                      ) : (
+                        <CopyIcon className="size-3" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+              {growthNotices}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function BotWorkspacePanel({
   botId,
   environmentId,
@@ -314,7 +509,8 @@ export function BotWorkspacePanel({
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [expandedPreview, setExpandedPreview] = useState<ExpandedImagePreview | null>(null);
   const [previewFile, setPreviewFile] = useState<BotFilePreviewTarget | null>(null);
-  const [sending, setSending] = useState(false);
+  const [submittingSessionKey, setSubmittingSessionKey] = useState<string | null>(null);
+  const [submittingStartedAt, setSubmittingStartedAt] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   const [pendingModelLabel, setPendingModelLabel] = useState<string | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
@@ -388,21 +584,30 @@ export function BotWorkspacePanel({
     markBotRead(bot.id, latestActivityAt);
   }, [bot, latestActivityAt]);
 
+  const currentSessionKey = activeSession ? `${botId}:${activeSession.id}` : null;
+  const visibleMessages =
+    activeSession?.messages.filter((msg) => msg.dispatchId === undefined) ?? [];
+  const hasRunningReply = visibleMessages.some((msg) => msg.status === "running");
+  const isSubmittingCurrentSession =
+    currentSessionKey !== null && submittingSessionKey === currentSessionKey;
+  const isSessionBusy = hasRunningReply || isSubmittingCurrentSession;
+
+  const latestTimelineMessage = visibleMessages.at(-1);
   const scrollContextKey = `${botId}:${activeSession?.id ?? collaboration?.id ?? "none"}`;
-  const scrollItemCount = collaboration
-    ? collaboration.dispatches.length
-    : (activeSession?.messages.length ?? 0);
-  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- keep timeline anchored to latest message on conversation switch or new turns
+  const scrollActivitySignature = collaboration
+    ? `${collaboration.dispatches.length}:${collaboration.dispatches.at(-1)?.streamingText?.length ?? 0}:${collaboration.dispatches.at(-1)?.turnItems?.length ?? 0}`
+    : `${visibleMessages.length}:${latestTimelineMessage?.id ?? ""}:${latestTimelineMessage?.text.length ?? 0}:${latestTimelineMessage?.turnItems?.length ?? 0}:${latestTimelineMessage?.status ?? ""}:${isSubmittingCurrentSession ? 1 : 0}`;
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- keep timeline anchored to latest message on conversation switch or streaming updates when near bottom
   useEffect(() => {
     const el = timelineScrollRef.current;
-    if (!el || scrollItemCount < 0) return;
+    if (!el || !scrollActivitySignature) return;
     const switched = lastScrollContextRef.current !== scrollContextKey;
     lastScrollContextRef.current = scrollContextKey;
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
-    if (switched || nearBottom || sending) {
+    if (switched || nearBottom) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [scrollContextKey, scrollItemCount, sending]);
+  }, [scrollContextKey, scrollActivitySignature]);
 
   const projectNames = new Map(
     projects
@@ -501,7 +706,7 @@ export function BotWorkspacePanel({
   };
 
   const handleAddFiles = async (incomingFiles: ReadonlyArray<File>) => {
-    if (!canCompose || incomingFiles.length === 0 || sending || bot.paused) return;
+    if (!canCompose || incomingFiles.length === 0 || bot.paused) return;
     setSendError(null);
 
     let reservedCount =
@@ -824,7 +1029,7 @@ export function BotWorkspacePanel({
     ];
     if (
       (!text && allStaged.length === 0) ||
-      sending ||
+      isSessionBusy ||
       bot.paused ||
       (!usingOverride && preparingImages.length > 0)
     ) {
@@ -835,8 +1040,12 @@ export function BotWorkspacePanel({
       setSendError(gt("一条消息最多可提及 8 个 Bot。"));
       return;
     }
+    const targetBotId = bot.id;
+    const targetSessionId = activeSession.id;
+    const targetSessionKey = `${targetBotId}:${targetSessionId}`;
     setSendError(null);
-    setSending(true);
+    setSubmittingSessionKey(targetSessionKey);
+    setSubmittingStartedAt(new Date().toISOString());
 
     let uploadedAttachments: ReturnType<typeof getUploadedAttachments> = [];
     if (allStaged.length > 0) {
@@ -851,24 +1060,14 @@ export function BotWorkspacePanel({
       });
       if (uploadedAttachments === null) {
         setSendError(gt("部分附件上传失败，请重试或移除后再发送。"));
-        setSending(false);
+        setSubmittingSessionKey((prev) => (prev === targetSessionKey ? null : prev));
         return;
       }
     }
 
-    const result = await sendMessage({
-      environmentId: primaryEnvironmentId,
-      input: {
-        botId: bot.id,
-        sessionId: activeSession.id,
-        text,
-        ...(uploadedAttachments.length > 0 ? { attachments: uploadedAttachments } : {}),
-        ...(mentions.length ? { mentions } : {}),
-      },
-    });
-    if (result._tag === "Success") {
-      if (!usingOverride) {
-        setComposerText("");
+    if (!usingOverride) {
+      setComposerText("");
+      if (imagesSnapshot.length > 0 || filesSnapshot.length > 0) {
         const sentImageIds = new Set(imagesSnapshot.map((item) => item.id));
         const sentFileIds = new Set(filesSnapshot.map((item) => item.id));
         for (const image of imagesSnapshot) {
@@ -881,10 +1080,25 @@ export function BotWorkspacePanel({
         syncStagedImages((prev) => prev.filter((item) => !sentImageIds.has(item.id)));
         syncStagedFiles((prev) => prev.filter((item) => !sentFileIds.has(item.id)));
       }
-    } else {
-      setSendError(gt("发送失败，请检查连接后重试。"));
     }
-    setSending(false);
+
+    const result = await sendMessage({
+      environmentId: primaryEnvironmentId,
+      input: {
+        botId: targetBotId,
+        sessionId: targetSessionId,
+        text,
+        ...(uploadedAttachments.length > 0 ? { attachments: uploadedAttachments } : {}),
+        ...(mentions.length ? { mentions } : {}),
+      },
+    });
+    if (result._tag !== "Success") {
+      setSendError(gt("发送失败，请检查连接后重试。"));
+      if (!usingOverride && allStaged.length === 0) {
+        setComposerText((prev) => (prev.trim().length === 0 ? rawSource : prev));
+      }
+    }
+    setSubmittingSessionKey((prev) => (prev === targetSessionKey ? null : prev));
     setPendingModelLabel(null);
   };
 
@@ -901,7 +1115,7 @@ export function BotWorkspacePanel({
   ) => {
     const nextRef = encodeModelRef(instanceId, model);
     if (!nextRef || nextRef === bot.primaryModel) return;
-    if (sending || isRunningDispatch) {
+    if (isSessionBusy || isRunningDispatch) {
       setPendingModelLabel(model);
     }
     await handleUpdateBot(buildBotUpsertInput(bot, { primaryModel: nextRef }));
@@ -998,8 +1212,6 @@ export function BotWorkspacePanel({
     return result._tag === "Success";
   };
 
-  const visibleMessages =
-    activeSession?.messages.filter((msg) => msg.dispatchId === undefined) ?? [];
   const hasUserMessages = visibleMessages.some((msg) => msg.role === "user");
   const starterPrompts = resolveBotStarterPrompts(bot);
   const hasAttachments = stagedImages.length > 0 || stagedFiles.length > 0;
@@ -1008,13 +1220,18 @@ export function BotWorkspacePanel({
   const canSend =
     canCompose &&
     (composerText.trim().length > 0 || hasAttachments) &&
-    !sending &&
+    !isSessionBusy &&
     !bot.paused &&
     preparingImages.length === 0;
   const accentColor = resolveBotAccentColor(bot.avatarColor);
   const otherBots = bots.filter((candidate) => candidate.id !== bot.id);
   const todayLabel = gt("今天");
   const yesterdayLabel = gt("昨天");
+  const handleCopyMessage = (msgId: string, text: string) => {
+    copyToClipboard(text, undefined);
+    setCopiedMsgId(msgId);
+    window.setTimeout(() => setCopiedMsgId(null), 1500);
+  };
 
   return (
     <SidebarInset
@@ -1119,7 +1336,7 @@ export function BotWorkspacePanel({
                       <button
                         type="button"
                         aria-label={gt("归档 {title}", { title: session.title })}
-                        disabled={sessionBusy || sending}
+                        disabled={sessionBusy || isSessionBusy}
                         onClick={(event) => {
                           event.stopPropagation();
                           void handleArchiveConversation({
@@ -1557,7 +1774,8 @@ export function BotWorkspacePanel({
                         onDownloadFile={(file) => void handleDownloadFile(file)}
                       />
                     ) : null}
-                    <div className="flex justify-end">
+                    <div className="flex flex-row-reverse items-start gap-2.5">
+                      <BotUserAvatar size="chat" className="mt-0.5" />
                       <p
                         style={botUserBubbleStyle(bot.avatarColor)}
                         className="max-w-[min(82%,560px)] rounded-3xl border px-4 py-2.5 text-sm whitespace-pre-wrap wrap-break-word text-foreground"
@@ -1615,7 +1833,7 @@ export function BotWorkspacePanel({
                           <button
                             key={prompt}
                             type="button"
-                            disabled={sending}
+                            disabled={isSessionBusy}
                             onClick={() => void sendTextPayload(promptText)}
                             className="bot-starter-chip inline-flex cursor-pointer items-center gap-2 rounded-2xl border border-border bg-card px-3.5 py-2 text-left text-xs text-foreground/85 transition-colors hover:bg-accent hover:text-foreground active:scale-97 disabled:opacity-50"
                           >
@@ -1667,159 +1885,53 @@ export function BotWorkspacePanel({
                       new Date(msg.createdAt).toDateString() ===
                         new Date(next!.createdAt).toDateString();
 
-                    const isUser = msg.role === "user";
-                    const msgAttachments = msg.attachments ?? [];
-                    const richWide = !isUser && isRichWideMarkdown(msg.text);
-
                     return (
-                      <div
+                      <BotTimelineMessageRow
                         key={msg.id}
-                        className={cn(samePrev ? "mt-0.5" : idx > 0 ? "mt-2.5" : undefined)}
-                      >
-                        {showDivider ? (
-                          <div className="my-3.5 text-center text-2xs text-muted-foreground/75 tabular-nums select-none">
-                            {formatDayTimeDivider(msg.createdAt, todayLabel, yesterdayLabel)}
-                          </div>
-                        ) : null}
-
-                        <div
-                          className={cn(
-                            "group/msg flex flex-col gap-1",
-                            isUser ? "items-end" : "items-start",
-                          )}
-                        >
-                          {isUser ? (
-                            <>
-                              {msgAttachments.length > 0 ? (
-                                <BotMessageAttachments
-                                  attachments={msgAttachments}
-                                  environmentId={primaryEnvironmentId}
-                                  resolvedTheme={resolvedTheme}
-                                  alignEnd
-                                  onExpandImage={setExpandedPreview}
-                                  onPreviewFile={setPreviewFile}
-                                  onDownloadFile={(file) => void handleDownloadFile(file)}
-                                />
-                              ) : null}
-                              {msg.text.trim().length > 0 ? (
-                                <div className="flex max-w-full flex-row-reverse items-end gap-2">
-                                  <div
-                                    style={botUserBubbleStyle(bot.avatarColor)}
-                                    className={cn(
-                                      "bot-bubble-in max-w-[min(82%,560px)] rounded-3xl border px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap wrap-break-word text-foreground",
-                                      samePrev && "rounded-tr-md",
-                                      sameNext && "rounded-br-md",
-                                    )}
-                                  >
-                                    {renderUserTextWithMentions(msg.text, bots)}
-                                  </div>
-                                  <div className="mb-1 flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover/msg:opacity-100">
-                                    <button
-                                      type="button"
-                                      aria-label={gt("复制消息")}
-                                      onClick={() => {
-                                        copyToClipboard(msg.text, undefined);
-                                        setCopiedMsgId(msg.id);
-                                        window.setTimeout(() => setCopiedMsgId(null), 1500);
-                                      }}
-                                      className="grid size-5.5 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
-                                    >
-                                      {copiedMsgId === msg.id ? (
-                                        <CheckIcon className="size-3 text-success" />
-                                      ) : (
-                                        <CopyIcon className="size-3" />
-                                      )}
-                                    </button>
-                                    <span className="text-2xs text-muted-foreground/75 tabular-nums">
-                                      {formatMessageTime(msg.createdAt)}
-                                    </span>
-                                  </div>
-                                </div>
-                              ) : null}
-                              <BotDispatchCards
-                                environmentId={primaryEnvironmentId}
-                                sourceKind="bot"
-                                messageId={msg.id}
-                                sourceId={bot.id}
-                                sessionId={activeSession.id}
-                              />
-                            </>
-                          ) : (
-                            <>
-                              {msgAttachments.length > 0 ? (
-                                <BotMessageAttachments
-                                  attachments={msgAttachments}
-                                  environmentId={primaryEnvironmentId}
-                                  resolvedTheme={resolvedTheme}
-                                  onExpandImage={setExpandedPreview}
-                                  onPreviewFile={setPreviewFile}
-                                  onDownloadFile={(file) => void handleDownloadFile(file)}
-                                />
-                              ) : null}
-                              {msg.text.trim().length > 0 ? (
-                                <div className="flex max-w-full items-end gap-2">
-                                  <div
-                                    className={cn(
-                                      "bot-bubble-in rounded-3xl bg-bot-surface px-4 py-2.5 text-sm leading-relaxed wrap-break-word text-foreground",
-                                      richWide
-                                        ? "w-full max-w-[min(96%,690px)]"
-                                        : "w-fit max-w-[min(84%,580px)]",
-                                      samePrev && "rounded-tl-md",
-                                      sameNext && "rounded-bl-md",
-                                    )}
-                                  >
-                                    <ChatMarkdown
-                                      text={msg.text}
-                                      cwd={bot.workspaceDir}
-                                      environmentId={primaryEnvironmentId}
-                                    />
-                                  </div>
-                                  <div className="mb-1 flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover/msg:opacity-100">
-                                    <span className="text-2xs text-muted-foreground/75 tabular-nums">
-                                      {formatMessageTime(msg.createdAt)}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      aria-label={gt("复制消息")}
-                                      onClick={() => {
-                                        copyToClipboard(msg.text, undefined);
-                                        setCopiedMsgId(msg.id);
-                                        window.setTimeout(() => setCopiedMsgId(null), 1500);
-                                      }}
-                                      className="grid size-5.5 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
-                                    >
-                                      {copiedMsgId === msg.id ? (
-                                        <CheckIcon className="size-3 text-success" />
-                                      ) : (
-                                        <CopyIcon className="size-3" />
-                                      )}
-                                    </button>
-                                  </div>
-                                </div>
-                              ) : null}
-                              {growthNotices(msg.id, "message")}
-                            </>
-                          )}
-                        </div>
-                      </div>
+                        msg={msg}
+                        idx={idx}
+                        showDivider={showDivider}
+                        samePrev={samePrev}
+                        sameNext={sameNext}
+                        bot={bot}
+                        bots={bots}
+                        activeSessionId={activeSession.id}
+                        primaryEnvironmentId={primaryEnvironmentId}
+                        resolvedTheme={resolvedTheme}
+                        todayLabel={todayLabel}
+                        yesterdayLabel={yesterdayLabel}
+                        copiedMsgId={copiedMsgId}
+                        onCopyMessage={handleCopyMessage}
+                        onExpandImage={setExpandedPreview}
+                        onPreviewFile={setPreviewFile}
+                        onDownloadFile={(file) => void handleDownloadFile(file)}
+                        growthNotices={growthNotices(msg.id, "message")}
+                      />
                     );
                   })}
 
-                  {sending ? (
-                    <div
-                      role="status"
-                      className="bot-bubble-in mt-2.5 inline-flex items-center gap-1.5 px-1 py-1 text-xs font-medium"
-                    >
-                      <SparkleIcon
-                        aria-hidden
-                        style={{ color: accentColor }}
-                        className="size-3.5 shrink-0"
+                  {isSubmittingCurrentSession && !hasRunningReply ? (
+                    <div className="mt-3 flex w-full max-w-full items-start gap-2.5">
+                      <BotAvatar
+                        name={bot.name}
+                        avatar={bot.avatar}
+                        avatarColor={bot.avatarColor}
+                        size="chat"
+                        className="mt-0.5"
                       />
-                      <span className="bot-steps-shimmer">
-                        <T>
-                          正在结合 <Var>{bot.name}</Var> 的职责与知识库处理请求…
-                        </T>
-                      </span>
+                      <div className="flex min-w-0 flex-1 flex-col items-start">
+                        <BotWorkLog
+                          id={`pending:${activeSession.id}`}
+                          status="running"
+                          startedAt={submittingStartedAt ?? activeSession.updatedAt}
+                          hasStreamingText={false}
+                          environmentId={primaryEnvironmentId}
+                          cwd={bot.workspaceDir}
+                          routePrefix="bot-message"
+                          className="w-full max-w-[min(96%,690px)]"
+                          dataTestAttr="message"
+                        />
+                      </div>
                     </div>
                   ) : null}
 
@@ -1831,7 +1943,7 @@ export function BotWorkspacePanel({
                           <button
                             key={prompt}
                             type="button"
-                            disabled={sending}
+                            disabled={isSessionBusy}
                             onClick={() => void sendTextPayload(promptText)}
                             className="bot-starter-chip inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-border bg-card px-3 py-1.5 text-left text-xs text-foreground/85 transition-colors hover:bg-accent hover:text-foreground active:scale-97 disabled:opacity-50"
                           >
@@ -1923,7 +2035,7 @@ export function BotWorkspacePanel({
                           files={stagedFiles}
                           environmentId={primaryEnvironmentId}
                           resolvedTheme={resolvedTheme}
-                          disabled={sending || bot.paused}
+                          disabled={bot.paused}
                           onExpandImage={setExpandedPreview}
                           onPreviewFile={setPreviewFile}
                           onRemoveImage={handleRemoveStagedImage}
@@ -1939,7 +2051,7 @@ export function BotWorkspacePanel({
                             render={
                               <button
                                 type="button"
-                                disabled={sending || bot.paused}
+                                disabled={bot.paused}
                                 aria-label={gt("添加附件或提及 Bot")}
                                 onPointerDown={(event) => event.preventDefault()}
                                 className="grid size-8.5 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45"
@@ -1972,7 +2084,7 @@ export function BotWorkspacePanel({
                           render={
                             <button
                               type="button"
-                              disabled={sending || bot.paused}
+                              disabled={bot.paused}
                               aria-label={gt("添加文件或图片")}
                               onPointerDown={(event) => event.preventDefault()}
                               onClick={() => fileInputRef.current?.click()}
@@ -1996,14 +2108,14 @@ export function BotWorkspacePanel({
                         onChange={setComposerText}
                         onSend={() => void handleSend()}
                         onPaste={handlePaste}
-                        disabled={sending || bot.paused}
+                        disabled={bot.paused}
                       />
 
                       <SharedTooltipTrigger
                         render={
                           <button
                             type="button"
-                            aria-label={sending ? gt("执行中…") : gt("发送")}
+                            aria-label={isSessionBusy ? gt("执行中…") : gt("发送")}
                             disabled={!canSend}
                             onClick={() => void handleSend()}
                             className={cn(
@@ -2014,9 +2126,9 @@ export function BotWorkspacePanel({
                             )}
                           />
                         }
-                        label={sending ? <T>执行中…</T> : <T>发送</T>}
+                        label={isSessionBusy ? <T>执行中…</T> : <T>发送</T>}
                       >
-                        {sending ? <Spinner size="sm" /> : <ArrowUpIcon className="size-4" />}
+                        {isSessionBusy ? <Spinner size="sm" /> : <ArrowUpIcon className="size-4" />}
                       </SharedTooltipTrigger>
                     </div>
                   </div>

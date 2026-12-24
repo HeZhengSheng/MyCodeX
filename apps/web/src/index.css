@@ -2876,29 +2876,6 @@ code {
 }
 
 /* OpenBot-style Bot workspace accents, surface polish, and restrained motion. */
-@keyframes bot-ring-pulse {
-  0%,
-  100% {
-    box-shadow:
-      0 0 0 2px var(--sidebar),
-      0 0 0 3.5px var(--bot-avatar-color, var(--info));
-  }
-  50% {
-    box-shadow:
-      0 0 0 2px var(--sidebar),
-      0 0 0 5px color-mix(in srgb, var(--bot-avatar-color, var(--info)) 42%, transparent);
-  }
-}
-
-@keyframes bot-shimmer-text {
-  0% {
-    background-position: 200% 0;
-  }
-  100% {
-    background-position: -200% 0;
-  }
-}
-
 @keyframes bot-bubble-in {
   from {
     opacity: 0;
@@ -2906,26 +2883,8 @@ code {
   }
 }
 
-.bot-avatar-running {
-  animation: bot-ring-pulse 1.8s ease-in-out infinite;
-}
-
 .bot-bubble-in {
   animation: bot-bubble-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.bot-steps-shimmer {
-  background: linear-gradient(
-    90deg,
-    var(--muted-foreground) 25%,
-    var(--foreground) 50%,
-    var(--muted-foreground) 75%
-  );
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: bot-shimmer-text 1.8s linear infinite;
 }
 
 .bot-composer-pill:focus-within {
@@ -2955,13 +2914,7 @@ code {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bot-avatar-running,
-  .bot-bubble-in,
-  .bot-steps-shimmer {
+  .bot-bubble-in {
     animation: none;
-  }
-  .bot-steps-shimmer {
-    background: none;
-    color: var(--muted-foreground);
   }
 }

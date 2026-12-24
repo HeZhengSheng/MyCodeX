@@ -1735,6 +1735,7 @@ it.effect(
         Layer.provideMerge(settingsLayer),
         Layer.provideMerge(McpProviderSessions.layer),
         Layer.provideMerge(projectionLayer),
+        Layer.provideMerge(NodeCrypto.layer),
         Layer.provideMerge(NodeServices.layer),
       );
 
@@ -1796,6 +1797,258 @@ it.effect(
         assert.isUndefined(cards[0]?.startupPhase);
         assert.isTrue(cards[0]?.turnItems?.every((item) => item.status === "completed") ?? false);
         const settledReasoning = cards[0]?.turnItems?.find((item) => item.type === "reasoning");
+        assert.isTrue(
+          settledReasoning?.type === "reasoning" && settledReasoning.streaming === false,
+        );
+
+        yield* bots.remove({ id: created.bot.id });
+      }).pipe(Effect.provide(appLayer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "streams live startup phase, reasoning, and tool items on direct Bot chat and persists settled thinking steps",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-direct-think-" });
+      const instanceId = ProviderInstanceId.make("antigravity-direct-think");
+      const serverConfigLayer = ServerConfig.layerTest(baseDir, baseDir).pipe(
+        Layer.provide(NodeServices.layer),
+      );
+      const botServiceLayer = BotService.layer.pipe(
+        Layer.provideMerge(serverConfigLayer),
+        Layer.provideMerge(NodeCrypto.layer),
+        Layer.provideMerge(NodeServices.layer),
+      );
+      const settingsLayer = ServerSettings.ServerSettingsService.layerTest();
+      const projectionLayer = Layer.mock(ProjectionStoreV2)({
+        getThreadSnapshot: () => Effect.die("unused"),
+      });
+
+      const driver = ProviderDriverKind.make("antigravity");
+      const finishTurnGate = yield* Deferred.make<void>();
+      const mockAdapter = {
+        openSession: ({
+          threadId,
+          providerSessionId,
+        }: ProviderAdapter.ProviderAdapterV2OpenSessionInput) =>
+          Effect.gen(function* () {
+            const pubsub = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const now = yield* DateTime.now;
+            const providerThreadId = ProviderThreadId.make(`pth:${threadId}`);
+            const providerTurnId = ProviderTurnId.make(`pturn:${threadId}`);
+            return {
+              providerSessionId,
+              events: Stream.fromPubSub(pubsub),
+              subscribeEvents: Effect.gen(function* () {
+                const sub = yield* PubSub.subscribe(pubsub);
+                return { events: Stream.fromSubscription(sub), close: Effect.void };
+              }),
+              ensureThread: () =>
+                Effect.succeed({
+                  id: providerThreadId,
+                  driver,
+                  providerInstanceId: instanceId,
+                  providerSessionId,
+                  appThreadId: threadId,
+                  ownerNodeId: null,
+                  nativeThreadRef: null,
+                  nativeConversationHeadRef: null,
+                  status: "active" as const,
+                  firstRunOrdinal: 1,
+                  lastRunOrdinal: 1,
+                  handoffIds: [],
+                  forkedFrom: null,
+                  createdAt: now,
+                  updatedAt: now,
+                }),
+              resumeThread: () => Effect.die("unused"),
+              startTurn: (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+                Effect.gen(function* () {
+                  const reasoningId = TurnItemId.make("direct-reasoning-1");
+                  const cmdId = TurnItemId.make("direct-cmd-1");
+                  yield* Effect.forkDetach(
+                    Effect.gen(function* () {
+                      yield* PubSub.publish(pubsub, {
+                        type: "provider_session.updated",
+                        driver,
+                        providerSession: {
+                          id: providerSessionId,
+                          driver,
+                          providerInstanceId: instanceId,
+                          status: "running",
+                          startupPhase: "mcp",
+                          startupPhaseThreadId: threadId,
+                          capabilities: { turns: { supportsNativeResume: false } },
+                          createdAt: now,
+                          updatedAt: now,
+                        } as never,
+                      });
+                      yield* PubSub.publish(pubsub, {
+                        type: "turn_item.updated",
+                        driver,
+                        turnItem: {
+                          id: reasoningId,
+                          threadId,
+                          runId: turnInput.runId,
+                          nodeId: turnInput.rootNodeId,
+                          providerThreadId,
+                          providerTurnId,
+                          nativeItemRef: null,
+                          parentItemId: null,
+                          ordinal: 1,
+                          status: "running",
+                          title: null,
+                          startedAt: now,
+                          completedAt: null,
+                          updatedAt: now,
+                          type: "reasoning",
+                          text: "先拆解 1+1 的加法逻辑并核对上下文",
+                          streaming: true,
+                        },
+                      });
+                      yield* PubSub.publish(pubsub, {
+                        type: "turn_item.updated",
+                        driver,
+                        turnItem: {
+                          id: cmdId,
+                          threadId,
+                          runId: turnInput.runId,
+                          nodeId: turnInput.rootNodeId,
+                          providerThreadId,
+                          providerTurnId,
+                          nativeItemRef: null,
+                          parentItemId: null,
+                          ordinal: 2,
+                          status: "running",
+                          title: null,
+                          startedAt: now,
+                          completedAt: null,
+                          updatedAt: now,
+                          type: "command_execution",
+                          input: "echo 2",
+                          output: "",
+                        },
+                      });
+                      yield* PubSub.publish(pubsub, {
+                        type: "command_output.delta",
+                        driver,
+                        threadId,
+                        itemId: cmdId,
+                        chunk: "2\n",
+                      });
+                      yield* Deferred.await(finishTurnGate);
+                      yield* PubSub.publish(pubsub, {
+                        type: "message.updated",
+                        driver,
+                        message: {
+                          id: MessageId.make(`assistant:${turnInput.message.messageId}`),
+                          threadId,
+                          runId: turnInput.runId,
+                          nodeId: turnInput.rootNodeId,
+                          role: "assistant",
+                          createdBy: "agent",
+                          creationSource: "provider",
+                          text: "结果是 2。",
+                          attachments: [],
+                          streaming: false,
+                          createdAt: now,
+                          updatedAt: now,
+                        },
+                      });
+                      yield* PubSub.publish(pubsub, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId,
+                        runOrdinal: 1 as never,
+                        status: "completed",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    }),
+                  );
+                }),
+              interruptTurn: () => Effect.void,
+              respondToRuntimeRequest: () => Effect.void,
+              readThreadSnapshot: () => Effect.die("unused"),
+              rollbackThread: () => Effect.die("unused"),
+              forkThread: () => Effect.die("unused"),
+            };
+          }),
+      } as unknown as ProviderAdapter.ProviderAdapterV2["Service"];
+
+      const mockInstance = {
+        instanceId,
+        driverKind: "antigravity",
+        enabled: true,
+        orchestrationAdapter: mockAdapter,
+      } as unknown as ProviderInstance;
+      const providerLayer = Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+        listInstances: Effect.succeed([mockInstance]),
+        getInstance: (id) => Effect.succeed(id === instanceId ? mockInstance : undefined),
+      });
+
+      const appLayer = BotRunner.layer.pipe(
+        Layer.provideMerge(BotToolRelay.layer.pipe(Layer.provide(botServiceLayer))),
+        Layer.provideMerge(botServiceLayer),
+        Layer.provideMerge(providerLayer),
+        Layer.provideMerge(Layer.mock(TextGenerators.TextGenerators)({})),
+        Layer.provideMerge(settingsLayer),
+        Layer.provideMerge(McpProviderSessions.layer),
+        Layer.provideMerge(projectionLayer),
+        Layer.provideMerge(NodeCrypto.layer),
+        Layer.provideMerge(NodeServices.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        yield* BotRunner;
+        const bots = yield* BotService;
+        const created = yield* bots.upsert({
+          name: "Alam",
+          soul: "MX 产品经理",
+          primaryModel: `${instanceId}::gemini-4-hydrogen`,
+        });
+
+        const sendFiber = yield* bots
+          .sendMessage({
+            botId: created.bot.id,
+            text: "1+1",
+          })
+          .pipe(Effect.forkChild);
+
+        const liveSnapshot = yield* bots.subscribeList().pipe(
+          Stream.filter(({ bots: liveBots }) => {
+            const liveBot = liveBots.find((b) => b.id === created.bot.id);
+            const reply = liveBot?.messages.find((m) => m.role === "bot" && m.status === "running");
+            const cmd = reply?.turnItems?.find((item) => item.type === "command_execution");
+            return (
+              reply?.providerDriver === "antigravity" &&
+              cmd?.type === "command_execution" &&
+              cmd.output === "2\n"
+            );
+          }),
+          Stream.runHead,
+        );
+        if (liveSnapshot._tag === "None") {
+          return yield* Effect.die("Expected live direct reply with thinking items");
+        }
+        const liveReply = liveSnapshot.value.bots
+          .find((b) => b.id === created.bot.id)!
+          .messages.find((m) => m.role === "bot" && m.status === "running")!;
+        assert.isUndefined(liveReply.startupPhase);
+        assert.strictEqual(liveReply.turnItems?.length, 2);
+
+        yield* Deferred.succeed(finishTurnGate, undefined);
+        const sent = yield* Fiber.join(sendFiber);
+        const finalReply = sent.bot.messages.at(-1)!;
+        assert.strictEqual(finalReply.text, "结果是 2。");
+        assert.strictEqual(finalReply.status, "completed");
+        assert.isUndefined(finalReply.startupPhase);
+        assert.isDefined(finalReply.completedAt);
+        assert.isTrue(finalReply.turnItems?.every((item) => item.status === "completed") ?? false);
+        const settledReasoning = finalReply.turnItems?.find((item) => item.type === "reasoning");
         assert.isTrue(
           settledReasoning?.type === "reasoning" && settledReasoning.streaming === false,
         );

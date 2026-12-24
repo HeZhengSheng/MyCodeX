@@ -1,14 +1,18 @@
 import * as NodeUtil from "node:util";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -16,6 +20,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import {
   type BotAddKnowledgeInput,
   type BotChatMessage,
+  type BotChatMessageStatus,
   type BotContextPack,
   type BotCreateSessionInput,
   type BotDeleteInput,
@@ -52,6 +57,8 @@ import {
   type BotUpsertInput,
   type ChatAttachment,
   type IsoDateTime,
+  type OrchestrationV2TurnItem,
+  type ProviderDriverKind,
 } from "@t3tools/contracts";
 
 import {
@@ -66,8 +73,12 @@ import {
 } from "../orchestration-v2/AttachmentClaims.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import {
+  appendCommandOutputDelta,
+  compactDispatchTurnItem,
   makeBotContextPack,
   makeBotDispatch,
+  settleDispatchTurnItems,
+  upsertDispatchTurnItem,
   type BotDispatchActivityUpdate,
   type BotDispatchExecution,
   type DispatchBotsInput,
@@ -93,6 +104,7 @@ const LEGACY_BOT_SESSION_TITLE = "默认对话";
 
 const DEFAULT_AVATAR_COLOR = "#0f766e";
 const MAX_DERIVED_TITLE_CHARS = 28;
+const LIVE_BROADCAST_INTERVAL_MS = 100;
 
 export interface BotTurnExecutionInput {
   readonly bot: BotRecord;
@@ -104,6 +116,8 @@ export interface BotTurnExecutionInput {
   readonly attachments?: ReadonlyArray<ChatAttachment>;
   readonly dispatch?: BotDispatchExecution;
   readonly context?: BotContextPack;
+  readonly onProgress?: (text: string) => Effect.Effect<void>;
+  readonly onActivity?: (activity: BotDispatchActivityUpdate) => Effect.Effect<void>;
   readonly onDispatchProgress?: (text: string) => Effect.Effect<void>;
   readonly onDispatchActivity?: (activity: BotDispatchActivityUpdate) => Effect.Effect<void>;
 }
@@ -201,7 +215,12 @@ export function botSessionConversationHistory(
     readonly fromDispatch?: boolean;
   }> = [];
   for (const message of session.messages) {
-    if (message.dispatchId !== undefined || message.text.startsWith("⏳ ")) continue;
+    if (
+      message.dispatchId !== undefined ||
+      message.status === "running" ||
+      message.text.startsWith("⏳ ")
+    )
+      continue;
     result.push({
       id: message.id,
       role: message.role,
@@ -308,6 +327,11 @@ export interface BotServiceShape {
     readonly text: string;
     readonly attachments?: ReadonlyArray<ChatAttachment>;
     readonly dispatchId?: string;
+    readonly status?: BotChatMessageStatus;
+    readonly providerDriver?: ProviderDriverKind;
+    readonly startedAt?: IsoDateTime;
+    readonly completedAt?: IsoDateTime;
+    readonly turnItems?: ReadonlyArray<OrchestrationV2TurnItem>;
   }) => Effect.Effect<BotRecord, BotError>;
   readonly registerTurnExecutor: (executor: BotTurnExecutor) => Effect.Effect<void>;
 }
@@ -469,9 +493,25 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           ];
           changed = true;
         } else {
+          const settledAt = yield* DateTime.now;
+          const settledIso = DateTime.formatIso(settledAt) as IsoDateTime;
           sessions = rawBot.sessions.map((session) => {
-            const cleaned = session.messages.filter((message) => message.dispatchId === undefined);
-            if (cleaned.length !== session.messages.length) {
+            let sessionChanged = false;
+            const cleaned = session.messages
+              .filter((message) => message.dispatchId === undefined)
+              .map((message): BotChatMessage => {
+                if (message.status !== "running") return message;
+                sessionChanged = true;
+                const { startupPhase: _startupPhase, ...rest } = message;
+                const settledItems = settleDispatchTurnItems(rest.turnItems, "failed", settledAt);
+                return {
+                  ...rest,
+                  status: "failed",
+                  completedAt: rest.completedAt ?? settledIso,
+                  ...(settledItems ? { turnItems: settledItems } : {}),
+                };
+              });
+            if (cleaned.length !== session.messages.length || sessionChanged) {
               changed = true;
               return { ...session, messages: cleaned };
             }
@@ -530,9 +570,55 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
       const changesPubSub = yield* PubSub.sliding<void>(1);
       const stateLock = Semaphore.makeUnsafe(1);
       const sessionLocks = new Map<string, Semaphore.Semaphore>();
+      const liveReplies = new Map<
+        string,
+        {
+          readonly botId: BotId;
+          readonly sessionId: BotSessionId;
+          readonly message: BotChatMessage;
+        }
+      >();
       let registeredExecutor: BotTurnExecutor | null = null;
       let reflectionRunner: BotReflectionRunner | undefined;
       const lastProjection = new Map<BotId, StoredBotRecord>();
+
+      let lastLiveBroadcastAt = -LIVE_BROADCAST_INTERVAL_MS;
+      let liveBroadcastFiber: Fiber.Fiber<void, never> | null = null;
+      const cancelPendingLiveBroadcast = Effect.suspend(() => {
+        const fiber = liveBroadcastFiber;
+        if (fiber === null) return Effect.void;
+        liveBroadcastFiber = null;
+        return Fiber.interrupt(fiber);
+      });
+      yield* Scope.addFinalizer(scope, cancelPendingLiveBroadcast);
+
+      const publishNow = Effect.gen(function* () {
+        yield* cancelPendingLiveBroadcast;
+        lastLiveBroadcastAt = yield* Clock.currentTimeMillis;
+        yield* PubSub.publish(changesPubSub, undefined);
+      });
+
+      const publishLiveThrottled = Effect.gen(function* () {
+        const nowMs = yield* Clock.currentTimeMillis;
+        const elapsed = nowMs - lastLiveBroadcastAt;
+        // Under an unadvanced TestClock (epoch 0), publish immediately so deterministic tests do not stall on sleep.
+        if (nowMs === 0 || elapsed >= LIVE_BROADCAST_INTERVAL_MS) {
+          yield* publishNow;
+          return;
+        }
+        if (liveBroadcastFiber !== null) return;
+        const waitMs = Math.max(10, LIVE_BROADCAST_INTERVAL_MS - elapsed);
+        liveBroadcastFiber = yield* Effect.sleep(Duration.millis(waitMs)).pipe(
+          Effect.andThen(
+            Effect.gen(function* () {
+              liveBroadcastFiber = null;
+              lastLiveBroadcastAt = yield* Clock.currentTimeMillis;
+              yield* PubSub.publish(changesPubSub, undefined);
+            }),
+          ),
+          Effect.forkIn(scope),
+        );
+      });
 
       const getSessionLock = (botId: BotId, sessionId: BotSessionId) => {
         const key = `${botId}:${sessionId}`;
@@ -569,7 +655,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         const current = yield* SubscriptionRef.get(stateRef);
         const next = updater(current);
         yield* SubscriptionRef.set(stateRef, next);
-        yield* PubSub.publish(changesPubSub, undefined);
+        yield* publishNow;
         return next;
       });
 
@@ -577,6 +663,38 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         const now = yield* DateTime.now;
         return DateTime.formatIso(now) as IsoDateTime;
       });
+
+      const mergeLiveReplies = (bot: BotRecord): BotRecord => {
+        if (liveReplies.size === 0) return bot;
+        const matching: Array<{
+          readonly sessionId: BotSessionId;
+          readonly message: BotChatMessage;
+        }> = [];
+        for (const entry of liveReplies.values()) {
+          if (entry.botId === bot.id) {
+            matching.push({ sessionId: entry.sessionId, message: entry.message });
+          }
+        }
+        if (matching.length === 0) return bot;
+        const sessions = getBotSessions(bot).map((session) => {
+          const forSession = matching.filter((entry) => entry.sessionId === session.id);
+          if (forSession.length === 0) return session;
+          let messages = session.messages;
+          for (const { message } of forSession) {
+            const idx = messages.findIndex((existing) => existing.id === message.id);
+            messages =
+              idx >= 0
+                ? messages.map((existing, i) => (i === idx ? message : existing))
+                : [...messages, message];
+          }
+          return { ...session, messages };
+        });
+        return {
+          ...bot,
+          sessions,
+          messages: sessions[0]?.messages ?? bot.messages,
+        };
+      };
 
       const list: BotServiceShape["list"] = SubscriptionRef.get(stateRef).pipe(
         Effect.map((bots) => {
@@ -589,7 +707,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 reflectedDispatchIds: _dispatch,
                 growthStartedAt: _startedAt,
                 ...bot
-              }) => bot,
+              }) => mergeLiveReplies(bot),
             ),
             ...(dispatches.length === 0 ? {} : { dispatches }),
           };
@@ -1089,7 +1207,8 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         const session = sessions.find((entry) => entry.id === sessionId);
         if (
           !session?.messages.some(
-            (entry) => entry.id === messageId && !entry.text.startsWith("⏳ "),
+            (entry) =>
+              entry.id === messageId && entry.status !== "running" && !entry.text.startsWith("⏳ "),
           )
         )
           return;
@@ -1281,12 +1400,18 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               const now = yield* nowIso();
               const messageId = input.messageId ?? `msg_${yield* random.uuidV4()}`;
               const existingIdx = targetSession.messages.findIndex((m) => m.id === messageId);
-              const dispatchId =
-                input.dispatchId ?? targetSession.messages[existingIdx]?.dispatchId;
+              const existing = existingIdx >= 0 ? targetSession.messages[existingIdx] : undefined;
+              const dispatchId = input.dispatchId ?? existing?.dispatchId;
               const attachments =
-                input.attachments !== undefined
-                  ? input.attachments
-                  : targetSession.messages[existingIdx]?.attachments;
+                input.attachments !== undefined ? input.attachments : existing?.attachments;
+              const status = input.status ?? existing?.status;
+              const providerDriver = input.providerDriver ?? existing?.providerDriver;
+              const startedAt = input.startedAt ?? existing?.startedAt;
+              const completedAt = input.completedAt ?? existing?.completedAt;
+              const turnItems =
+                input.turnItems !== undefined
+                  ? input.turnItems.map(compactDispatchTurnItem)
+                  : existing?.turnItems;
               const entry: BotChatMessage = {
                 ...(dispatchId === undefined ? {} : { dispatchId }),
                 id: messageId,
@@ -1294,7 +1419,12 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 sender: input.sender,
                 text: input.text,
                 ...(attachments && attachments.length > 0 ? { attachments } : {}),
-                createdAt: existingIdx >= 0 ? targetSession.messages[existingIdx]!.createdAt : now,
+                ...(status === undefined ? {} : { status }),
+                ...(providerDriver === undefined ? {} : { providerDriver }),
+                ...(startedAt === undefined ? {} : { startedAt }),
+                ...(completedAt === undefined ? {} : { completedAt }),
+                ...(turnItems && turnItems.length > 0 ? { turnItems } : {}),
+                createdAt: existing ? existing.createdAt : now,
               };
               const nextMessages =
                 existingIdx >= 0
@@ -1363,7 +1493,8 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         uuid: () => random.uuidV4(),
         bots: () => SubscriptionRef.get(stateRef),
         resumeBot: (id) => setPaused({ id, paused: false }),
-        notify: PubSub.publish(changesPubSub, undefined),
+        notify: publishNow,
+        notifyLive: publishLiveThrottled,
         onCompleted: (card) => reflectionRunner?.notify({ botId: card.botId }) ?? Effect.void,
         run: Effect.fn("BotService.runDispatchedTurn")(function* (input) {
           if (!registeredExecutor || !input.dispatch) {
@@ -1550,13 +1681,66 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 return { bot: updated };
               }
 
-              yield* recordMessage({
+              const startedAt = yield* nowIso();
+              const liveKey = `${target.id}:${sessionId}:${replyMessageId}`;
+              liveReplies.set(liveKey, {
                 botId: target.id,
                 sessionId,
-                messageId: replyMessageId,
-                role: "bot",
-                sender: target.name,
-                text: "⏳ 正在结合知识库与模型进行推理...",
+                message: {
+                  id: replyMessageId,
+                  role: "bot",
+                  sender: target.name,
+                  text: "",
+                  status: "running",
+                  startedAt,
+                  createdAt: startedAt,
+                },
+              });
+              yield* publishNow;
+
+              const onProgress = Effect.fn("BotService.onDirectProgress")(function* (text: string) {
+                const currentLive = liveReplies.get(liveKey);
+                if (!currentLive || currentLive.message.text === text) return;
+                liveReplies.set(liveKey, {
+                  ...currentLive,
+                  message: { ...currentLive.message, text },
+                });
+                yield* publishLiveThrottled;
+              });
+
+              const onActivity = Effect.fn("BotService.onDirectActivity")(function* (
+                activity: BotDispatchActivityUpdate,
+              ) {
+                const currentLive = liveReplies.get(liveKey);
+                if (!currentLive) return;
+                const existingMsg = currentLive.message;
+                let nextMsg: BotChatMessage;
+                if (activity.kind === "provider") {
+                  const { startupPhase: _prevPhase, ...withoutPhase } = existingMsg;
+                  nextMsg = {
+                    ...withoutPhase,
+                    providerDriver: activity.driver,
+                    ...(activity.startupPhase !== undefined
+                      ? { startupPhase: activity.startupPhase }
+                      : {}),
+                  };
+                } else if (activity.kind === "turn_item") {
+                  const { startupPhase: _prevPhase, ...withoutPhase } = existingMsg;
+                  nextMsg = {
+                    ...withoutPhase,
+                    turnItems: upsertDispatchTurnItem(existingMsg.turnItems, activity.turnItem),
+                  };
+                } else {
+                  const nextItems = appendCommandOutputDelta(
+                    existingMsg.turnItems,
+                    activity.itemId,
+                    activity.chunk,
+                  );
+                  if (nextItems === existingMsg.turnItems) return;
+                  nextMsg = { ...existingMsg, ...(nextItems ? { turnItems: nextItems } : {}) };
+                }
+                liveReplies.set(liveKey, { ...currentLive, message: nextMsg });
+                yield* publishLiveThrottled;
               });
 
               const refreshedList = yield* SubscriptionRef.get(stateRef);
@@ -1564,7 +1748,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               const refreshedSession = getBotSessions(refreshedTarget).find(
                 (session) => session.id === sessionId,
               );
-              yield* registeredExecutor({
+              const execExit = yield* registeredExecutor({
                 bot: refreshedTarget,
                 sessionId,
                 ...(refreshedSession ? { session: refreshedSession } : {}),
@@ -1573,7 +1757,62 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 replyMessageId,
                 ...(attachments.length > 0 ? { attachments } : {}),
                 context,
-              });
+                onProgress,
+                onActivity,
+              }).pipe(Effect.exit);
+
+              const liveSnapshot = liveReplies.get(liveKey)?.message;
+              liveReplies.delete(liveKey);
+
+              if (execExit._tag === "Failure") {
+                yield* publishNow;
+                return yield* Effect.failCause(execExit.cause);
+              }
+
+              const returned = execExit.value;
+              const latestAfterExec = (yield* SubscriptionRef.get(stateRef)).find(
+                (b) => b.id === target.id,
+              );
+              const recordedByExecutor = latestAfterExec
+                ? getBotSessions(latestAfterExec)
+                    .find((session) => session.id === sessionId)
+                    ?.messages.find((m) => m.id === replyMessageId)
+                : undefined;
+              const finalText =
+                typeof returned === "string" && returned.trim().length > 0
+                  ? returned
+                  : liveSnapshot?.text.trim().length
+                    ? liveSnapshot.text
+                    : (recordedByExecutor?.text ?? "");
+              const settledAt = yield* DateTime.now;
+              const completedAt = DateTime.formatIso(settledAt) as IsoDateTime;
+              const failedReply = finalText.startsWith("⚠️ ");
+              const finalStatus: BotChatMessageStatus = failedReply ? "failed" : "completed";
+              const settledItems = settleDispatchTurnItems(
+                liveSnapshot?.turnItems,
+                finalStatus,
+                settledAt,
+              );
+
+              if (finalText.trim().length > 0 || (settledItems && settledItems.length > 0)) {
+                yield* recordMessage({
+                  botId: target.id,
+                  sessionId,
+                  messageId: replyMessageId,
+                  role: "bot",
+                  sender: target.name,
+                  text: finalText,
+                  status: finalStatus,
+                  ...(liveSnapshot?.providerDriver
+                    ? { providerDriver: liveSnapshot.providerDriver }
+                    : {}),
+                  startedAt: liveSnapshot?.startedAt ?? startedAt,
+                  completedAt,
+                  ...(settledItems && settledItems.length > 0 ? { turnItems: settledItems } : {}),
+                });
+              } else {
+                yield* publishNow;
+              }
 
               yield* markReplyFinished(target.id, sessionId, replyMessageId);
               if (reflectionRunner) yield* reflectionRunner.notify({ botId: target.id, sessionId });

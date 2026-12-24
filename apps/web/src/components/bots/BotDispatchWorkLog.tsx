@@ -3,9 +3,12 @@ import { presentProviderStarting } from "@t3tools/client-runtime/state/thread-ex
 import {
   ProviderInstanceId,
   RunId,
+  type BotChatMessage,
   type BotDispatchRequest,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2TurnItem,
+  type ProviderDriverKind,
 } from "@t3tools/contracts";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { useMessages } from "gt-react";
@@ -82,15 +85,43 @@ function BotTurnFoldRow({
   );
 }
 
-export function BotDispatchWorkLog({
-  card,
-  environmentId,
-  cwd,
-}: {
-  readonly card: BotDispatchRequest;
+export interface BotWorkLogProps {
+  readonly id: string;
+  readonly status:
+    | "running"
+    | "completed"
+    | "failed"
+    | "cancelled"
+    | "paused"
+    | "needs_confirmation";
+  readonly providerDriver?: ProviderDriverKind | undefined;
+  readonly startupPhase?: string | undefined;
+  readonly startedAt: string;
+  readonly completedAt?: string | undefined;
+  readonly turnItems?: ReadonlyArray<OrchestrationV2TurnItem> | undefined;
+  readonly hasStreamingText: boolean;
   readonly environmentId: EnvironmentId;
   readonly cwd?: string | undefined;
-}) {
+  readonly routePrefix?: string | undefined;
+  readonly className?: string | undefined;
+  readonly dataTestAttr?: string | undefined;
+}
+
+export function BotWorkLog({
+  id,
+  status,
+  providerDriver,
+  startupPhase,
+  startedAt,
+  completedAt,
+  turnItems: rawTurnItems,
+  hasStreamingText,
+  environmentId,
+  cwd,
+  routePrefix = "bot-work",
+  className,
+  dataTestAttr,
+}: BotWorkLogProps) {
   const parentCtx = use(TimelineRowCtx);
   const messages = useMessages();
   const settingsTimestampFormat = useClientSettings((settings) => settings.timestampFormat);
@@ -105,15 +136,13 @@ export function BotDispatchWorkLog({
     expandedEntries: new Set(),
   }));
 
-  const turnItems = card.turnItems ?? [];
-  const isRunning = card.status === "running";
-  const hasStreamingText = Boolean(card.streamingText?.trim());
+  const turnItems = rawTurnItems ?? [];
+  const isRunning = status === "running";
   if (!isRunning && turnItems.length === 0) {
     return null;
   }
 
-  const runId = turnItems[0]?.runId ?? RunId.make(`bot-dispatch:${card.id}`);
-  const startedAt = card.startedAt ?? card.createdAt;
+  const runId = turnItems[0]?.runId ?? RunId.make(`${routePrefix}:${id}`);
   const visibleTurnItems: OrchestrationV2ProjectedTurnItem[] = turnItems.map((item, index) => ({
     position: index,
     visibility: "local",
@@ -125,17 +154,17 @@ export function BotDispatchWorkLog({
   const starting =
     isRunning && turnItems.length === 0 && !hasStreamingText
       ? presentProviderStarting({
-          instanceId: ProviderInstanceId.make(card.providerDriver ?? "pending"),
-          driver: card.providerDriver,
-          phase: card.startupPhase,
+          instanceId: ProviderInstanceId.make(providerDriver ?? "pending"),
+          driver: providerDriver,
+          phase: startupPhase,
         })
       : null;
 
   const latestRun: TimelineLatestRun = {
     runId,
-    status: isRunning ? "running" : card.status === "failed" ? "failed" : "completed",
+    status: isRunning ? "running" : status === "failed" ? "failed" : "completed",
     startedAt,
-    completedAt: isRunning ? null : (card.updatedAt ?? card.createdAt),
+    completedAt: isRunning ? null : (completedAt ?? startedAt),
     turnEnded: !isRunning,
     ...starting,
   };
@@ -195,7 +224,7 @@ export function BotDispatchWorkLog({
     onReplyToResponse: undefined,
     listRef,
     timestampFormat: parentCtx?.timestampFormat ?? settingsTimestampFormat,
-    routeThreadKey: `bot-dispatch:${card.id}`,
+    routeThreadKey: `${routePrefix}:${id}`,
     threadRef: null,
     markdownCwd: cwd,
     resolvedTheme: parentCtx?.resolvedTheme ?? appearanceTheme,
@@ -250,7 +279,11 @@ export function BotDispatchWorkLog({
     <TooltipProvider>
       <TimelineRowActivityCtx value={activityState}>
         <TimelineRowCtx value={sharedState}>
-          <div className="mt-2" data-bot-dispatch-worklog={card.id}>
+          <div
+            className={className ?? "mt-2"}
+            data-bot-dispatch-worklog={dataTestAttr === "dispatch" ? id : undefined}
+            data-bot-message-worklog={dataTestAttr === "message" ? id : undefined}
+          >
             {rows.map((row) => {
               const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
               const isWorkLogRow =
@@ -322,5 +355,61 @@ export function BotDispatchWorkLog({
         </TimelineRowCtx>
       </TimelineRowActivityCtx>
     </TooltipProvider>
+  );
+}
+
+export function BotMessageWorkLog({
+  message,
+  environmentId,
+  cwd,
+}: {
+  readonly message: BotChatMessage;
+  readonly environmentId: EnvironmentId;
+  readonly cwd?: string | undefined;
+}) {
+  return (
+    <BotWorkLog
+      id={message.id}
+      status={message.status ?? "completed"}
+      providerDriver={message.providerDriver}
+      startupPhase={message.startupPhase}
+      startedAt={message.startedAt ?? message.createdAt}
+      completedAt={message.completedAt ?? message.createdAt}
+      turnItems={message.turnItems}
+      hasStreamingText={Boolean(message.text.trim())}
+      environmentId={environmentId}
+      cwd={cwd}
+      routePrefix="bot-message"
+      className="w-full max-w-[min(96%,690px)]"
+      dataTestAttr="message"
+    />
+  );
+}
+
+export function BotDispatchWorkLog({
+  card,
+  environmentId,
+  cwd,
+}: {
+  readonly card: BotDispatchRequest;
+  readonly environmentId: EnvironmentId;
+  readonly cwd?: string | undefined;
+}) {
+  return (
+    <BotWorkLog
+      id={card.id}
+      status={card.status}
+      providerDriver={card.providerDriver}
+      startupPhase={card.startupPhase}
+      startedAt={card.startedAt ?? card.createdAt}
+      completedAt={card.updatedAt ?? card.createdAt}
+      turnItems={card.turnItems}
+      hasStreamingText={Boolean(card.streamingText?.trim())}
+      environmentId={environmentId}
+      cwd={cwd}
+      routePrefix="bot-dispatch"
+      className="mt-2"
+      dataTestAttr="dispatch"
+    />
   );
 }

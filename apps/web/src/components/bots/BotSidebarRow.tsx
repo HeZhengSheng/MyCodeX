@@ -92,7 +92,12 @@ export function BotSidebarRow({
   const [contextAnchor, setContextAnchor] = useState<VirtualPointAnchor | null>(null);
 
   const needsConfirmation = dispatches.some((entry) => entry.status === "needs_confirmation");
-  const running = dispatches.some((entry) => entry.status === "running");
+  const running =
+    dispatches.some((entry) => entry.status === "running") ||
+    (bot.sessions ?? []).some((session) =>
+      session.messages.some((message) => message.status === "running"),
+    ) ||
+    bot.messages.some((message) => message.status === "running");
   const status = needsConfirmation
     ? "needs_confirmation"
     : running

@@ -172,6 +172,9 @@ export const BotDispatchActionInput = Schema.Struct({
 });
 export type BotDispatchActionInput = typeof BotDispatchActionInput.Type;
 
+export const BotChatMessageStatus = Schema.Literals(["running", "completed", "failed"]);
+export type BotChatMessageStatus = typeof BotChatMessageStatus.Type;
+
 export const BotChatMessage = Schema.Struct({
   id: TrimmedNonEmptyString,
   role: Schema.Literals(["user", "bot", "system"]),
@@ -180,6 +183,12 @@ export const BotChatMessage = Schema.Struct({
   attachments: Schema.optional(Schema.Array(ChatAttachment)),
   createdAt: IsoDateTime,
   dispatchId: Schema.optional(TrimmedNonEmptyString),
+  status: Schema.optional(BotChatMessageStatus),
+  providerDriver: Schema.optional(ProviderDriverKind),
+  startupPhase: Schema.optional(Schema.String),
+  startedAt: Schema.optional(IsoDateTime),
+  completedAt: Schema.optional(IsoDateTime),
+  turnItems: Schema.optional(Schema.Array(OrchestrationV2TurnItemJson)),
 });
 export type BotChatMessage = typeof BotChatMessage.Type;
 

@@ -1,7 +1,8 @@
 import type { BotRecord } from "@t3tools/contracts";
-import { BotIcon, PauseIcon } from "lucide-react";
-import type { CSSProperties } from "react";
+import { BotIcon, PauseIcon, UserIcon } from "lucide-react";
+import { type CSSProperties, useState } from "react";
 import { cn } from "~/lib/utils";
+import { useUserProfile } from "../../state/userProfile";
 import { resolveBotAccentColor } from "./botTheme";
 
 export type BotAvatarIdentity = Pick<BotRecord, "name" | "avatar"> & {
@@ -13,6 +14,7 @@ const avatarSizes = {
   xs: "size-5 rounded-md text-3xs",
   compact: "size-6 rounded-lg text-2xs",
   sm: "size-6.5 rounded-lg text-2xs",
+  chat: "size-8 rounded-full text-xs",
   default: "size-9.5 rounded-xl text-sm",
   md: "size-9.5 rounded-xl text-sm",
   lg: "size-14 rounded-2xl text-xl",
@@ -81,7 +83,6 @@ export function BotAvatar({
       className={cn(
         "grid shrink-0 place-items-center overflow-hidden leading-none font-bold select-none",
         avatarSizes[size],
-        status === "running" && "bot-avatar-running",
         status === "paused" && "grayscale-65 brightness-90",
         className,
       )}
@@ -140,6 +141,49 @@ export function BotAvatar({
           {unreadCount > 99 ? "99+" : unreadCount}
         </span>
       ) : null}
+    </span>
+  );
+}
+
+export function BotUserAvatar({
+  size = "chat",
+  className,
+}: {
+  size?: keyof typeof avatarSizes;
+  className?: string;
+}) {
+  const profile = useUserProfile();
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const imageUrl = profile?.imageUrl && failedUrl !== profile.imageUrl ? profile.imageUrl : null;
+  const initial = profile?.displayName
+    ? Array.from(profile.displayName.trim())[0]?.toLocaleUpperCase()
+    : undefined;
+
+  return (
+    <span
+      aria-hidden
+      data-slot="bot-user-avatar"
+      className={cn(
+        "grid shrink-0 place-items-center overflow-hidden bg-muted leading-none font-semibold text-muted-foreground ring-1 ring-border/70 select-none",
+        avatarSizes[size],
+        className,
+      )}
+    >
+      {imageUrl ? (
+        <img
+          src={imageUrl}
+          alt=""
+          width={64}
+          height={64}
+          className="size-full object-cover"
+          draggable={false}
+          onError={() => setFailedUrl(imageUrl)}
+        />
+      ) : initial ? (
+        initial
+      ) : (
+        <UserIcon className="size-4" />
+      )}
     </span>
   );
 }

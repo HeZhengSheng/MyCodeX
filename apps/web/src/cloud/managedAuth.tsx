@@ -16,6 +16,7 @@ import { useEffect, type ReactNode } from "react";
 import { environmentCatalog } from "../connection/catalog";
 import { runtime } from "../lib/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { setUserProfile, type UserProfile } from "../state/userProfile";
 import { resolveRelayClerkTokenOptions } from "./publicConfig";
 
 export function deactivateManagedRelayAuthentication(): void {
@@ -33,6 +34,23 @@ export function activateManagedRelayAuthentication(
 }
 
 type ClerkInstance = ReturnType<typeof useClerk>;
+
+function extractClerkUserProfile(
+  user: ClerkInstance["user"] | null | undefined,
+): UserProfile | null {
+  if (!user) return null;
+  const imageUrl =
+    typeof user.imageUrl === "string" && user.imageUrl.trim().length > 0
+      ? user.imageUrl.trim()
+      : null;
+  const displayName =
+    user.fullName?.trim() ||
+    user.firstName?.trim() ||
+    user.username?.trim() ||
+    user.primaryEmailAddress?.emailAddress?.trim() ||
+    null;
+  return { imageUrl, displayName };
+}
 
 function clerkTokenReader(clerk: ClerkInstance): () => Promise<string | null> {
   return async () =>
@@ -68,7 +86,18 @@ export function ManagedRelayAuthProvider({ children }: { readonly children: Reac
   // ClerkProvider creates the Clerk instance and owns its lifetime, so the
   // account service observes it for as long as this provider is mounted.
   const clerk = useClerk();
-  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- attaches the Clerk instance to the managed relay account service for the provider's lifetime
-  useEffect(() => managedRelayAccountService.attach(clerk), [clerk]);
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- attaches the Clerk instance to the managed relay account service and syncs user profile avatar for the provider's lifetime
+  useEffect(() => {
+    const detach = managedRelayAccountService.attach(clerk);
+    setUserProfile(extractClerkUserProfile(clerk.user));
+    const unsubscribeProfile = clerk.addListener(({ user }) => {
+      setUserProfile(extractClerkUserProfile(user));
+    });
+    return () => {
+      unsubscribeProfile();
+      setUserProfile(null);
+      detach();
+    };
+  }, [clerk]);
   return children;
 }

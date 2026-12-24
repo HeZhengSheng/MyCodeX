@@ -134,6 +134,7 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
           .filter(
             (entry) =>
               entry.dispatchId === undefined &&
+              entry.status !== "running" &&
               (entry.text.trim().length > 0 || (entry.attachments?.length ?? 0) > 0),
           )
           .toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
