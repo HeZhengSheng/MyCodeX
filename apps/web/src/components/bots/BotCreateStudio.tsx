@@ -6,8 +6,16 @@ import {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
-import { ArrowLeftIcon, CheckIcon, PencilIcon, PlusIcon, UploadIcon, XIcon } from "lucide-react";
-import { type ChangeEvent, useEffect, useRef, useState } from "react";
+import {
+  CheckIcon,
+  ChevronLeftIcon,
+  PencilIcon,
+  UploadIcon,
+  XIcon,
+  // oxlint-disable-next-line mxcode/no-sparkles-icon -- Decorative four-point marker from the Bot prompt design.
+  SparkleIcon,
+} from "lucide-react";
+import { type ChangeEvent, type CSSProperties, useEffect, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { isElectron } from "../../env";
@@ -181,28 +189,31 @@ export function BotCreateStudio({
   };
 
   return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+    <SidebarInset
+      style={{ "--bot-accent": avatarColor } as CSSProperties}
+      className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
+    >
       {/* Prototype .studio-header */}
       <WorkspacePageHeader
         electron={isElectron}
         className="h-12.5 justify-between border-b border-border/70 bg-background px-4 sm:px-5"
       >
-        <div className="flex items-center gap-2.5 [-webkit-app-region:no-drag]">
+        <div className="flex items-center gap-2 [-webkit-app-region:no-drag]">
           <button
             type="button"
             onClick={() => void navigate({ to: "/" })}
-            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
-            <ArrowLeftIcon className="size-3.5" />
+            <ChevronLeftIcon className="size-3.5" />
             <T>返回对话</T>
           </button>
-          <span className="h-3.5 w-px bg-border" aria-hidden="true" />
+          <span className="h-4.5 w-px bg-border" aria-hidden="true" />
           <span className="text-sm font-semibold text-foreground">
             <T>新建数字员工 Bot</T>
           </span>
         </div>
-        <span className="text-2xs text-muted-foreground [-webkit-app-region:no-drag]">
-          <T>模板化引导</T>
+        <span className="text-2xs text-muted-foreground/80 [-webkit-app-region:no-drag]">
+          /bots/new · <T>模板化引导</T>
         </span>
       </WorkspacePageHeader>
 
@@ -211,16 +222,16 @@ export function BotCreateStudio({
           <h1 className="text-xl font-bold tracking-tight text-foreground">
             <T>为你的团队添一位新搭档</T>
           </h1>
-          <p className="mt-1 mb-5 text-sm text-muted-foreground">
+          <p className="mt-1 mb-6 text-sm text-muted-foreground">
             <T>挑一个内置岗位模板快速起手，或者直接自定义名称、角色职责与模型。</T>
           </p>
 
-          {/* Horizontal Template Carousel */}
-          <section className="mb-5.5 space-y-2.5">
+          {/* Horizontal Snap Template Carousel */}
+          <section className="mb-6 space-y-2.5">
             <div className="text-xs font-semibold text-muted-foreground">
               <T>场景预设模板（点击一键填入）</T>
             </div>
-            <div className="flex gap-2.5 overflow-x-auto pb-1.5">
+            <div className="flex snap-x snap-mandatory gap-2.5 overflow-x-auto px-0.5 py-1 pb-2.5">
               {BOT_ROLE_TEMPLATES.map((template) => {
                 const selected = template.id === selectedTemplateId;
                 return (
@@ -229,11 +240,19 @@ export function BotCreateStudio({
                     type="button"
                     aria-pressed={selected}
                     onClick={() => applyTemplate(template)}
-                    className={cn(
-                      "flex w-46 shrink-0 cursor-pointer flex-col gap-2 rounded-2xl border p-3.5 text-left transition-all",
+                    style={
                       selected
-                        ? "border-foreground bg-card ring-1 ring-inset ring-foreground"
-                        : "border-border bg-card hover:-translate-y-0.5 hover:border-input",
+                        ? {
+                            borderColor: template.avatarColor,
+                            backgroundColor: `color-mix(in srgb, ${template.avatarColor} 10%, var(--card))`,
+                          }
+                        : undefined
+                    }
+                    className={cn(
+                      "flex w-46 shrink-0 snap-start cursor-pointer flex-col items-start gap-2 rounded-2xl border p-3.5 text-left transition-all active:scale-98",
+                      selected
+                        ? "border-2"
+                        : "border-border bg-card hover:border-input hover:bg-accent",
                     )}
                   >
                     <BotAvatar
@@ -242,7 +261,7 @@ export function BotCreateStudio({
                       avatarColor={template.avatarColor}
                       size="default"
                     />
-                    <div className="min-w-0">
+                    <div className="w-full min-w-0">
                       <div className="truncate text-sm font-semibold text-foreground">
                         {m(template.title)}
                       </div>
@@ -260,7 +279,7 @@ export function BotCreateStudio({
           </section>
 
           {/* Unified Single Settings Card matching Prototype */}
-          <section className="space-y-4 rounded-2xl border border-border bg-card p-5">
+          <section className="space-y-4.5 rounded-2xl border border-border bg-card p-5">
             {/* Avatar + Name & Role Title row */}
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
               <div className="shrink-0">
@@ -288,109 +307,144 @@ export function BotCreateStudio({
                     </span>
                   </PopoverTrigger>
                   <PopoverPopup side="bottom" align="start" sideOffset={8}>
-                    <div className="w-72 space-y-3 p-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-foreground">
-                          <T>选择头像形象</T>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => fileInputRef.current?.click()}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border px-2 py-1 text-2xs font-medium text-foreground hover:bg-accent"
-                        >
-                          <UploadIcon className="size-3" />
-                          <T>上传图片</T>
-                        </button>
+                    <div className="w-76 space-y-2.5 p-2.5">
+                      <div>
+                        <div className="mb-1.5 px-1 text-2xs font-semibold text-muted-foreground">
+                          <T>内置 Mascot 形象</T>
+                        </div>
+                        <div className="grid grid-cols-6 gap-1.5">
+                          <button
+                            type="button"
+                            aria-label={gt("Name initial")}
+                            aria-pressed={avatar === "initials"}
+                            onClick={() => {
+                              setAvatar("initials");
+                              setAvatarPopoverOpen(false);
+                            }}
+                            style={avatar === "initials" ? { borderColor: avatarColor } : undefined}
+                            className={cn(
+                              "grid size-9.5 cursor-pointer place-items-center rounded-xl border-2 transition-colors",
+                              avatar === "initials"
+                                ? undefined
+                                : "border-transparent hover:border-input",
+                            )}
+                          >
+                            <BotAvatar
+                              name={name || "B"}
+                              avatar="initials"
+                              avatarColor={avatarColor}
+                              size="sm"
+                            />
+                          </button>
+                          {customAvatar ? (
+                            <div className="group/custom relative">
+                              <button
+                                type="button"
+                                aria-label={gt("自定义头像")}
+                                aria-pressed={avatar === customAvatar}
+                                onClick={() => {
+                                  setAvatar(customAvatar);
+                                  setAvatarPopoverOpen(false);
+                                }}
+                                style={
+                                  avatar === customAvatar ? { borderColor: avatarColor } : undefined
+                                }
+                                className={cn(
+                                  "grid size-9.5 cursor-pointer place-items-center overflow-hidden rounded-xl border-2 transition-colors",
+                                  avatar === customAvatar
+                                    ? undefined
+                                    : "border-transparent hover:border-input",
+                                )}
+                              >
+                                <BotAvatar
+                                  name={name || "B"}
+                                  avatar={customAvatar}
+                                  avatarColor={avatarColor}
+                                  size="sm"
+                                />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={gt("删除自定义头像")}
+                                onClick={() => {
+                                  if (avatar === customAvatar) setAvatar("initials");
+                                  setCustomAvatar(null);
+                                }}
+                                className="absolute -top-1 -right-1 hidden size-4 cursor-pointer place-items-center rounded-full border border-border bg-popover text-muted-foreground group-hover/custom:grid hover:text-destructive"
+                              >
+                                <XIcon className="size-2.5" />
+                              </button>
+                            </div>
+                          ) : null}
+                          {BOT_MASCOT_IDS.map((id) => {
+                            const choice = `mascot:${id}`;
+                            return (
+                              <button
+                                key={choice}
+                                type="button"
+                                aria-label={gt("Mascot {id}", { id })}
+                                aria-pressed={avatar === choice}
+                                onClick={() => {
+                                  setAvatar(choice);
+                                  setAvatarPopoverOpen(false);
+                                }}
+                                style={avatar === choice ? { borderColor: avatarColor } : undefined}
+                                className={cn(
+                                  "grid size-9.5 cursor-pointer place-items-center overflow-hidden rounded-xl border-2 transition-colors",
+                                  avatar === choice
+                                    ? undefined
+                                    : "border-transparent hover:border-input",
+                                )}
+                              >
+                                <BotAvatar
+                                  name={name || "B"}
+                                  avatar={choice}
+                                  avatarColor={avatarColor}
+                                  size="sm"
+                                />
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
-                      <div className="grid grid-cols-6 gap-1.5">
+
+                      <div className="border-t border-border/60 pt-2">
+                        <div className="mb-1.5 px-1 text-2xs font-semibold text-muted-foreground">
+                          <T>主题色（同步驱动用户气泡底色）</T>
+                        </div>
+                        <div className="flex flex-wrap gap-2 px-1 py-0.5">
+                          {BOT_ACCENT_PALETTE.map((option) => {
+                            const selected = avatarColor.toLowerCase() === option.color;
+                            return (
+                              <button
+                                key={`pop-${option.id}`}
+                                type="button"
+                                aria-label={m(option.label)}
+                                aria-pressed={selected}
+                                onClick={() => setAvatarColor(option.color)}
+                                style={{ backgroundColor: option.color }}
+                                className={cn(
+                                  "grid size-5.5 cursor-pointer place-items-center rounded-full text-white transition-transform hover:scale-110",
+                                  selected && "bot-swatch-selected",
+                                )}
+                              >
+                                {selected ? <CheckIcon className="size-3" strokeWidth={3} /> : null}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="border-t border-border/60 pt-1.5">
                         <button
                           type="button"
-                          aria-label={gt("Name initial")}
-                          aria-pressed={avatar === "initials"}
-                          onClick={() => {
-                            setAvatar("initials");
-                            setAvatarPopoverOpen(false);
-                          }}
-                          className={cn(
-                            "grid cursor-pointer place-items-center rounded-xl p-1 transition-colors hover:bg-accent",
-                            avatar === "initials" && "ring-2 ring-inset ring-primary",
-                          )}
-                        >
-                          <BotAvatar
-                            name={name || "B"}
-                            avatar="initials"
-                            avatarColor={avatarColor}
-                            size="sm"
-                          />
-                        </button>
-                        {customAvatar ? (
-                          <div className="group/custom relative">
-                            <button
-                              type="button"
-                              aria-label={gt("自定义头像")}
-                              aria-pressed={avatar === customAvatar}
-                              onClick={() => {
-                                setAvatar(customAvatar);
-                                setAvatarPopoverOpen(false);
-                              }}
-                              className={cn(
-                                "grid cursor-pointer place-items-center rounded-xl p-1 transition-colors hover:bg-accent",
-                                avatar === customAvatar && "ring-2 ring-inset ring-primary",
-                              )}
-                            >
-                              <BotAvatar
-                                name={name || "B"}
-                                avatar={customAvatar}
-                                avatarColor={avatarColor}
-                                size="sm"
-                              />
-                            </button>
-                            <button
-                              type="button"
-                              aria-label={gt("删除自定义头像")}
-                              onClick={() => {
-                                if (avatar === customAvatar) setAvatar("initials");
-                                setCustomAvatar(null);
-                              }}
-                              className="absolute -top-1 -right-1 hidden size-4 cursor-pointer place-items-center rounded-full border border-border bg-popover text-muted-foreground group-hover/custom:grid hover:text-destructive"
-                            >
-                              <XIcon className="size-2.5" />
-                            </button>
-                          </div>
-                        ) : null}
-                        {BOT_MASCOT_IDS.map((id) => {
-                          const choice = `mascot:${id}`;
-                          return (
-                            <button
-                              key={choice}
-                              type="button"
-                              aria-label={gt("Mascot {id}", { id })}
-                              aria-pressed={avatar === choice}
-                              onClick={() => {
-                                setAvatar(choice);
-                                setAvatarPopoverOpen(false);
-                              }}
-                              className={cn(
-                                "grid cursor-pointer place-items-center rounded-xl p-1 transition-colors hover:bg-accent",
-                                avatar === choice && "ring-2 ring-inset ring-primary",
-                              )}
-                            >
-                              <BotAvatar
-                                name={name || "B"}
-                                avatar={choice}
-                                avatarColor={avatarColor}
-                                size="sm"
-                              />
-                            </button>
-                          );
-                        })}
-                        <button
-                          type="button"
-                          aria-label={gt("上传图片")}
                           onClick={() => fileInputRef.current?.click()}
-                          className="grid size-8 cursor-pointer place-items-center rounded-xl border border-dashed border-border text-muted-foreground transition-colors hover:border-input hover:text-foreground"
+                          className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-foreground transition-colors hover:bg-accent"
                         >
-                          <PlusIcon className="size-3.5" />
+                          <UploadIcon className="size-3.5 text-muted-foreground" />
+                          <span>
+                            <T>上传自定义图片并裁剪…</T>
+                          </span>
                         </button>
                       </div>
                     </div>
@@ -430,11 +484,11 @@ export function BotCreateStudio({
             </div>
 
             {/* Theme swatches */}
-            <div className="space-y-2 border-t border-border/60 pt-4">
+            <div className="space-y-2">
               <Label>
                 <T>主题配色（将同步点缀头像与用户对话气泡）</T>
               </Label>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex flex-wrap gap-2 py-0.5">
                 {BOT_ACCENT_PALETTE.map((option) => {
                   const selected = avatarColor.toLowerCase() === option.color;
                   return (
@@ -447,7 +501,7 @@ export function BotCreateStudio({
                       style={{ backgroundColor: option.color }}
                       className={cn(
                         "grid size-6 cursor-pointer place-items-center rounded-full text-white transition-transform hover:scale-110",
-                        selected && "ring-2 ring-inset ring-foreground",
+                        selected && "bot-swatch-selected",
                       )}
                     >
                       {selected ? <CheckIcon className="size-3" strokeWidth={3} /> : null}
@@ -458,7 +512,7 @@ export function BotCreateStudio({
             </div>
 
             {/* SOUL */}
-            <div className="space-y-1.5 border-t border-border/60 pt-4">
+            <div className="space-y-1.5">
               <Label htmlFor="studio-bot-soul">
                 <T>人设与职责说明（SOUL）</T>
               </Label>
@@ -472,7 +526,7 @@ export function BotCreateStudio({
             </div>
 
             {/* Primary Model + Sidebar Group row */}
-            <div className="grid gap-3.5 border-t border-border/60 pt-4 sm:grid-cols-2">
+            <div className="grid gap-3.5 sm:grid-cols-2">
               <div className="space-y-1.5">
                 <Label>
                   <T>主力模型</T>
@@ -508,7 +562,7 @@ export function BotCreateStudio({
                   id="studio-bot-group"
                   value={selectedGroupId}
                   onChange={(e) => setSelectedGroupId(e.currentTarget.value)}
-                  className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40"
+                  className="bot-studio-field h-9 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none transition-colors"
                 >
                   <option value="">{gt("其他 Bot")}</option>
                   {sidebarPrefs.groups.map((group) => (
@@ -528,12 +582,12 @@ export function BotCreateStudio({
           </section>
 
           {/* Bottom CTA pills matching Prototype */}
-          <div className="mt-4.5 flex items-center justify-end gap-2.5">
+          <div className="mt-5 flex items-center justify-end gap-2.5">
             <button
               type="button"
               disabled={saving}
               onClick={() => void navigate({ to: "/" })}
-              className="inline-flex h-9 cursor-pointer items-center justify-center rounded-full px-4 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
+              className="inline-flex h-9 cursor-pointer items-center justify-center rounded-full px-4 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground active:scale-97 disabled:opacity-50"
             >
               <T>取消</T>
             </button>
@@ -541,8 +595,9 @@ export function BotCreateStudio({
               type="button"
               disabled={saving || !name.trim() || !primaryEnvironmentId}
               onClick={() => void handleCreate()}
-              className="inline-flex h-9 cursor-pointer items-center justify-center rounded-full bg-foreground px-4.5 text-xs font-semibold text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-full bg-foreground px-4.5 text-xs font-semibold text-background transition-opacity hover:opacity-90 active:scale-97 disabled:cursor-not-allowed disabled:opacity-45"
             >
+              <SparkleIcon aria-hidden className="size-3.5" />
               {saving ? <T>创建中…</T> : <T>创建并开始对话</T>}
             </button>
           </div>

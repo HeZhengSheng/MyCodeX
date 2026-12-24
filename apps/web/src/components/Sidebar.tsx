@@ -3558,7 +3558,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ref={sidebarContentRef}
       treeRef={attachTreeRootRef}
       className="min-h-full"
-      fixedFooter={fixedSettledFooter}
+      fixedFooter={sidebarTab === "bots" ? bots.footer : fixedSettledFooter}
       fixedHeader={
         <SidebarGroup className="z-[1]">
           <SidebarThreadHeader

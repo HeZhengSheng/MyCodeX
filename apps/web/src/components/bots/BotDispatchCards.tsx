@@ -120,9 +120,9 @@ export function BotDispatchCard({
       <details
         open={closedExpanded}
         onToggle={(event) => setClosedExpanded(event.currentTarget.open)}
-        className="group/closed space-y-1.5"
+        className="group/closed space-y-1"
       >
-        <summary className="inline-flex max-w-full cursor-pointer list-none items-center gap-2 rounded-full bg-muted/70 px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground [&::-webkit-details-marker]:hidden">
+        <summary className="inline-flex max-w-full cursor-pointer list-none items-center gap-2 rounded-full bg-bot-surface px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground [&::-webkit-details-marker]:hidden">
           {card.status === "completed" ? (
             <CheckIcon className="size-3.5 shrink-0 text-success" />
           ) : (
@@ -149,7 +149,7 @@ export function BotDispatchCard({
           />
         </summary>
 
-        <section className="rounded-3xl bg-muted/65 px-4 py-3 text-sm">
+        <section className="bot-bubble-in rounded-3xl rounded-tl-md bg-bot-surface px-4 py-3 text-sm">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
               <BotAvatar {...target} size="xs" />
@@ -170,7 +170,7 @@ export function BotDispatchCard({
             ) : null}
           </div>
           {displayResult ? (
-            <div className="mt-2 rounded-xl bg-background/80 px-3 py-2">
+            <div className="mt-2 rounded-xl bg-background px-3 py-2">
               <ChatMarkdown
                 text={displayResult}
                 cwd={target?.workspaceDir}
@@ -186,8 +186,8 @@ export function BotDispatchCard({
   return (
     <section
       className={cn(
-        "rounded-3xl px-4 py-3.5 text-sm transition-colors",
-        awaitingAction ? "bg-warning/10" : "bg-muted/65",
+        "bot-bubble-in rounded-3xl bg-bot-surface px-4 py-3.5 text-sm transition-colors",
+        awaitingAction && !isDirectMention && !showConversation && "max-w-md",
       )}
     >
       <div className="grid grid-cols-[20px_minmax(0,1fr)] gap-x-2.5 gap-y-2">
@@ -257,7 +257,7 @@ export function BotDispatchCard({
           )}
 
           {awaitingAction && (card.request ?? card.summary) ? (
-            <div className="mt-2 rounded-xl bg-background/85 px-3 py-2 text-xs leading-relaxed text-foreground/90">
+            <div className="mt-2 rounded-xl bg-background px-3 py-2 text-xs leading-relaxed text-foreground/90">
               {card.request ?? card.summary}
             </div>
           ) : null}

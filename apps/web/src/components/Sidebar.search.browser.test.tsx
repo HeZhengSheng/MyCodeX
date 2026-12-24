@@ -78,16 +78,18 @@ it("keeps the search query and results after opening a result", async () => {
   await expect.element(projectsTab).toHaveAttribute("aria-selected", "true");
   await botsTab.click();
   await expect.element(botsTab).toHaveAttribute("aria-selected", "true");
-  await expect.element(screen.getByText("No bots yet")).toBeVisible();
+  await expect.element(screen.getByText("暂无数字员工 Bot，点击右上角 + 创建")).toBeVisible();
 
   await screen.getByRole("button", { name: "New bot" }).click();
-  const dialog = page.getByRole("dialog");
-  await expect.element(dialog).toBeVisible();
-  const mascot = dialog.getByRole("button", { name: "Mascot E1" });
+  await vi.waitFor(() => {
+    expect(router.state.location.pathname).toBe("/bots/new");
+  });
+  await expect.element(page.getByText("为你的团队添一位新搭档")).toBeVisible();
+  await page.getByRole("button", { name: "更换头像与形象" }).click();
+  const mascot = page.getByRole("button", { name: "Mascot E1" });
+  await expect.element(mascot).toBeVisible();
   await mascot.click();
-  await expect.element(mascot).toHaveAttribute("aria-pressed", "true");
-  await userEvent.keyboard("{Escape}");
-  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(mascot).not.toBeInTheDocument();
 
   await projectsTab.click();
   await expect.element(projectsTab).toHaveAttribute("aria-selected", "true");

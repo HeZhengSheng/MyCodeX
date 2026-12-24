@@ -1,6 +1,6 @@
 import type { BotId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
-import { type ComponentProps, useId, useRef, useState } from "react";
+import { type ComponentProps, type RefObject, useId, useRef, useState } from "react";
 
 import { collapseExpandedComposerCursor, detectComposerTrigger } from "../../composer-logic";
 import {
@@ -19,17 +19,20 @@ import {
 
 export function BotPromptEditor(props: {
   readonly botId: BotId;
+  readonly botName?: string;
   readonly bots: ReadonlyArray<BotMentionCandidate>;
   readonly value: string;
   readonly onChange: (value: string) => void;
   readonly onSend: () => void;
   readonly onPaste?: ComponentProps<typeof ComposerPromptEditorTiptap>["onPaste"];
+  readonly editorRef?: RefObject<ComposerPromptEditorHandle | null>;
   readonly disabled: boolean;
   readonly embedded?: boolean;
   readonly capsule?: boolean;
 }) {
   const gt = useGT();
-  const editor = useRef<ComposerPromptEditorHandle>(null);
+  const internalEditorRef = useRef<ComposerPromptEditorHandle>(null);
+  const editor = props.editorRef ?? internalEditorRef;
   const [cursor, setCursor] = useState({ collapsed: 0, expanded: 0 });
   const [highlight, setHighlight] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState(false);
@@ -75,7 +78,11 @@ export function BotPromptEditor(props: {
               avatar: bot.avatar,
               avatarColor: bot.avatarColor,
               label: `@${bot.name}`,
-              description: bot.paused ? gt("已暂停") : gt("Bot"),
+              description: bot.paused
+                ? bot.roleTitle
+                  ? gt("{role} · 已暂停", { role: bot.roleTitle })
+                  : gt("已暂停")
+                : bot.roleTitle || gt("Bot"),
             }))}
             activeItemId={selected?.id ?? null}
             resolvedTheme={resolvedTheme}
@@ -96,7 +103,11 @@ export function BotPromptEditor(props: {
           contextRecords={EMPTY_COMPOSER_CONTEXT_RECORDS}
           skills={[]}
           disabled={props.disabled}
-          placeholder={gt("输入消息、粘贴或拖拽图片与文件，使用 @ 提及 Bot")}
+          placeholder={
+            props.botName
+              ? gt("给 {name} 发消息，输入 @ 协同其他 Bot…", { name: props.botName })
+              : gt("输入消息、粘贴或拖拽图片与文件，使用 @ 提及 Bot")
+          }
           ariaLabel={gt("Bot 消息")}
           suggestionListId={selected ? listId : undefined}
           activeSuggestionId={

@@ -22,8 +22,8 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   ArchiveIcon,
-  ArchiveRestoreIcon,
   ArrowUpIcon,
+  AtSignIcon,
   BotIcon,
   CheckIcon,
   ChevronDownIcon,
@@ -43,7 +43,7 @@ import {
   // oxlint-disable-next-line mxcode/no-sparkles-icon -- Decorative four-point marker from the Bot prompt design.
   SparkleIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
@@ -77,6 +77,7 @@ import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { readPreparedConnection } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
+import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import ChatMarkdown from "../ChatMarkdown";
 import { resolveFileAttachmentUrl } from "../ChatView.logic";
 import {
@@ -190,6 +191,52 @@ function isRichWideMarkdown(text: string): boolean {
   return text.includes("```") || text.includes("\n|") || text.length > 260;
 }
 
+function renderUserTextWithMentions(
+  text: string,
+  bots: ReadonlyArray<{
+    readonly id: string;
+    readonly name: string;
+    readonly avatarColor?: string;
+  }>,
+): ReactNode {
+  if (!text.includes("@") || bots.length === 0) return text;
+  const sorted = bots
+    .filter((b) => b.name.trim().length > 0)
+    .toSorted((a, b) => b.name.length - a.name.length);
+  if (sorted.length === 0) return text;
+
+  const escapedNames = sorted.map((b) => b.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const pattern = new RegExp(`(@(?:${escapedNames.join("|")}))`, "g");
+  const parts = text.split(pattern);
+  if (parts.length <= 1) return text;
+
+  const byHandle = new Map(sorted.map((b) => [`@${b.name}`, b]));
+  let offset = 0;
+  return parts.map((part) => {
+    const start = offset;
+    offset += part.length;
+    const matched = byHandle.get(part);
+    if (!matched) return part;
+    const chipColor = resolveBotAccentColor(matched.avatarColor);
+    return (
+      <span
+        key={`${matched.id}:${start}`}
+        style={{
+          backgroundColor: `color-mix(in srgb, ${chipColor} 18%, transparent)`,
+        }}
+        className="mx-0.5 inline-flex items-center gap-1 rounded-full py-0.25 pr-2 pl-1.5 align-baseline text-xs font-medium text-foreground"
+      >
+        <span
+          aria-hidden
+          style={{ backgroundColor: chipColor }}
+          className="size-1.75 shrink-0 rounded-full"
+        />
+        {part}
+      </span>
+    );
+  });
+}
+
 export function BotWorkspacePanel({
   botId,
   environmentId,
@@ -273,6 +320,9 @@ export function BotWorkspacePanel({
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const promptEditorRef = useRef<ComposerPromptEditorHandle | null>(null);
+  const timelineScrollRef = useRef<HTMLDivElement>(null);
+  const lastScrollContextRef = useRef<string>("");
   const dragDepthRef = useRef(0);
   const stagedRef = useRef<{
     images: ReadonlyArray<ComposerImageAttachment>;
@@ -337,6 +387,22 @@ export function BotWorkspacePanel({
     if (!bot || !latestActivityAt) return;
     markBotRead(bot.id, latestActivityAt);
   }, [bot, latestActivityAt]);
+
+  const scrollContextKey = `${botId}:${activeSession?.id ?? collaboration?.id ?? "none"}`;
+  const scrollItemCount = collaboration
+    ? collaboration.dispatches.length
+    : (activeSession?.messages.length ?? 0);
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- keep timeline anchored to latest message on conversation switch or new turns
+  useEffect(() => {
+    const el = timelineScrollRef.current;
+    if (!el || scrollItemCount < 0) return;
+    const switched = lastScrollContextRef.current !== scrollContextKey;
+    lastScrollContextRef.current = scrollContextKey;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+    if (switched || nearBottom || sending) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [scrollContextKey, scrollItemCount, sending]);
 
   const projectNames = new Map(
     projects
@@ -946,11 +1012,15 @@ export function BotWorkspacePanel({
     !bot.paused &&
     preparingImages.length === 0;
   const accentColor = resolveBotAccentColor(bot.avatarColor);
+  const otherBots = bots.filter((candidate) => candidate.id !== bot.id);
   const todayLabel = gt("今天");
   const yesterdayLabel = gt("昨天");
 
   return (
-    <SidebarInset className="h-dvh min-h-0 flex-row overflow-hidden overscroll-y-none">
+    <SidebarInset
+      style={{ "--bot-accent": accentColor } as CSSProperties}
+      className="h-dvh min-h-0 flex-row overflow-hidden overscroll-y-none"
+    >
       {/* Main Center Stage (Header + Timeline + Composer) */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background">
         {/* Prototype 50px Conversation Header */}
@@ -993,7 +1063,7 @@ export function BotWorkspacePanel({
             <span aria-hidden className="mx-1 h-4.5 w-px shrink-0 bg-border/80" />
 
             {/* Side Thread Tabs Strip (non-main sessions + active collab/archived) */}
-            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-0.5">
+            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {sideSessions.map((session) => {
                 const isSelected = activeSession?.id === session.id;
                 const isRenaming = renamingSessionId === session.id;
@@ -1073,11 +1143,21 @@ export function BotWorkspacePanel({
               })}
 
               {collaboration ? (
-                <div className="flex h-7.5 max-w-44 shrink-0 items-center gap-1.5 rounded-lg border border-dashed border-border bg-card px-2.5 text-xs font-medium text-foreground">
+                <div className="flex h-7.5 max-w-44 shrink-0 items-center gap-1.5 rounded-lg border border-dashed border-input bg-card pr-1.5 pl-2.5 text-xs font-medium text-foreground">
                   <span style={{ color: accentColor }} className="text-3xs font-semibold">
                     {gt("协作")}
                   </span>
                   <span className="truncate">{collaborationLabels?.title ?? gt("协作会话")}</span>
+                  {mainSessionId ? (
+                    <button
+                      type="button"
+                      aria-label={gt("关闭协作标签")}
+                      onClick={() => selectConversation({ sessionId: mainSessionId })}
+                      className="grid size-4 shrink-0 cursor-pointer place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+                    >
+                      <XIcon className="size-3" />
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -1117,7 +1197,7 @@ export function BotWorkspacePanel({
                 </MenuTrigger>
                 <MenuPopup align="start" className="w-72">
                   <MenuGroup>
-                    <MenuGroupLabel>{gt("进行中的对话")}</MenuGroupLabel>
+                    <MenuGroupLabel>{gt("直接对话")}</MenuGroupLabel>
                     {activeDirectSessions.map((session) => {
                       const isMain = session.id === mainSessionId;
                       const isSelected = activeSession?.id === session.id;
@@ -1128,15 +1208,23 @@ export function BotWorkspacePanel({
                           className="justify-between"
                         >
                           <span className="flex min-w-0 flex-1 items-center gap-2">
-                            <MessageSquareIcon className="size-3.5 shrink-0" />
+                            <MessageSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
                             <span className={cn("truncate", isSelected && "font-semibold")}>
                               {isMain &&
-                              (session.title === "默认对话" || session.title === "新对话")
-                                ? gt("主对话")
+                              (session.title === "默认对话" ||
+                                session.title === "新对话" ||
+                                session.title === "主对话")
+                                ? gt("主对话（默认）")
                                 : session.title}
                             </span>
                           </span>
                           <span className="ms-2 flex shrink-0 items-center gap-1">
+                            {isSelected ? (
+                              <CheckIcon
+                                style={{ color: accentColor }}
+                                className="size-3.5 shrink-0"
+                              />
+                            ) : null}
                             <button
                               type="button"
                               aria-label={gt("重命名对话")}
@@ -1144,10 +1232,28 @@ export function BotWorkspacePanel({
                                 event.stopPropagation();
                                 handleStartRename(session);
                               }}
-                              className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                              className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
                             >
                               <PencilIcon className="size-3" />
                             </button>
+                            {!isMain && canArchive ? (
+                              <button
+                                type="button"
+                                aria-label={gt("归档 {title}", { title: session.title })}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void handleArchiveConversation({
+                                    kind: "direct",
+                                    session,
+                                    id: session.id,
+                                    updatedAt: session.updatedAt,
+                                  });
+                                }}
+                                className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                              >
+                                <ArchiveIcon className="size-3" />
+                              </button>
+                            ) : null}
                             {!isMain ? (
                               <button
                                 type="button"
@@ -1167,43 +1273,59 @@ export function BotWorkspacePanel({
                     })}
                   </MenuGroup>
 
-                  {activeCollaborations.length > 0 ? (
-                    <>
-                      <MenuSeparator />
-                      <MenuGroup>
-                        <MenuGroupLabel>{gt("协作记录（只读）")}</MenuGroupLabel>
-                        {activeCollaborations.map((entry) => {
-                          const labels = botCollaborationLabels(
-                            entry,
-                            bots,
-                            projectNames,
-                            collaborationFallback,
-                          );
-                          return (
-                            <MenuItem
-                              key={entry.id}
-                              onClick={() => selectConversation(botConversationSearch(entry))}
-                            >
-                              <MessagesSquareIcon className="size-3.5 shrink-0" />
+                  <MenuSeparator />
+                  <MenuGroup>
+                    <MenuGroupLabel>{gt("协作记录（只读）")}</MenuGroupLabel>
+                    {activeCollaborations.length > 0 ? (
+                      activeCollaborations.map((entry) => {
+                        const labels = botCollaborationLabels(
+                          entry,
+                          bots,
+                          projectNames,
+                          collaborationFallback,
+                        );
+                        const needsConfirm = entry.latest.status === "needs_confirmation";
+                        return (
+                          <MenuItem
+                            key={entry.id}
+                            onClick={() => selectConversation(botConversationSearch(entry))}
+                            className="justify-between"
+                          >
+                            <span className="flex min-w-0 flex-1 items-center gap-2">
+                              <MessagesSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
                               <span className="min-w-0 flex-1">
                                 <span className="block truncate">{labels.title}</span>
                                 <span className="block truncate text-2xs text-muted-foreground">
                                   {labels.sourceName} · {formatSessionTime(entry.updatedAt)}
                                 </span>
                               </span>
-                            </MenuItem>
-                          );
-                        })}
-                      </MenuGroup>
-                    </>
-                  ) : null}
+                            </span>
+                            <span
+                              className={cn(
+                                "ms-2 shrink-0 rounded-sm px-1.5 py-0.5 text-3xs font-medium",
+                                needsConfirm
+                                  ? "bg-warning/15 text-warning"
+                                  : "bg-muted text-muted-foreground",
+                              )}
+                            >
+                              {needsConfirm ? gt("待确认") : gt("协作")}
+                            </span>
+                          </MenuItem>
+                        );
+                      })
+                    ) : (
+                      <div className="px-2.5 py-1.5 text-xs text-muted-foreground/75">
+                        {gt("暂无协作记录")}
+                      </div>
+                    )}
+                  </MenuGroup>
 
                   {archivedConversations.length > 0 ? (
                     <>
                       <MenuSeparator />
                       <MenuGroup>
                         <MenuGroupLabel>
-                          {gt("已归档 ({count})", { count: archivedConversations.length })}
+                          {gt("已归档（{count}）", { count: archivedConversations.length })}
                         </MenuGroupLabel>
                         {archivedConversations.map((entry) => {
                           const title =
@@ -1221,8 +1343,8 @@ export function BotWorkspacePanel({
                               onClick={() => selectConversation(botConversationSearch(entry))}
                               className="justify-between"
                             >
-                              <span className="flex min-w-0 flex-1 items-center gap-2">
-                                <ArchiveIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                              <span className="flex min-w-0 flex-1 items-center gap-2 text-muted-foreground">
+                                <ArchiveIcon className="size-3.5 shrink-0" />
                                 <span className="truncate">{title}</span>
                               </span>
                               {canArchive ? (
@@ -1233,9 +1355,9 @@ export function BotWorkspacePanel({
                                     event.stopPropagation();
                                     void handleArchiveConversation(entry);
                                   }}
-                                  className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                  className="ms-2 shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-2xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
                                 >
-                                  <ArchiveRestoreIcon className="size-3" />
+                                  <T>恢复</T>
                                 </button>
                               ) : null}
                             </MenuItem>
@@ -1263,7 +1385,12 @@ export function BotWorkspacePanel({
             ) : null}
 
             {modelEntries.length > 0 ? (
-              <div className="hidden items-center md:flex">
+              <div className="hidden h-7.5 items-center rounded-full border border-border bg-card pl-2.5 transition-colors hover:border-input hover:bg-accent sm:flex">
+                <span
+                  aria-hidden
+                  style={{ backgroundColor: accentColor }}
+                  className="size-1.75 shrink-0 rounded-full"
+                />
                 <ProviderModelPicker
                   environmentId={primaryEnvironmentId}
                   activeInstanceId={currentPrimaryRef.instanceId}
@@ -1273,7 +1400,7 @@ export function BotWorkspacePanel({
                   modelOptionsByInstance={primaryModelOptions}
                   size="xs"
                   popupAlign="end"
-                  triggerClassName="h-7.5 rounded-full border border-border bg-card px-2.5 text-xs font-medium hover:bg-muted"
+                  triggerClassName="h-7 rounded-full border-0 bg-transparent pr-2.5 pl-1.5 text-xs font-medium shadow-none hover:bg-transparent"
                   onInstanceModelChange={(instanceId, model) =>
                     void handleInlinePrimaryModelChange(instanceId, model)
                   }
@@ -1283,7 +1410,7 @@ export function BotWorkspacePanel({
               <button
                 type="button"
                 onClick={() => setDrawerOpen(true)}
-                className="hidden h-7.5 items-center gap-1.5 rounded-full border border-border bg-card px-2.5 text-xs font-medium text-foreground/85 hover:bg-muted md:inline-flex"
+                className="hidden h-7.5 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-2.5 text-xs font-medium text-foreground/85 transition-colors hover:border-input hover:bg-accent sm:inline-flex"
               >
                 <span
                   aria-hidden
@@ -1404,8 +1531,16 @@ export function BotWorkspacePanel({
           ) : null}
 
           {/* Scrollable IM Timeline */}
-          <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-5 pt-5 pb-4">
-            <div className="mx-auto flex w-full max-w-3xl flex-col gap-1">
+          <div
+            ref={timelineScrollRef}
+            className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-5 pt-5 pb-4"
+          >
+            <div
+              className={cn(
+                "mx-auto flex w-full max-w-3xl flex-col gap-1",
+                !collaboration && activeSession && visibleMessages.length === 0 && "min-h-full",
+              )}
+            >
               {collaboration ? (
                 collaboration.dispatches.map((card) => (
                   <div key={card.id} className="space-y-2 py-2">
@@ -1455,7 +1590,7 @@ export function BotWorkspacePanel({
                   </Button>
                 </div>
               ) : visibleMessages.length === 0 ? (
-                <div className="flex min-h-full flex-col items-center justify-center gap-4 px-5 py-12 text-center">
+                <div className="flex flex-1 flex-col items-center justify-center gap-4 px-5 py-10 text-center">
                   <BotAvatar
                     name={bot.name}
                     avatar={bot.avatar}
@@ -1463,12 +1598,12 @@ export function BotWorkspacePanel({
                     size="xl"
                   />
                   <div>
-                    <h2 className="text-lg font-semibold text-foreground">
+                    <h2 className="text-lg font-semibold tracking-tight text-foreground">
                       <T>
                         <Var>{bot.name}</Var> 已就绪
                       </T>
                     </h2>
-                    <p className="mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">
+                    <p className="mt-1.5 max-w-md text-xs leading-relaxed text-muted-foreground">
                       {messages(resolveBotGreeting(bot))}
                     </p>
                   </div>
@@ -1482,7 +1617,7 @@ export function BotWorkspacePanel({
                             type="button"
                             disabled={sending}
                             onClick={() => void sendTextPayload(promptText)}
-                            className="inline-flex cursor-pointer items-center gap-2 rounded-2xl border border-border bg-card px-3.5 py-2 text-left text-xs text-foreground/85 transition-colors hover:bg-muted/70 hover:text-foreground disabled:opacity-50"
+                            className="bot-starter-chip inline-flex cursor-pointer items-center gap-2 rounded-2xl border border-border bg-card px-3.5 py-2 text-left text-xs text-foreground/85 transition-colors hover:bg-accent hover:text-foreground active:scale-97 disabled:opacity-50"
                           >
                             <SparkleIcon
                               aria-hidden
@@ -1571,12 +1706,12 @@ export function BotWorkspacePanel({
                                   <div
                                     style={botUserBubbleStyle(bot.avatarColor)}
                                     className={cn(
-                                      "max-w-[min(82%,560px)] rounded-3xl border px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap wrap-break-word text-foreground",
+                                      "bot-bubble-in max-w-[min(82%,560px)] rounded-3xl border px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap wrap-break-word text-foreground",
                                       samePrev && "rounded-tr-md",
                                       sameNext && "rounded-br-md",
                                     )}
                                   >
-                                    {msg.text}
+                                    {renderUserTextWithMentions(msg.text, bots)}
                                   </div>
                                   <div className="mb-1 flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover/msg:opacity-100">
                                     <button
@@ -1625,7 +1760,7 @@ export function BotWorkspacePanel({
                                 <div className="flex max-w-full items-end gap-2">
                                   <div
                                     className={cn(
-                                      "rounded-3xl bg-muted/75 px-4 py-2.5 text-sm leading-relaxed wrap-break-word text-foreground",
+                                      "bot-bubble-in rounded-3xl bg-bot-surface px-4 py-2.5 text-sm leading-relaxed wrap-break-word text-foreground",
                                       richWide
                                         ? "w-full max-w-[min(96%,690px)]"
                                         : "w-fit max-w-[min(84%,580px)]",
@@ -1670,6 +1805,24 @@ export function BotWorkspacePanel({
                     );
                   })}
 
+                  {sending ? (
+                    <div
+                      role="status"
+                      className="bot-bubble-in mt-2.5 inline-flex items-center gap-1.5 px-1 py-1 text-xs font-medium"
+                    >
+                      <SparkleIcon
+                        aria-hidden
+                        style={{ color: accentColor }}
+                        className="size-3.5 shrink-0"
+                      />
+                      <span className="bot-steps-shimmer">
+                        <T>
+                          正在结合 <Var>{bot.name}</Var> 的职责与知识库处理请求…
+                        </T>
+                      </span>
+                    </div>
+                  ) : null}
+
                   {!hasUserMessages && canCompose && !bot.paused ? (
                     <div className="mt-4 flex flex-wrap gap-2">
                       {starterPrompts.map((prompt) => {
@@ -1680,7 +1833,7 @@ export function BotWorkspacePanel({
                             type="button"
                             disabled={sending}
                             onClick={() => void sendTextPayload(promptText)}
-                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-border bg-card px-3 py-1.5 text-left text-xs text-foreground/85 transition-colors hover:bg-muted/70 hover:text-foreground disabled:opacity-50"
+                            className="bot-starter-chip inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-border bg-card px-3 py-1.5 text-left text-xs text-foreground/85 transition-colors hover:bg-accent hover:text-foreground active:scale-97 disabled:opacity-50"
                           >
                             <SparkleIcon
                               aria-hidden
@@ -1758,8 +1911,8 @@ export function BotWorkspacePanel({
                   />
                   <div
                     className={cn(
-                      "border border-input bg-card shadow-composer transition-all focus-within:border-ring/60 dark:shadow-none",
-                      isCapsuleExpanded ? "rounded-2xl px-2.5 py-2" : "rounded-3xl px-2 py-1.5",
+                      "bot-composer-pill border border-input bg-card shadow-composer transition-all dark:shadow-composer-dark",
+                      isCapsuleExpanded ? "rounded-3xl px-2.5 py-2" : "rounded-full px-2 py-1.5",
                     )}
                   >
                     {hasAttachments || preparingImages.length > 0 ? (
@@ -1780,26 +1933,64 @@ export function BotWorkspacePanel({
                     ) : null}
 
                     <div className="flex items-end gap-2">
-                      <SharedTooltipTrigger
-                        render={
-                          <button
-                            type="button"
-                            disabled={sending || bot.paused}
-                            aria-label={gt("添加文件或图片")}
-                            onPointerDown={(event) => event.preventDefault()}
-                            onClick={() => fileInputRef.current?.click()}
-                            className="grid size-8.5 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45"
-                          />
-                        }
-                        label={<T>添加文件或图片</T>}
-                      >
-                        <PlusIcon className="size-4.5" />
-                      </SharedTooltipTrigger>
+                      {otherBots.length > 0 ? (
+                        <Menu>
+                          <MenuTrigger
+                            render={
+                              <button
+                                type="button"
+                                disabled={sending || bot.paused}
+                                aria-label={gt("添加附件或提及 Bot")}
+                                onPointerDown={(event) => event.preventDefault()}
+                                className="grid size-8.5 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45"
+                              />
+                            }
+                          >
+                            <PlusIcon className="size-4.5" />
+                          </MenuTrigger>
+                          <MenuPopup align="start" side="top" sideOffset={8}>
+                            <MenuItem onClick={() => fileInputRef.current?.click()}>
+                              <PaperclipIcon className="size-3.5" />
+                              <T>上传图片或文件</T>
+                            </MenuItem>
+                            <MenuItem
+                              onClick={() => {
+                                setComposerText((prev) => {
+                                  const needsSpace = prev.length > 0 && !/\s$/.test(prev);
+                                  return `${prev}${needsSpace ? " " : ""}@`;
+                                });
+                                window.setTimeout(() => promptEditorRef.current?.focus(), 0);
+                              }}
+                            >
+                              <AtSignIcon className="size-3.5" />
+                              <T>协同其他 Bot（@）</T>
+                            </MenuItem>
+                          </MenuPopup>
+                        </Menu>
+                      ) : (
+                        <SharedTooltipTrigger
+                          render={
+                            <button
+                              type="button"
+                              disabled={sending || bot.paused}
+                              aria-label={gt("添加文件或图片")}
+                              onPointerDown={(event) => event.preventDefault()}
+                              onClick={() => fileInputRef.current?.click()}
+                              className="grid size-8.5 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45"
+                            />
+                          }
+                          label={<T>添加文件或图片</T>}
+                        >
+                          <PlusIcon className="size-4.5" />
+                        </SharedTooltipTrigger>
+                      )}
 
                       <BotPromptEditor
                         embedded
                         capsule
                         botId={bot.id}
+                        botName={bot.name}
+                        editorRef={promptEditorRef}
                         bots={bots}
                         value={composerText}
                         onChange={setComposerText}

@@ -83,7 +83,7 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
   const createSession = useAtomCommand(serverEnvironment.createBotSession);
 
   const prefs = useBotSidebarPrefs();
-  const defaultSessionTitle = gt("默认对话");
+  const defaultSessionTitle = gt("主对话");
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState("activity");
   const [hidePaused, setHidePaused] = useState(false);
@@ -169,9 +169,11 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
         a.bot.name.localeCompare(b.bot.name),
     );
 
-  const unreadOrWaitingTotal = allEntries.filter(
-    (item) => item.needsConfirmation || item.unreadCount > 0,
-  ).length;
+  const hasAnyWaiting = allEntries.some((item) => item.needsConfirmation);
+  const unreadOrWaitingTotal = allEntries.reduce(
+    (acc, item) => acc + (item.needsConfirmation ? 1 : 0) + item.unreadCount,
+    0,
+  );
 
   const filteredEntries = allEntries.filter(({ bot, summary, needsConfirmation, unreadCount }) => {
     if (hidePaused && bot.paused) return false;
@@ -482,7 +484,7 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
               <span
                 className={cn(
                   "grid h-4.5 min-w-4.5 place-items-center rounded-full px-1 text-2xs font-semibold tabular-nums",
-                  waitingItems.length > 0
+                  hasAnyWaiting
                     ? "bg-warning/15 text-warning"
                     : "bg-sidebar-control-surface text-sidebar-muted-foreground",
                 )}
@@ -537,137 +539,137 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
   );
 
   const list = (
-    <div className="flex min-h-0 flex-1 flex-col justify-between">
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pt-1">
-        {filteredEntries.length === 0 ? (
-          <div className="px-3 py-6 text-center text-xs text-sidebar-muted-foreground">
-            {foldedQuery || hidePaused || prefs.filterMode === "unread"
-              ? gt("暂无匹配的 Bot")
-              : gt("暂无数字员工 Bot，点击右上角 + 创建")}
-          </div>
-        ) : (
-          <div className="space-y-2.5 pb-2">
-            {renderCollapsibleSection("waiting", gt("等待你处理"), waitingItems, "warning")}
-            {renderCollapsibleSection("pinned", gt("已置顶"), pinnedItems)}
+    <div className="pt-1 pb-2">
+      {filteredEntries.length === 0 ? (
+        <div className="px-3 py-7 text-center text-xs text-sidebar-muted-foreground">
+          {foldedQuery || hidePaused || prefs.filterMode === "unread"
+            ? gt("暂无匹配的 Bot")
+            : gt("暂无数字员工 Bot，点击右上角 + 创建")}
+        </div>
+      ) : (
+        <div className="space-y-2.5">
+          {renderCollapsibleSection("waiting", gt("等待你处理"), waitingItems, "warning")}
+          {renderCollapsibleSection("pinned", gt("已置顶"), pinnedItems)}
 
-            {groupedSections.map(({ group, items }) => {
-              const collapsed = prefs.collapsedGroupIds.includes(group.id);
-              return (
-                <section key={group.id} aria-label={group.name} className="space-y-0.5">
-                  <div className="group/grp flex items-center justify-between px-2 py-1 text-2xs font-semibold text-sidebar-muted-foreground">
-                    <button
-                      type="button"
-                      aria-expanded={!collapsed}
-                      onClick={() => toggleBotGroupCollapsed(group.id)}
-                      className="flex min-w-0 flex-1 items-center gap-1 text-left hover:text-sidebar-foreground"
-                    >
-                      <ChevronDownIcon
-                        className={cn(
-                          "size-3 shrink-0 transition-transform",
-                          collapsed && "-rotate-90",
-                        )}
-                      />
-                      <span className="truncate">{group.name}</span>
-                      <span className="tabular-nums opacity-65">{items.length}</span>
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={gt("删除分组 {name}", { name: group.name })}
-                      onClick={() => deleteBotSidebarGroup(group.id)}
-                      className="rounded p-0.5 opacity-0 transition-opacity hover:text-destructive group-hover/grp:opacity-100"
-                    >
-                      <Trash2Icon className="size-3" />
-                    </button>
-                  </div>
-                  {!collapsed ? (
-                    items.length > 0 ? (
-                      <ul className="space-y-0.5">{items.map(renderBotItem)}</ul>
-                    ) : (
-                      <p className="px-3 py-1 text-2xs text-sidebar-muted-foreground/70">
-                        {gt("右键 Bot 可移入此分组")}
-                      </p>
-                    )
-                  ) : null}
-                </section>
-              );
-            })}
+          {groupedSections.map(({ group, items }) => {
+            const collapsed = prefs.collapsedGroupIds.includes(group.id);
+            return (
+              <section key={group.id} aria-label={group.name} className="space-y-0.5">
+                <div className="group/grp flex items-center justify-between px-2 py-1 text-2xs font-semibold text-sidebar-muted-foreground">
+                  <button
+                    type="button"
+                    aria-expanded={!collapsed}
+                    onClick={() => toggleBotGroupCollapsed(group.id)}
+                    className="flex min-w-0 flex-1 items-center gap-1 text-left hover:text-sidebar-foreground"
+                  >
+                    <ChevronDownIcon
+                      className={cn(
+                        "size-3 shrink-0 transition-transform",
+                        collapsed && "-rotate-90",
+                      )}
+                    />
+                    <span className="truncate">{group.name}</span>
+                    <span className="tabular-nums opacity-65">{items.length}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={gt("删除分组 {name}", { name: group.name })}
+                    onClick={() => deleteBotSidebarGroup(group.id)}
+                    className="rounded p-0.5 opacity-0 transition-opacity hover:text-destructive group-hover/grp:opacity-100"
+                  >
+                    <Trash2Icon className="size-3" />
+                  </button>
+                </div>
+                {!collapsed ? (
+                  items.length > 0 ? (
+                    <ul className="space-y-0.5">{items.map(renderBotItem)}</ul>
+                  ) : (
+                    <p className="px-3 py-1 text-2xs text-sidebar-muted-foreground/70">
+                      {gt("右键 Bot 可移入此分组")}
+                    </p>
+                  )
+                ) : null}
+              </section>
+            );
+          })}
 
-            {renderCollapsibleSection(
-              "regular",
-              waitingItems.length > 0 || pinnedItems.length > 0 || groupedSections.length > 0
-                ? gt("其他 Bot")
-                : gt("全部数字员工"),
-              activeRegularItems,
-            )}
-            {renderCollapsibleSection("paused", gt("已暂停"), pausedItems)}
-          </div>
-        )}
-      </div>
+          {renderCollapsibleSection(
+            "regular",
+            waitingItems.length > 0 || pinnedItems.length > 0 || groupedSections.length > 0
+              ? gt("其他 Bot")
+              : gt("全部数字员工"),
+            activeRegularItems,
+          )}
+          {renderCollapsibleSection("paused", gt("已暂停"), pausedItems)}
+        </div>
+      )}
+    </div>
+  );
 
-      {/* Prototype Sidebar Footer */}
-      <div className="shrink-0 border-t border-sidebar-border/60 pt-1.5">
-        {creatingGroupForBotId !== undefined ? (
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              handleSubmitNewGroup();
-            }}
-            className="flex items-center gap-1 px-1"
-          >
-            <SidebarInput
-              ref={focusBotInput}
-              nativeInput
-              value={newGroupName}
-              placeholder={gt("输入分组名称…")}
-              aria-label={gt("新分组名称")}
-              onChange={(event) => setNewGroupName(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  setCreatingGroupForBotId(undefined);
-                  setNewGroupName("");
-                }
-              }}
-            />
-            <SidebarHeaderIconButton label={gt("保存分组")} type="submit">
-              <PlusIcon />
-            </SidebarHeaderIconButton>
-            <SidebarHeaderIconButton
-              label={gt("取消")}
-              onClick={() => {
+  // Pinned sidebar footer (mounted as SidebarContent.fixedFooter)
+  const footer = (
+    <div className="border-t border-sidebar-border/60 bg-sidebar px-(--sidebar-content-inset) py-1.5">
+      {creatingGroupForBotId !== undefined ? (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            handleSubmitNewGroup();
+          }}
+          className="flex items-center gap-1"
+        >
+          <SidebarInput
+            ref={focusBotInput}
+            nativeInput
+            value={newGroupName}
+            placeholder={gt("输入分组名称…")}
+            aria-label={gt("新分组名称")}
+            onChange={(event) => setNewGroupName(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
                 setCreatingGroupForBotId(undefined);
                 setNewGroupName("");
-              }}
-            >
-              <XIcon />
-            </SidebarHeaderIconButton>
-          </form>
-        ) : (
-          <div className="flex items-center justify-between gap-1 px-1">
-            <button
-              type="button"
-              onClick={() => {
-                setCreatingGroupForBotId(null);
-                setNewGroupName("");
-              }}
-              className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-            >
-              <FolderPlusIcon className="size-3.5" />
-              <span>{gt("新建分组")}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (isMobile) setOpenMobile(false);
-                void navigate({ to: "/settings/bots" });
-              }}
-              className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-xs text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-            >
-              <CpuIcon className="size-3.5" />
-              <span>{gt("批量配模型")}</span>
-            </button>
-          </div>
-        )}
-      </div>
+              }
+            }}
+          />
+          <SidebarHeaderIconButton label={gt("保存分组")} type="submit">
+            <PlusIcon />
+          </SidebarHeaderIconButton>
+          <SidebarHeaderIconButton
+            label={gt("取消")}
+            onClick={() => {
+              setCreatingGroupForBotId(undefined);
+              setNewGroupName("");
+            }}
+          >
+            <XIcon />
+          </SidebarHeaderIconButton>
+        </form>
+      ) : (
+        <div className="flex items-center justify-between gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              setCreatingGroupForBotId(null);
+              setNewGroupName("");
+            }}
+            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+          >
+            <FolderPlusIcon className="size-3.5" />
+            <span>{gt("新建分组")}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (isMobile) setOpenMobile(false);
+              void navigate({ to: "/settings/bots" });
+            }}
+            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+          >
+            <CpuIcon className="size-3.5" />
+            <span>{gt("批量配模型")}</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 
@@ -675,6 +677,7 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
     toolbarActions,
     searchField,
     list,
+    footer,
     editorDialog: null,
   };
 }

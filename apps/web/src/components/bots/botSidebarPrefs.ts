@@ -214,6 +214,7 @@ export function toggleBotGroupCollapsed(groupId: string) {
 export function assignBotToSidebarGroup(botId: string, groupId: string | null) {
   writePrefs((prev) => ({
     ...prev,
+    ...(groupId ? { pinnedIds: prev.pinnedIds.filter((id) => id !== botId) } : {}),
     groups: prev.groups.map((group) => {
       const filtered = group.botIds.filter((id) => id !== botId);
       if (groupId && group.id === groupId) {

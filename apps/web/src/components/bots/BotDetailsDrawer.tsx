@@ -38,7 +38,14 @@ import {
   UploadIcon,
   XIcon,
 } from "lucide-react";
-import { type ChangeEvent, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  type ChangeEvent,
+  type CSSProperties,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 
 import { cn } from "~/lib/utils";
 import { namedClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -467,6 +474,7 @@ export function BotDetailsDrawer({
   }
 
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const saveResetTimerRef = useRef<number | null>(null);
   const [avatarMenuOpen, setAvatarMenuOpen] = useState(false);
   const [pendingCropSrc, setPendingCropSrc] = useState<string | null>(null);
   const [avatarError, setAvatarError] = useState("");
@@ -504,6 +512,16 @@ export function BotDetailsDrawer({
       ok = result._tag === "Success";
     }
     setSaveState(ok ? "saved" : "error");
+    if (saveResetTimerRef.current !== null) {
+      window.clearTimeout(saveResetTimerRef.current);
+      saveResetTimerRef.current = null;
+    }
+    if (ok) {
+      saveResetTimerRef.current = window.setTimeout(() => {
+        setSaveState((prev) => (prev === "saved" ? "idle" : prev));
+        saveResetTimerRef.current = null;
+      }, 2200);
+    }
     return ok;
   };
 
@@ -542,6 +560,16 @@ export function BotDetailsDrawer({
       URL.revokeObjectURL(pendingCropSrc);
     };
   }, [pendingCropSrc]);
+
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- clear autosave badge timer on unmount
+  useEffect(
+    () => () => {
+      if (saveResetTimerRef.current !== null) {
+        window.clearTimeout(saveResetTimerRef.current);
+      }
+    },
+    [],
+  );
 
   const flushInlineDrafts = () => {
     if (!canEditBot) return;
@@ -665,7 +693,10 @@ export function BotDetailsDrawer({
   const enabledTriggers = bot.triggers.filter((t) => t.enabled).length;
 
   const inspectorBody = (
-    <div className="flex h-full min-h-0 flex-col bg-sidebar text-foreground">
+    <div
+      style={{ "--bot-accent": accentColor } as CSSProperties}
+      className="flex h-full min-h-0 flex-col bg-sidebar text-foreground"
+    >
       {/* Prototype 50px Inspector Header */}
       <div className="flex h-12.5 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3.5">
         <div className="flex min-w-0 items-center gap-1.5">
@@ -674,7 +705,7 @@ export function BotDetailsDrawer({
               type="button"
               aria-label={gt("返回概览")}
               onClick={() => setActivePage("home")}
-              className="grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
               <ChevronLeftIcon className="size-4" />
             </button>
@@ -698,7 +729,7 @@ export function BotDetailsDrawer({
             type="button"
             onClick={onClose}
             aria-label={gt("关闭详情")}
-            className="grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
             <XIcon className="size-4" />
           </button>
@@ -756,11 +787,16 @@ export function BotDetailsDrawer({
                           aria-label={gt("Name initial")}
                           aria-pressed={(bot.avatar ?? "initials") === "initials"}
                           onClick={() => void persistBotPatch({ avatar: "initials" })}
-                          className={cn(
-                            "grid size-9.5 place-items-center rounded-xl border-2 transition-colors",
+                          style={
                             (bot.avatar ?? "initials") === "initials"
-                              ? "border-primary"
-                              : "border-transparent hover:border-border",
+                              ? { borderColor: accentColor }
+                              : undefined
+                          }
+                          className={cn(
+                            "grid size-9.5 cursor-pointer place-items-center rounded-xl border-2 transition-colors",
+                            (bot.avatar ?? "initials") === "initials"
+                              ? undefined
+                              : "border-transparent hover:border-input",
                           )}
                         >
                           <BotAvatar
@@ -776,11 +812,14 @@ export function BotDetailsDrawer({
                             aria-label={gt("自定义头像")}
                             aria-pressed={bot.avatar === customAvatar}
                             onClick={() => void persistBotPatch({ avatar: customAvatar })}
+                            style={
+                              bot.avatar === customAvatar ? { borderColor: accentColor } : undefined
+                            }
                             className={cn(
-                              "grid size-9.5 place-items-center overflow-hidden rounded-xl border-2 transition-colors",
+                              "grid size-9.5 cursor-pointer place-items-center overflow-hidden rounded-xl border-2 transition-colors",
                               bot.avatar === customAvatar
-                                ? "border-primary"
-                                : "border-transparent hover:border-border",
+                                ? undefined
+                                : "border-transparent hover:border-input",
                             )}
                           >
                             <BotAvatar
@@ -800,11 +839,14 @@ export function BotDetailsDrawer({
                               aria-label={gt("Mascot {id}", { id })}
                               aria-pressed={bot.avatar === choice}
                               onClick={() => void persistBotPatch({ avatar: choice })}
+                              style={
+                                bot.avatar === choice ? { borderColor: accentColor } : undefined
+                              }
                               className={cn(
-                                "grid size-9.5 place-items-center overflow-hidden rounded-xl border-2 transition-colors",
+                                "grid size-9.5 cursor-pointer place-items-center overflow-hidden rounded-xl border-2 transition-colors",
                                 bot.avatar === choice
-                                  ? "border-primary"
-                                  : "border-transparent hover:border-border",
+                                  ? undefined
+                                  : "border-transparent hover:border-input",
                               )}
                             >
                               <BotAvatar
@@ -820,20 +862,10 @@ export function BotDetailsDrawer({
                     </div>
 
                     <div className="border-t border-border/60 pt-2">
-                      <div className="mb-1.5 flex items-center justify-between px-1">
-                        <span className="text-2xs font-semibold text-muted-foreground">
-                          <T>主题配色</T>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => avatarFileInputRef.current?.click()}
-                          className="inline-flex cursor-pointer items-center gap-1 text-2xs font-medium text-primary hover:underline"
-                        >
-                          <UploadIcon className="size-3" />
-                          <T>上传图片</T>
-                        </button>
+                      <div className="mb-1.5 px-1 text-2xs font-semibold text-muted-foreground">
+                        <T>主题色（同步驱动用户气泡底色）</T>
                       </div>
-                      <div className="flex flex-wrap gap-2 px-1">
+                      <div className="flex flex-wrap gap-2 px-1 py-0.5">
                         {BOT_ACCENT_PALETTE.map((option) => {
                           const selected = accentColor.toLowerCase() === option.color;
                           const labelText = m(option.label);
@@ -847,7 +879,7 @@ export function BotDetailsDrawer({
                               style={{ backgroundColor: option.color }}
                               className={cn(
                                 "grid size-5.5 cursor-pointer place-items-center rounded-full text-white transition-transform hover:scale-110",
-                                selected && "ring-2 ring-inset ring-foreground",
+                                selected && "bot-swatch-selected",
                               )}
                             >
                               {selected ? <CheckIcon className="size-3" strokeWidth={3} /> : null}
@@ -856,10 +888,23 @@ export function BotDetailsDrawer({
                         })}
                       </div>
                       {avatarError ? (
-                        <p role="alert" className="mt-1.5 text-2xs text-destructive">
+                        <p role="alert" className="mt-1.5 px-1 text-2xs text-destructive">
                           {avatarError}
                         </p>
                       ) : null}
+                    </div>
+
+                    <div className="border-t border-border/60 pt-1.5">
+                      <button
+                        type="button"
+                        onClick={() => avatarFileInputRef.current?.click()}
+                        className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                      >
+                        <UploadIcon className="size-3.5 text-muted-foreground" />
+                        <span>
+                          <T>上传自定义图片并裁剪…</T>
+                        </span>
+                      </button>
                     </div>
                   </div>
                 </PopoverPopup>
@@ -1081,23 +1126,28 @@ export function BotDetailsDrawer({
                   className="hidden"
                   onChange={(e) => void handleFileUpload(e)}
                 />
-                <Button
-                  size="xs"
-                  variant="outline"
+                <button
+                  type="button"
                   disabled={savingKnowledge}
                   onClick={() => knowledgeFileInputRef.current?.click()}
+                  className="inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-full bg-accent px-2.5 text-2xs font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
                 >
                   <UploadIcon className="size-3" />
                   <T>上传</T>
-                </Button>
-                <Button
-                  size="xs"
-                  variant={createOpen ? "secondary" : "outline"}
+                </button>
+                <button
+                  type="button"
                   aria-expanded={createOpen}
                   onClick={() => {
                     setCreateOpen((prev) => !prev);
                     setKnowledgeError(null);
                   }}
+                  className={cn(
+                    "inline-flex h-6.5 cursor-pointer items-center gap-1 rounded-full px-2.5 text-2xs font-medium transition-opacity",
+                    createOpen
+                      ? "bg-accent text-foreground hover:bg-muted"
+                      : "bg-foreground text-background hover:opacity-90",
+                  )}
                 >
                   {createOpen ? (
                     <T>收起</T>
@@ -1107,7 +1157,7 @@ export function BotDetailsDrawer({
                       <T>新建</T>
                     </>
                   )}
-                </Button>
+                </button>
               </div>
             </div>
 
@@ -1182,11 +1232,19 @@ export function BotDetailsDrawer({
                 <button
                   type="button"
                   onClick={() => setCategory("all")}
-                  className={cn(
-                    "cursor-pointer rounded-full border px-2.5 py-0.5 text-2xs transition-colors",
+                  style={
                     category === "all"
-                      ? "border-primary/45 bg-primary/15 font-medium text-foreground"
-                      : "border-border bg-card text-muted-foreground hover:text-foreground",
+                      ? {
+                          backgroundColor: `color-mix(in srgb, ${accentColor} 18%, transparent)`,
+                          borderColor: `color-mix(in srgb, ${accentColor} 45%, transparent)`,
+                        }
+                      : undefined
+                  }
+                  className={cn(
+                    "cursor-pointer rounded-full border px-2 py-0.5 text-2xs transition-colors",
+                    category === "all"
+                      ? "font-medium text-foreground"
+                      : "border-border bg-background text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {gt("All categories")}
@@ -1196,11 +1254,19 @@ export function BotDetailsDrawer({
                     key={value}
                     type="button"
                     onClick={() => setCategory(value)}
-                    className={cn(
-                      "cursor-pointer rounded-full border px-2.5 py-0.5 text-2xs transition-colors",
+                    style={
                       category === value
-                        ? "border-primary/45 bg-primary/15 font-medium text-foreground"
-                        : "border-border bg-card text-muted-foreground hover:text-foreground",
+                        ? {
+                            backgroundColor: `color-mix(in srgb, ${accentColor} 18%, transparent)`,
+                            borderColor: `color-mix(in srgb, ${accentColor} 45%, transparent)`,
+                          }
+                        : undefined
+                    }
+                    className={cn(
+                      "cursor-pointer rounded-full border px-2 py-0.5 text-2xs transition-colors",
+                      category === value
+                        ? "font-medium text-foreground"
+                        : "border-border bg-background text-muted-foreground hover:text-foreground",
                     )}
                   >
                     {categories[value]}
@@ -1208,9 +1274,14 @@ export function BotDetailsDrawer({
                 ))}
               </div>
               {onSaveMemory && (
-                <Button variant="outline" size="xs" onClick={() => setMemoryEditor(null)}>
+                <button
+                  type="button"
+                  onClick={() => setMemoryEditor(null)}
+                  className="inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-foreground px-2.5 text-2xs font-medium text-background transition-opacity hover:opacity-90"
+                >
+                  <PlusIcon className="size-3" />
                   <T>Add memory</T>
-                </Button>
+                </button>
               )}
             </div>
 
@@ -1235,9 +1306,11 @@ export function BotDetailsDrawer({
                       {memory.text}
                     </div>
                     <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-                      <span>
-                        {categories[memory.category ?? "fact"]} ·{" "}
-                        {memory.origin ? sources[memory.origin] : memory.source}
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-full border border-border bg-background px-2 py-0.25 text-3xs text-muted-foreground">
+                          {categories[memory.category ?? "fact"]}
+                        </span>
+                        <span>· {memory.origin ? sources[memory.origin] : memory.source}</span>
                       </span>
                       <div className="flex items-center gap-2">
                         {memory.undoable && onSaveMemory && (
@@ -1268,6 +1341,13 @@ export function BotDetailsDrawer({
           <BotGrowthTimeline
             events={bot.evolutionEvents ?? []}
             autoEnabled={bot.autoEvolutionEnabled !== false}
+            evolvedSoul={bot.evolvedSoul}
+            onToggleAutoEvolution={
+              canEditBot
+                ? (enabled) => persistBotPatch({ autoEvolutionEnabled: enabled })
+                : undefined
+            }
+            onClearEvolvedSoul={onClearEvolvedSoul}
             {...(requestedGrowthId ? { requestedEventId: requestedGrowthId } : {})}
             {...(onReflect ? { onReflect } : {})}
             onRead={onReadEvolution}

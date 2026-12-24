@@ -20,7 +20,7 @@ import { environmentAtomList, environmentIdsKey } from "../../state/environmentA
 import { serverEnvironment } from "../../state/server";
 import type { BotAvatarIdentity } from "./BotAvatar";
 
-export type BotMentionCandidate = Pick<BotRecord, "id" | "paused" | "mentionToken"> &
+export type BotMentionCandidate = Pick<BotRecord, "id" | "paused" | "mentionToken" | "roleTitle"> &
   BotAvatarIdentity;
 
 export const BotMentionDirectoryContext = createContext<ReadonlyArray<BotMentionCandidate> | null>(

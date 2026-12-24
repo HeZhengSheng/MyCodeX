@@ -126,14 +126,14 @@ export function BotSidebarRow({
           openContextMenu(event.clientX, event.clientY);
         }}
         className={cn(
-          "relative flex items-center rounded-2xl text-sidebar-foreground transition-colors hover:bg-sidebar-row-hover",
+          "relative flex items-center rounded-xl text-sidebar-foreground transition-colors hover:bg-sidebar-row-hover",
           active && "bg-sidebar-row-active hover:bg-sidebar-row-active",
           bot.paused && !active && "opacity-65",
         )}
       >
         <button
           type="button"
-          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-2xl px-2 py-2 text-left focus-visible:outline-ring"
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2 py-1.75 text-left focus-visible:outline-ring"
           aria-current={active ? "page" : undefined}
           onClick={onOpen}
         >
@@ -321,43 +321,65 @@ export function BotSidebarRow({
 
       {expanded && conversations.length > 0 ? (
         <ul className="ms-6.5 my-0.5 space-y-0.5 border-s border-sidebar-border ps-2.5">
-          {conversations.map((entry) => {
-            const { title } =
-              entry.kind === "direct"
-                ? { title: entry.session.title }
-                : botCollaborationLabels(entry, directory, projects, {
-                    project: gt("项目"),
-                    bot: gt("Bot"),
-                    title: gt("协作会话"),
-                  });
-            const selected = entry.id === selectedId;
-            return (
-              <li key={entry.id}>
-                <button
-                  type="button"
-                  aria-current={selected ? "page" : undefined}
-                  className={cn(
-                    "flex w-full min-w-0 items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-left text-xs hover:bg-sidebar-row-hover focus-visible:outline-ring",
-                    selected
-                      ? "bg-sidebar-row-active font-medium text-sidebar-foreground"
-                      : "text-sidebar-muted-foreground",
-                  )}
-                  onClick={() => onOpenConversation(entry)}
-                >
-                  <span className="truncate">{title}</span>
-                  {entry.kind === "collaboration" ? (
-                    <span className="shrink-0 rounded-sm bg-card px-1.5 py-0.5 text-3xs text-muted-foreground">
-                      {gt("协作")}
-                    </span>
-                  ) : (
-                    <span className="shrink-0 text-3xs text-sidebar-muted-foreground/75 tabular-nums">
-                      {relativeTime(entry.updatedAt)}
-                    </span>
-                  )}
-                </button>
-              </li>
-            );
-          })}
+          {(() => {
+            const directEntries = conversations
+              .filter(
+                (entry): entry is Extract<BotConversation, { kind: "direct" }> =>
+                  entry.kind === "direct",
+              )
+              .toSorted(
+                (a, b) => Date.parse(a.session.createdAt) - Date.parse(b.session.createdAt),
+              );
+            const mainDirectId = directEntries[0]?.id;
+            const ordered = [
+              ...(mainDirectId ? directEntries.slice(0, 1) : []),
+              ...conversations.filter((entry) => entry.id !== mainDirectId),
+            ];
+            return ordered.map((entry) => {
+              const isMain = entry.kind === "direct" && entry.id === mainDirectId;
+              const { title } =
+                entry.kind === "direct"
+                  ? {
+                      title:
+                        isMain &&
+                        (entry.session.title === "默认对话" || entry.session.title === "新对话")
+                          ? gt("主对话")
+                          : entry.session.title,
+                    }
+                  : botCollaborationLabels(entry, directory, projects, {
+                      project: gt("项目"),
+                      bot: gt("Bot"),
+                      title: gt("协作会话"),
+                    });
+              const selected = entry.id === selectedId;
+              return (
+                <li key={entry.id}>
+                  <button
+                    type="button"
+                    aria-current={selected ? "page" : undefined}
+                    className={cn(
+                      "flex w-full min-w-0 items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-left text-xs hover:bg-sidebar-row-hover focus-visible:outline-ring",
+                      selected
+                        ? "bg-sidebar-row-active font-medium text-sidebar-foreground"
+                        : "text-sidebar-muted-foreground",
+                    )}
+                    onClick={() => onOpenConversation(entry)}
+                  >
+                    <span className="truncate">{title}</span>
+                    {entry.kind === "collaboration" ? (
+                      <span className="shrink-0 rounded-sm bg-card px-1.5 py-0.5 text-3xs text-muted-foreground">
+                        {gt("协作")}
+                      </span>
+                    ) : !isMain ? (
+                      <span className="shrink-0 text-3xs text-sidebar-muted-foreground/75 tabular-nums">
+                        {relativeTime(entry.updatedAt)}
+                      </span>
+                    ) : null}
+                  </button>
+                </li>
+              );
+            });
+          })()}
         </ul>
       ) : null}
     </li>

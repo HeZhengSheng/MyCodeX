@@ -1,5 +1,6 @@
 import type { BotRecord } from "@t3tools/contracts";
 import { BotIcon, PauseIcon } from "lucide-react";
+import type { CSSProperties } from "react";
 import { cn } from "~/lib/utils";
 import { resolveBotAccentColor } from "./botTheme";
 
@@ -15,7 +16,7 @@ const avatarSizes = {
   default: "size-9.5 rounded-xl text-sm",
   md: "size-9.5 rounded-xl text-sm",
   lg: "size-14 rounded-2xl text-xl",
-  xl: "size-16 rounded-3xl text-2xl",
+  xl: "size-17 rounded-3xl text-2xl",
 } as const;
 
 const mascotAssets = import.meta.glob("./bot-mascots/*.svg", {
@@ -57,30 +58,34 @@ export function BotAvatar({
   const initial = Array.from(name.trim())[0]?.toLocaleUpperCase();
   const accent = resolveBotAccentColor(avatarColor);
 
+  const avatarStyle: CSSProperties & { "--bot-avatar-color": string } = {
+    "--bot-avatar-color": accent,
+    ...(typeof imageUrl !== "string"
+      ? { backgroundColor: accent, color: "#ffffff" }
+      : {
+          backgroundColor: `color-mix(in srgb, ${accent} 26%, var(--card))`,
+          border: `1px solid color-mix(in srgb, ${accent} 35%, transparent)`,
+        }),
+    ...(status === "running"
+      ? { boxShadow: `0 0 0 2px var(--sidebar), 0 0 0 3.5px ${accent}` }
+      : accentRing
+        ? {
+            boxShadow: `0 0 0 2px var(--background), 0 0 0 3.5px color-mix(in srgb, ${accent} 70%, transparent)`,
+          }
+        : undefined),
+  };
+
   const avatarNode = (
     <span
       aria-hidden
       className={cn(
         "grid shrink-0 place-items-center overflow-hidden leading-none font-bold select-none",
         avatarSizes[size],
+        status === "running" && "bot-avatar-running",
         status === "paused" && "grayscale-65 brightness-90",
         className,
       )}
-      style={{
-        ...(typeof imageUrl !== "string"
-          ? { backgroundColor: accent, color: "#ffffff" }
-          : {
-              backgroundColor: `color-mix(in srgb, ${accent} 26%, var(--card))`,
-              border: `1px solid color-mix(in srgb, ${accent} 35%, transparent)`,
-            }),
-        ...(status === "running"
-          ? { boxShadow: `0 0 0 2px var(--sidebar), 0 0 0 3.5px ${accent}` }
-          : accentRing
-            ? {
-                boxShadow: `0 0 0 2px var(--background), 0 0 0 3.5px color-mix(in srgb, ${accent} 70%, transparent)`,
-              }
-            : undefined),
-      }}
+      style={avatarStyle}
     >
       {typeof imageUrl === "string" ? (
         <img
