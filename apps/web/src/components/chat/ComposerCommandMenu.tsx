@@ -125,6 +125,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   const m = useMessages();
   const listRef = useRef<HTMLDivElement>(null);
   const botItems = props.items.filter((item) => item.type === "bot");
+  const mcpItems = props.items.filter((item) => item.type === "mcp");
   const commandItems = props.items.filter(
     (item) => item.type === "slash-command" || item.type === "provider-slash-command",
   );
@@ -132,6 +133,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   const otherItems = props.items.filter(
     (item) =>
       item.type !== "bot" &&
+      item.type !== "mcp" &&
       item.type !== "slash-command" &&
       item.type !== "provider-slash-command" &&
       item.type !== "skill",
@@ -191,6 +193,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
           >
             {[
               { kind: "bots", items: botItems },
+              { kind: "mcp", items: mcpItems },
               { kind: "commands", items: commandItems },
               { kind: "skills", items: skillItems },
               { kind: "other", items: otherItems },
@@ -199,6 +202,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
               .map((group) => (
                 <CommandGroup key={group.kind}>
                   {group.kind === "bots" && <CommandGroupLabel>{gt("Bots")}</CommandGroupLabel>}
+                  {group.kind === "mcp" && <CommandGroupLabel>{gt("MCP")}</CommandGroupLabel>}
                   {group.kind === "commands" && (
                     <CommandGroupLabel>{gt("Commands")}</CommandGroupLabel>
                   )}

@@ -13,12 +13,12 @@ const items: ComposerCommandItem[] = Array.from({ length: 30 }, (_, index) => ({
   description: `${LONG} ${index}`,
 }));
 
-function Menu(props: { activeItemId: string }) {
+function Menu(props: { activeItemId: string; items?: ComposerCommandItem[] }) {
   return (
     <div className="w-80">
       <ComposerCommandMenu
         listId="suggestions"
-        items={items}
+        items={props.items ?? items}
         resolvedTheme="light"
         isLoading={false}
         triggerKind="path"
@@ -34,6 +34,27 @@ const tooltipText = () =>
   document.querySelector('[data-slot="tooltip-popup"]:not([data-ending-style])')?.textContent ??
   null;
 const viewport = () => document.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+
+it("aligns Bots and MCP headings and hides the MCP heading when filtered out", async () => {
+  const bot: ComposerCommandItem = {
+    id: "bot:bob",
+    type: "bot",
+    name: "Bob",
+    avatar: "mascot:A1",
+    mentionToken: "bob",
+    label: "@Bob",
+    description: "Bot",
+  };
+  const headings = () =>
+    Array.from(viewport().querySelectorAll('[data-slot="command-group-label"]'));
+  await using screen = await render(<Menu activeItemId={bot.id} items={[bot, ...items]} />);
+  const labels = headings();
+  expect(labels.map((label) => label.textContent)).toEqual(["Bots", "MCP"]);
+  expect(labels[0]!.getBoundingClientRect().left).toBe(labels[1]!.getBoundingClientRect().left);
+
+  await screen.rerender(<Menu activeItemId={bot.id} items={[bot]} />);
+  expect(headings().map((label) => label.textContent)).toEqual(["Bots"]);
+});
 
 it("closes the highlighted row's description tooltip when the menu scrolls", async () => {
   await using _screen = await render(<Menu activeItemId="command:0" />);
