@@ -3,13 +3,16 @@ import {
   BotSessionId,
   EnvironmentId,
   IsoDateTime,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   ThreadId,
   TurnItemId,
+  type BotChatMessage,
   type BotDispatchRequest,
   type BotRecord,
+  type BotSession,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -416,4 +419,308 @@ it("lets users pick reasoning effort in the Bot composer model picker and persis
       }),
     }),
   );
+});
+
+function makeTurnMessages(turnCount: number, prefix = "轮次"): BotChatMessage[] {
+  const messages: BotChatMessage[] = [];
+  for (let i = 1; i <= turnCount; i += 1) {
+    const hour = 9 + Math.floor((i * 2) / 60);
+    const min = (i * 2) % 60;
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const userTs = IsoDateTime.make(`2026-12-24T${pad(hour)}:${pad(min)}:00.000Z`);
+    const botTs = IsoDateTime.make(`2026-12-24T${pad(hour)}:${pad(min)}:30.000Z`);
+    messages.push(
+      {
+        id: `msg_u_${prefix}_${i}`,
+        role: "user",
+        sender: "我 (主人)",
+        text: `${prefix}提问 ${i}`,
+        createdAt: userTs,
+      },
+      {
+        id: `msg_b_${prefix}_${i}`,
+        role: "bot",
+        sender: "Alam",
+        text: `${prefix}回答 ${i}\n\n这里是一段用于撑开滚动高度的多行回复内容，用来确保时间线产生足够溢出。`,
+        status: "completed",
+        createdAt: botTs,
+      },
+    );
+  }
+  return messages;
+}
+
+function makeTestSession(
+  id: string,
+  title: string,
+  minute: number,
+  messages: BotChatMessage[],
+  archivedAt?: IsoDateTime,
+): BotSession {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return {
+    id: BotSessionId.make(id),
+    title,
+    messages,
+    createdAt: IsoDateTime.make(`2026-12-24T09:${pad(minute)}:00.000Z`),
+    updatedAt: IsoDateTime.make(`2026-12-24T10:${pad(minute)}:00.000Z`),
+    ...(archivedAt ? { archivedAt } : {}),
+  };
+}
+
+it("windows long direct sessions, preserves scroll position when loading earlier, shows scroll-to-end and minimap, and resets on session switch", async () => {
+  using _scope = createProfileScope();
+  await page.viewport(1280, 720);
+
+  const longMessages = makeTurnMessages(25, "主线");
+  const shortSessionId = BotSessionId.make("sess_short");
+  const shortMessages = makeTurnMessages(1, "短线");
+
+  mockDirectory.mockReturnValue({
+    bots: [
+      {
+        ...makeBot(longMessages),
+        sessions: [
+          makeTestSession("sess_main", "主对话", 0, longMessages),
+          makeTestSession("sess_short", "短对话", 5, shortMessages),
+        ],
+      },
+    ],
+    dispatches: [],
+  });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={SESSION_ID} />
+    </SidebarProvider>,
+  );
+
+  // Only recent 40 messages (turns 6..25) are rendered initially; turns 1..5 are hidden.
+  await expect.element(screen.getByText("主线提问 25")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("主线提问 5");
+  await expect
+    .element(screen.getByRole("button", { name: "加载更早记录（还有 10 条）" }))
+    .toBeVisible();
+
+  // Minimap renders with persistent gutter on wide viewport and indexes only the 20 rendered turns.
+  const minimap = screen.container.querySelector('[data-testid="timeline-minimap"]');
+  expect(minimap).not.toBeNull();
+  expect(minimap?.getAttribute("data-persistent-gutter")).toBe("true");
+  expect(minimap?.querySelectorAll("[data-minimap-strip]").length).toBe(20);
+
+  // Scroll up away from bottom -> Scroll-to-end floating button appears.
+  const scroller = screen.container.querySelector(
+    ".messages-timeline-scroll, .scrollbar-gutter-both",
+  ) as HTMLElement;
+  expect(scroller).not.toBeNull();
+  expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight + 200);
+  scroller.scrollTop = 0;
+  scroller.dispatchEvent(new Event("scroll"));
+  await expect.element(screen.getByRole("button", { name: "回到底部" })).toBeVisible();
+
+  // Record viewport position of turn 6 while the top "Load earlier" control is in view.
+  const anchorTurn = screen.container.querySelector(
+    '[data-bot-timeline-item-id="msg_u_主线_6"]',
+  ) as HTMLElement;
+  expect(anchorTurn).not.toBeNull();
+  const topBeforeLoad = anchorTurn.getBoundingClientRect().top;
+
+  await userEvent.click(screen.getByRole("button", { name: "加载更早记录（还有 10 条）" }));
+
+  // Older messages load and minimap updates to all 25 turns without jumping the anchor row.
+  await expect.element(screen.getByText("主线提问 1")).toBeVisible();
+  expect(
+    screen.container
+      .querySelector('[data-testid="timeline-minimap"]')
+      ?.querySelectorAll("[data-minimap-strip]").length,
+  ).toBe(25);
+  const topAfterLoad = anchorTurn.getBoundingClientRect().top;
+  expect(Math.abs(topAfterLoad - topBeforeLoad)).toBeLessThanOrEqual(2);
+
+  // Click Scroll-to-end button -> returns to bottom and hides the button.
+  await userEvent.click(screen.getByRole("button", { name: "回到底部" }));
+  await expect
+    .poll(() => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight)
+    .toBeLessThan(140);
+  await expect.poll(() => screen.container.querySelector('[data-scroll-to-end="true"]')).toBeNull();
+
+  // Click minimap Previous turn button -> jumps upward away from bottom.
+  const prevTurnButton = screen.getByRole("button", { name: "Previous turn" });
+  await userEvent.click(prevTurnButton);
+  await expect
+    .poll(() => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight)
+    .toBeGreaterThan(20);
+
+  // Switching to a 1-turn session hides the minimap and resets scroll-to-end state.
+  await screen.rerender(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={shortSessionId} />
+    </SidebarProvider>,
+  );
+  await expect.element(screen.getByText("短线提问 1")).toBeVisible();
+  expect(screen.container.querySelector('[data-testid="timeline-minimap"]')).toBeNull();
+  expect(screen.container.querySelector('[data-scroll-to-end="true"]')).toBeNull();
+});
+
+it("renders minimap and segmented windowing in read-only collaboration view", async () => {
+  using _scope = createProfileScope();
+  await page.viewport(1280, 720);
+
+  const dispatches: BotDispatchRequest[] = Array.from({ length: 42 }, (_, index) => {
+    const num = index + 1;
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const ts = IsoDateTime.make(`2026-12-24T10:${pad(num % 60)}:00.000Z`);
+    return {
+      id: `disp_${num}`,
+      source: {
+        kind: "project",
+        projectId: ProjectId.make("proj_1"),
+        threadId: ThreadId.make("thread_collab_1"),
+        messageId: "msg_src_1" as never,
+      },
+      botId: BOT_ID,
+      botName: "Alam",
+      mode: "ask",
+      origin: "tool",
+      summary: `协作任务 ${num}`,
+      request: `协作请求 ${num}`,
+      sourceTitle: "协作源线程",
+      sourceName: "MyCodeX",
+      status: "completed",
+      result: `协作完成结果 ${num}`,
+      depth: 1,
+      callChain: [BOT_ID],
+      createdAt: ts,
+      updatedAt: ts,
+    };
+  });
+
+  mockDirectory.mockReturnValue({
+    bots: [makeBot([])],
+    dispatches,
+  });
+
+  const collaborationId = JSON.stringify(["project", "proj_1", "thread_collab_1"]);
+  await using screen = await render(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} collaborationId={collaborationId} />
+    </SidebarProvider>,
+  );
+
+  // Recent 40 dispatches render initially with load-earlier for remaining 2.
+  await expect.element(screen.getByText("协作请求 42")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("协作请求 1\n");
+  await expect
+    .element(screen.getByRole("button", { name: "加载更早记录（还有 2 条）" }))
+    .toBeVisible();
+
+  const minimap = screen.container.querySelector('[data-testid="timeline-minimap"]');
+  expect(minimap).not.toBeNull();
+  expect(minimap?.querySelectorAll("[data-minimap-strip]").length).toBe(40);
+});
+
+it("caps top side tabs and supports search, clear, keyboard navigation, and collapsible archived group in the all-conversations menu", async () => {
+  using _scope = createProfileScope();
+  await page.viewport(1280, 720);
+
+  const main = makeTestSession("sess_main", "主对话", 0, []);
+  const sides = Array.from({ length: 7 }, (_, i) =>
+    makeTestSession(`sess_side_${i + 1}`, `支线话题 ${i + 1}`, i + 1, []),
+  );
+  const archived = [
+    makeTestSession(
+      "sess_arch_1",
+      "已归档历史讨论",
+      15,
+      [],
+      IsoDateTime.make("2026-12-24T11:00:00.000Z"),
+    ),
+  ];
+
+  const collabDispatch: BotDispatchRequest = {
+    id: "disp_bob_1",
+    source: {
+      kind: "bot",
+      botId: BotId.make("bot_bob"),
+      sessionId: BotSessionId.make("sess_bob"),
+      messageId: "msg_bob_1",
+    },
+    botId: BOT_ID,
+    botName: "Alam",
+    mode: "ask",
+    origin: "tool",
+    summary: "数仓表结构对齐",
+    request: "帮忙评审表结构",
+    sourceTitle: "数仓建模讨论",
+    sourceName: "Bob",
+    status: "completed",
+    result: "已评审完成",
+    depth: 1,
+    callChain: [BOT_ID],
+    createdAt: IsoDateTime.make("2026-12-24T10:20:00.000Z"),
+    updatedAt: IsoDateTime.make("2026-12-24T10:20:00.000Z"),
+  };
+
+  mockDirectory.mockReturnValue({
+    bots: [
+      {
+        ...makeBot([]),
+        sessions: [main, ...sides, ...archived],
+      },
+    ],
+    dispatches: [collabDispatch],
+  });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <BotWorkspacePanel
+        botId={BOT_ID}
+        environmentId={ENV_ID}
+        sessionId={BotSessionId.make("sess_side_1")}
+      />
+    </SidebarProvider>,
+  );
+
+  // Top strip caps side tabs at 5 and keeps the currently selected older side tab visible.
+  const tabButtons = screen.container.querySelectorAll(".group\\/tab");
+  expect(tabButtons.length).toBe(5);
+  expect(screen.container.textContent).toContain("支线话题 1");
+
+  // Open the all-conversations dropdown menu.
+  const menuTrigger = screen.getByRole("button", { name: "全部对话、协作与归档" });
+  await userEvent.click(menuTrigger);
+
+  // Archived section is collapsed by default and toggles open/closed.
+  const archivedToggle = page.getByRole("button", { name: "已归档（1）" });
+  await expect.element(archivedToggle).toBeVisible();
+  expect(archivedToggle.element().getAttribute("aria-expanded")).toBe("false");
+  await expect.poll(() => document.body.textContent ?? "").not.toContain("已归档历史讨论");
+
+  await userEvent.click(archivedToggle);
+  expect(archivedToggle.element().getAttribute("aria-expanded")).toBe("true");
+  await expect.element(page.getByText("已归档历史讨论")).toBeVisible();
+
+  await userEvent.click(archivedToggle);
+  expect(archivedToggle.element().getAttribute("aria-expanded")).toBe("false");
+
+  // Search filters by collaboration source name and clears back cleanly.
+  const searchInput = page.getByRole("textbox", { name: "搜索对话或协作记录" });
+  await expect.element(searchInput).toBeVisible();
+  await userEvent.type(searchInput, "Bob");
+  await expect.element(page.getByText("数仓建模讨论")).toBeVisible();
+  await expect
+    .poll(() => document.querySelector('[data-slot="menu-popup"]')?.textContent ?? "")
+    .not.toContain("支线话题 7");
+
+  // Clear button restores all active conversations and keeps focus in the search box.
+  const clearBtn = page.getByRole("button", { name: "清空搜索" });
+  await userEvent.click(clearBtn);
+  await expect
+    .poll(() => document.querySelector('[data-slot="menu-popup"]')?.textContent ?? "")
+    .toContain("支线话题 7");
+  expect(document.activeElement).toBe(searchInput.element());
+
+  // ArrowDown moves keyboard focus/highlight without getting trapped by search input.
+  await userEvent.keyboard("{ArrowDown}");
+  expect(document.activeElement).not.toBe(searchInput.element());
 });

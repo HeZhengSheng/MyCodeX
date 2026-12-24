@@ -44,7 +44,14 @@ import {
   // oxlint-disable-next-line mxcode/no-sparkles-icon -- Decorative four-point marker from the Bot prompt design.
   SparkleIcon,
 } from "lucide-react";
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { cn } from "~/lib/utils";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
@@ -52,7 +59,9 @@ import { requestConfirmDialog } from "../../confirmDialog";
 import { isElectron } from "../../env";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { useTheme } from "../../hooks/useTheme";
+import { observeResize } from "../../lib/observeResize";
 import {
   awaitAttachmentUploads,
   getUploadedAttachments,
@@ -97,6 +106,14 @@ import { ComposerSurface } from "../chat/ComposerSurface";
 import { ExpandedImageDialog } from "../chat/ExpandedImageDialog";
 import { expandedImageKey, type ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import {
+  resolveTimelineMinimapHasPersistentGutter,
+  resolveTimelineMinimapHitStrip,
+  TIMELINE_MINIMAP_TARGET_OFFSET,
+} from "../chat/MessagesTimeline.logic";
+import { TimelineMinimap } from "../chat/TimelineMinimap";
+import { type TimelineMinimapItem } from "../chat/timelineMinimapItems";
+import { forwardWheelToTimeline } from "../chat/timelineMinimapWheel";
 import { readPromptUltrathink, type TraitsSelectionInput } from "../chat/TraitsPicker";
 import { decodeModelRef, encodeModelRef, formatBotModelDisplay } from "../settings/BotEditorDialog";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -108,18 +125,21 @@ import {
   MenuGroupLabel,
   MenuItem,
   MenuPopup,
+  MenuSearchInput,
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarInset } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
+import { TooltipProvider, TooltipScrollDismissArea } from "../ui/tooltip";
 
 import { BotAvatar, BotUserAvatar } from "./BotAvatar";
 import {
   BotComposerAttachmentStrip,
   BotFilePreviewDialog,
   BotMessageAttachments,
+  formatBotAttachmentPreviewText,
   type BotFilePreviewTarget,
   type BotPreparingImage,
 } from "./BotChatAttachments";
@@ -129,12 +149,20 @@ import { BotMessageWorkLog, BotWorkLog } from "./BotDispatchWorkLog";
 import { BotGrowthNotice } from "./BotGrowthPanel";
 import { BotPromptEditor } from "./BotPromptEditor";
 import {
+  BOT_TIMELINE_WINDOW_STEP,
   botCollaborationLabels,
   botConversationArchived,
   botConversationList,
   botConversationSearch,
   botDirectSessions,
+  deriveBotCollaborationMinimapItems,
+  deriveBotDirectMinimapItems,
+  matchesBotConversationQuery,
+  selectBotTopSideSessions,
+  sliceBotTimelineWindow,
+  syncBotHistoryWindowState,
   type BotConversation,
+  type BotHistoryWindowState,
 } from "./botConversations";
 import { botMentionsAsText, selectedBotMentions, useBotDirectory } from "./botMentions";
 import { markBotRead } from "./botSidebarPrefs";
@@ -264,6 +292,7 @@ function BotTimelineMessageRow({
   onPreviewFile,
   onDownloadFile,
   growthNotices,
+  rowRef,
 }: {
   readonly msg: BotChatMessage;
   readonly idx: number;
@@ -283,6 +312,7 @@ function BotTimelineMessageRow({
   readonly onPreviewFile: (target: BotFilePreviewTarget) => void;
   readonly onDownloadFile: (file: ChatFileAttachment) => void;
   readonly growthNotices: ReactNode;
+  readonly rowRef?: ((node: HTMLDivElement | null) => (() => void) | void) | undefined;
 }) {
   const gt = useGT();
   const isUser = msg.role === "user";
@@ -293,7 +323,11 @@ function BotTimelineMessageRow({
     (msg.status === "running" || (msg.turnItems !== undefined && msg.turnItems.length > 0));
 
   return (
-    <div className={cn(samePrev ? "mt-0.5" : idx > 0 ? "mt-3" : undefined)}>
+    <div
+      ref={rowRef}
+      data-bot-timeline-item-id={msg.id}
+      className={cn(samePrev ? "mt-0.5" : idx > 0 ? "mt-3" : undefined)}
+    >
       {showDivider ? (
         <div className="my-3.5 text-center text-2xs text-muted-foreground/75 tabular-nums select-none">
           {formatDayTimeDivider(msg.createdAt, todayLabel, yesterdayLabel)}
@@ -498,6 +532,15 @@ export function BotWorkspacePanel({
   const [renamingSessionId, setRenamingSessionId] = useState<BotSessionId | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [sessionBusy, setSessionBusy] = useState(false);
+  const [allMenuOpen, setAllMenuOpen] = useState(false);
+  const [menuSearchQuery, setMenuSearchQuery] = useState("");
+  const [archivedMenuExpanded, setArchivedMenuExpanded] = useState(false);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [minimapHasPersistentGutter, setMinimapHasPersistentGutter] = useState(false);
+  const [minimapHitStrip, setMinimapHitStrip] = useState({ left: 0, width: 0 });
+  const [minimapCurrentIndex, setMinimapCurrentIndex] = useState<number | null>(null);
+  const [minimapAtEnd, setMinimapAtEnd] = useState(false);
+  const [minimapStripMap] = useState(() => new Map<string, HTMLSpanElement>());
 
   const [drawerOpen, setDrawerOpen] = useState(initialInspectorOpen);
   const [prevInitialInspector, setPrevInitialInspector] = useState(initialInspectorOpen);
@@ -522,7 +565,17 @@ export function BotWorkspacePanel({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const promptEditorRef = useRef<ComposerPromptEditorHandle | null>(null);
+  const timelineWrapperRef = useRef<HTMLDivElement>(null);
   const timelineScrollRef = useRef<HTMLDivElement>(null);
+  const timelineLaneRef = useRef<HTMLDivElement>(null);
+  const turnElementMapRef = useRef<Map<string, HTMLElement>>(new Map());
+  const minimapRefreshFrameRef = useRef<number | null>(null);
+  const pendingPrependAnchorRef = useRef<{
+    readonly anchorId: string | null;
+    readonly anchorTop: number;
+    readonly scrollHeight: number;
+    readonly scrollTop: number;
+  } | null>(null);
   const lastScrollContextRef = useRef<string>("");
   const dragDepthRef = useRef(0);
   const stagedRef = useRef<{
@@ -531,9 +584,13 @@ export function BotWorkspacePanel({
   }>({ images: [], files: [] });
   const cancelledPreparingIdsRef = useRef<Set<string>>(new Set());
 
-  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- revoke object URLs and release unsent pending uploads when leaving the workspace
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- revoke object URLs, release unsent uploads, and cancel pending minimap frame on unmount
   useEffect(
     () => () => {
+      if (minimapRefreshFrameRef.current !== null) {
+        cancelAnimationFrame(minimapRefreshFrameRef.current);
+        minimapRefreshFrameRef.current = null;
+      }
       for (const image of stagedRef.current.images) {
         URL.revokeObjectURL(image.previewUrl);
         releaseAttachmentUpload(image.id);
@@ -599,20 +656,229 @@ export function BotWorkspacePanel({
 
   const latestTimelineMessage = visibleMessages.at(-1);
   const scrollContextKey = `${botId}:${activeSession?.id ?? collaboration?.id ?? "none"}`;
+  const totalTimelineItems = collaboration
+    ? collaboration.dispatches.length
+    : visibleMessages.length;
+
+  const [historyWindow, setHistoryWindow] = useState<BotHistoryWindowState>(() => ({
+    contextKey: scrollContextKey,
+    extraCount: 0,
+    prevTotal: totalTimelineItems,
+  }));
+  const syncedHistoryWindow = syncBotHistoryWindowState(
+    historyWindow,
+    scrollContextKey,
+    totalTimelineItems,
+  );
+  if (syncedHistoryWindow !== historyWindow) {
+    setHistoryWindow(syncedHistoryWindow);
+  }
+
+  const [scrollStateContext, setScrollStateContext] = useState(scrollContextKey);
+  if (scrollStateContext !== scrollContextKey) {
+    setScrollStateContext(scrollContextKey);
+    setShowScrollToBottom(false);
+    setMinimapCurrentIndex(null);
+    setMinimapAtEnd(false);
+  }
+
+  const { visibleItems: renderedMessages, hiddenCount: hiddenMessagesCount } = collaboration
+    ? { visibleItems: [] as typeof visibleMessages, hiddenCount: 0 }
+    : sliceBotTimelineWindow(visibleMessages, syncedHistoryWindow.extraCount);
+  const { visibleItems: renderedDispatches, hiddenCount: hiddenDispatchesCount } = collaboration
+    ? sliceBotTimelineWindow(collaboration.dispatches, syncedHistoryWindow.extraCount)
+    : { visibleItems: [], hiddenCount: 0 };
+  const hiddenHistoryCount = collaboration ? hiddenDispatchesCount : hiddenMessagesCount;
+
+  const minimapItems = collaboration
+    ? deriveBotCollaborationMinimapItems(renderedDispatches)
+    : deriveBotDirectMinimapItems(
+        renderedMessages,
+        (attachments) => formatBotAttachmentPreviewText(attachments, gt) ?? undefined,
+      );
+
+  const updateScrollToBottomState = useStableCallback(() => {
+    const el = timelineScrollRef.current;
+    if (!el) return;
+    const nextShow = el.scrollHeight - el.scrollTop - el.clientHeight >= 140;
+    setShowScrollToBottom((current) => (current === nextShow ? current : nextShow));
+  });
+
+  const measureBotTimelineGutter = useStableCallback(() => {
+    const wrapper = timelineWrapperRef.current;
+    const lane = timelineLaneRef.current;
+    if (!wrapper || !lane) return;
+    const sideGutter = lane.getBoundingClientRect().left - wrapper.getBoundingClientRect().left;
+    const nextHasPersistentGutter = resolveTimelineMinimapHasPersistentGutter(sideGutter);
+    setMinimapHasPersistentGutter((current) =>
+      current === nextHasPersistentGutter ? current : nextHasPersistentGutter,
+    );
+    const nextHitStrip = resolveTimelineMinimapHitStrip(sideGutter);
+    setMinimapHitStrip((current) =>
+      current.left === nextHitStrip.left && current.width === nextHitStrip.width
+        ? current
+        : nextHitStrip,
+    );
+  });
+
+  const refreshMinimap = useStableCallback(() => {
+    const scroller = timelineScrollRef.current;
+    if (!scroller || minimapItems.length === 0) {
+      setMinimapCurrentIndex((current) => (current === null ? current : null));
+      setMinimapAtEnd((current) => (current === false ? current : false));
+      return;
+    }
+    const viewportRect = scroller.getBoundingClientRect();
+    const laneBottom =
+      timelineLaneRef.current?.getBoundingClientRect().bottom ?? viewportRect.bottom;
+    const stripsInView = new Map<HTMLSpanElement, boolean>();
+    const turnTops: number[] = [];
+
+    for (let index = 0; index < minimapItems.length; index += 1) {
+      const item = minimapItems[index]!;
+      const el = turnElementMapRef.current.get(item.id);
+      if (!el) {
+        turnTops.push(Number.POSITIVE_INFINITY);
+        continue;
+      }
+      const top = el.getBoundingClientRect().top;
+      turnTops.push(top);
+      const nextItem = minimapItems[index + 1];
+      const nextEl = nextItem ? turnElementMapRef.current.get(nextItem.id) : undefined;
+      const bottom = nextEl ? nextEl.getBoundingClientRect().top : laneBottom;
+      const inView = top < viewportRect.bottom && bottom > viewportRect.top;
+      const strip = minimapStripMap.get(item.id);
+      if (strip) {
+        stripsInView.set(strip, inView || stripsInView.get(strip) === true);
+      }
+    }
+
+    for (const [strip, inView] of stripsInView) {
+      const next = inView ? "true" : "false";
+      if (strip.dataset.inView !== next) {
+        strip.dataset.inView = next;
+      }
+    }
+
+    const insetTop = viewportRect.top + TIMELINE_MINIMAP_TARGET_OFFSET + 1;
+    let precedingIndex: number | null = null;
+    let nextCurrentIndex: number | null = null;
+    for (let index = 0; index < turnTops.length; index += 1) {
+      const top = turnTops[index]!;
+      if (!Number.isFinite(top)) continue;
+      if (top >= insetTop) {
+        nextCurrentIndex = top < viewportRect.bottom ? index : precedingIndex;
+        break;
+      }
+      precedingIndex = index;
+      nextCurrentIndex = precedingIndex;
+    }
+
+    setMinimapCurrentIndex((current) =>
+      current === nextCurrentIndex ? current : nextCurrentIndex,
+    );
+    const isAtExactEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 1;
+    setMinimapAtEnd((current) => (current === isAtExactEnd ? current : isAtExactEnd));
+  });
+
+  const scheduleMinimapRefresh = useStableCallback(() => {
+    if (minimapRefreshFrameRef.current !== null) return;
+    minimapRefreshFrameRef.current = requestAnimationFrame(() => {
+      minimapRefreshFrameRef.current = null;
+      refreshMinimap();
+    });
+  });
+
+  const attachTimelineWrapper = useStableCallback((node: HTMLDivElement | null) => {
+    timelineWrapperRef.current = node;
+    if (!node) return;
+    measureBotTimelineGutter();
+    scheduleMinimapRefresh();
+    return observeResize(node, () => {
+      measureBotTimelineGutter();
+      updateScrollToBottomState();
+      scheduleMinimapRefresh();
+    });
+  });
+
+  const attachTimelineLane = useStableCallback((node: HTMLDivElement | null) => {
+    timelineLaneRef.current = node;
+    if (!node) return;
+    measureBotTimelineGutter();
+    scheduleMinimapRefresh();
+    return observeResize(node, () => {
+      measureBotTimelineGutter();
+      updateScrollToBottomState();
+      scheduleMinimapRefresh();
+    });
+  });
+
+  const firstRenderedItemId = collaboration ? renderedDispatches[0]?.id : renderedMessages[0]?.id;
+
   const scrollActivitySignature = collaboration
     ? `${collaboration.dispatches.length}:${collaboration.dispatches.at(-1)?.streamingText?.length ?? 0}:${collaboration.dispatches.at(-1)?.turnItems?.length ?? 0}`
     : `${visibleMessages.length}:${latestTimelineMessage?.id ?? ""}:${latestTimelineMessage?.text.length ?? 0}:${latestTimelineMessage?.turnItems?.length ?? 0}:${latestTimelineMessage?.status ?? ""}:${isSubmittingCurrentSession ? 1 : 0}`;
-  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- keep timeline anchored to latest message on conversation switch or streaming updates when near bottom
-  useEffect(() => {
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- restores prepend reading anchor before paint or follows live tail on conversation switch / near-bottom updates
+  useLayoutEffect(() => {
     const el = timelineScrollRef.current;
-    if (!el || !scrollActivitySignature) return;
+    if (!el) return;
+    const pendingAnchor = pendingPrependAnchorRef.current;
     const switched = lastScrollContextRef.current !== scrollContextKey;
     lastScrollContextRef.current = scrollContextKey;
+
+    if (switched) {
+      pendingPrependAnchorRef.current = null;
+      el.scrollTop = el.scrollHeight;
+      updateScrollToBottomState();
+      scheduleMinimapRefresh();
+      return;
+    }
+
+    if (pendingAnchor) {
+      pendingPrependAnchorRef.current = null;
+      const targetAnchorId = pendingAnchor.anchorId ?? firstRenderedItemId ?? null;
+      let anchorEl: HTMLElement | null = null;
+      if (targetAnchorId) {
+        for (const item of el.querySelectorAll<HTMLElement>("[data-bot-timeline-item-id]")) {
+          if (item.dataset.botTimelineItemId === targetAnchorId) {
+            anchorEl = item;
+            break;
+          }
+        }
+      }
+      if (anchorEl) {
+        const delta =
+          anchorEl.getBoundingClientRect().top -
+          el.getBoundingClientRect().top -
+          pendingAnchor.anchorTop;
+        if (Math.abs(delta) > 0.5) {
+          el.scrollTop += delta;
+        }
+      } else {
+        const heightDiff = el.scrollHeight - pendingAnchor.scrollHeight;
+        if (heightDiff > 0) {
+          el.scrollTop = pendingAnchor.scrollTop + heightDiff;
+        }
+      }
+      updateScrollToBottomState();
+      scheduleMinimapRefresh();
+      return;
+    }
+
+    if (!scrollActivitySignature) return;
     const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
-    if (switched || nearBottom) {
+    if (nearBottom) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [scrollContextKey, scrollActivitySignature]);
+    updateScrollToBottomState();
+    scheduleMinimapRefresh();
+  }, [
+    scrollContextKey,
+    scrollActivitySignature,
+    firstRenderedItemId,
+    scheduleMinimapRefresh,
+    updateScrollToBottomState,
+  ]);
 
   const projectNames = new Map(
     projects
@@ -1276,6 +1542,115 @@ export function BotWorkspacePanel({
     window.setTimeout(() => setCopiedMsgId(null), 1500);
   };
 
+  const handleLoadEarlierHistory = () => {
+    const scroller = timelineScrollRef.current;
+    if (scroller) {
+      const scrollerRect = scroller.getBoundingClientRect();
+      let anchorEl: HTMLElement | null = null;
+      for (const item of scroller.querySelectorAll<HTMLElement>("[data-bot-timeline-item-id]")) {
+        if (item.getBoundingClientRect().bottom > scrollerRect.top) {
+          anchorEl = item;
+          break;
+        }
+      }
+      pendingPrependAnchorRef.current = {
+        anchorId: anchorEl?.dataset.botTimelineItemId ?? null,
+        anchorTop: anchorEl ? anchorEl.getBoundingClientRect().top - scrollerRect.top : 0,
+        scrollHeight: scroller.scrollHeight,
+        scrollTop: scroller.scrollTop,
+      };
+    }
+    setHistoryWindow((current) => ({
+      ...current,
+      extraCount: current.extraCount + BOT_TIMELINE_WINDOW_STEP,
+    }));
+  };
+
+  const handleTimelineScroll = () => {
+    updateScrollToBottomState();
+    scheduleMinimapRefresh();
+  };
+
+  const handleScrollToBottom = () => {
+    const scroller = timelineScrollRef.current;
+    if (!scroller) return;
+    const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    scroller.scrollTo({
+      top: scroller.scrollHeight,
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+    });
+  };
+
+  const handleSelectMinimapItem = (item: TimelineMinimapItem) => {
+    const scroller = timelineScrollRef.current;
+    const target = turnElementMapRef.current.get(item.id);
+    if (!scroller || !target) return;
+    const scrollerRect = scroller.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const targetTop = Math.max(
+      0,
+      scroller.scrollTop + (targetRect.top - scrollerRect.top) - TIMELINE_MINIMAP_TARGET_OFFSET,
+    );
+    const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    scroller.scrollTo({
+      top: targetTop,
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+    });
+  };
+
+  const forwardMinimapWheel = (event: WheelEvent) => {
+    const scroller = timelineScrollRef.current;
+    if (scroller) forwardWheelToTimeline(event, scroller);
+  };
+
+  const visibleSideSessions = selectBotTopSideSessions(sideSessions, [
+    activeSession?.id,
+    renamingSessionId,
+  ]);
+  const menuSearchActive = menuSearchQuery.trim().length > 0;
+  const mainDisplayLabel = gt("主对话（默认）");
+  const filteredDirectSessions = activeDirectSessions.filter((session) => {
+    const isMain = session.id === mainSessionId;
+    return matchesBotConversationQuery(menuSearchQuery, [
+      session.title,
+      isMain ? mainDisplayLabel : undefined,
+      isMain ? defaultSessionTitle : undefined,
+    ]);
+  });
+  const filteredCollaborations = activeCollaborations
+    .map((entry) => ({
+      entry,
+      labels: botCollaborationLabels(entry, bots, projectNames, collaborationFallback),
+    }))
+    .filter(({ entry, labels }) =>
+      matchesBotConversationQuery(menuSearchQuery, [
+        labels.title,
+        labels.sourceName,
+        entry.latest.summary,
+      ]),
+    );
+  const filteredArchivedConversations = archivedConversations
+    .map((entry) => {
+      const labels =
+        entry.kind === "collaboration"
+          ? botCollaborationLabels(entry, bots, projectNames, collaborationFallback)
+          : null;
+      return {
+        entry,
+        title: entry.kind === "direct" ? entry.session.title : (labels?.title ?? gt("协作会话")),
+        sourceName: labels?.sourceName,
+        summary: entry.kind === "collaboration" ? entry.latest.summary : undefined,
+      };
+    })
+    .filter(({ title, sourceName, summary }) =>
+      matchesBotConversationQuery(menuSearchQuery, [title, sourceName, summary]),
+    );
+  const isArchivedSectionExpanded = menuSearchActive || archivedMenuExpanded;
+  const hasAnyMenuMatches =
+    filteredDirectSessions.length > 0 ||
+    filteredCollaborations.length > 0 ||
+    filteredArchivedConversations.length > 0;
+
   return (
     <SidebarInset
       style={{ "--bot-accent": accentColor } as CSSProperties}
@@ -1322,9 +1697,9 @@ export function BotWorkspacePanel({
 
             <span aria-hidden className="mx-1 h-4.5 w-px shrink-0 bg-border/80" />
 
-            {/* Side Thread Tabs Strip (non-main sessions + active collab/archived) */}
+            {/* Side Thread Tabs Strip (capped recent active side threads + active collab/archived) */}
             <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {sideSessions.map((session) => {
+              {visibleSideSessions.map((session) => {
                 const isSelected = activeSession?.id === session.id;
                 const isRenaming = renamingSessionId === session.id;
 
@@ -1427,7 +1802,9 @@ export function BotWorkspacePanel({
                   <span className="max-w-32 truncate">{activeSession.title}</span>
                 </div>
               ) : null}
+            </div>
 
+            <div className="flex shrink-0 items-center gap-1">
               <SharedTooltipTrigger
                 render={
                   <button
@@ -1443,7 +1820,16 @@ export function BotWorkspacePanel({
                 <PlusIcon className="size-4" />
               </SharedTooltipTrigger>
 
-              <Menu>
+              <Menu
+                open={allMenuOpen}
+                onOpenChange={(open) => {
+                  setAllMenuOpen(open);
+                  if (!open) {
+                    setMenuSearchQuery("");
+                    setArchivedMenuExpanded(false);
+                  }
+                }}
+              >
                 <MenuTrigger
                   render={
                     <button
@@ -1455,177 +1841,212 @@ export function BotWorkspacePanel({
                 >
                   <ChevronDownIcon className="size-4" />
                 </MenuTrigger>
-                <MenuPopup align="start" className="w-72">
-                  <MenuGroup>
-                    <MenuGroupLabel>{gt("直接对话")}</MenuGroupLabel>
-                    {activeDirectSessions.map((session) => {
-                      const isMain = session.id === mainSessionId;
-                      const isSelected = activeSession?.id === session.id;
-                      return (
-                        <MenuItem
-                          key={session.id}
-                          onClick={() => selectConversation({ sessionId: session.id })}
-                          className="justify-between"
-                        >
-                          <span className="flex min-w-0 flex-1 items-center gap-2">
-                            <MessageSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                            <span className={cn("truncate", isSelected && "font-semibold")}>
-                              {isMain &&
-                              (session.title === "默认对话" ||
-                                session.title === "新对话" ||
-                                session.title === "主对话")
-                                ? gt("主对话（默认）")
-                                : session.title}
-                            </span>
-                          </span>
-                          <span className="ms-2 flex shrink-0 items-center gap-1">
-                            {isSelected ? (
-                              <CheckIcon
-                                style={{ color: accentColor }}
-                                className="size-3.5 shrink-0"
-                              />
-                            ) : null}
-                            <button
-                              type="button"
-                              aria-label={gt("重命名对话")}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                handleStartRename(session);
-                              }}
-                              className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                            >
-                              <PencilIcon className="size-3" />
-                            </button>
-                            {!isMain && canArchive ? (
-                              <button
-                                type="button"
-                                aria-label={gt("归档 {title}", { title: session.title })}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  void handleArchiveConversation({
-                                    kind: "direct",
-                                    session,
-                                    id: session.id,
-                                    updatedAt: session.updatedAt,
-                                  });
-                                }}
-                                className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                              >
-                                <ArchiveIcon className="size-3" />
-                              </button>
-                            ) : null}
-                            {!isMain ? (
-                              <button
-                                type="button"
-                                aria-label={gt("删除对话")}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  void handleDeleteSession(session.id);
-                                }}
-                                className="rounded p-0.5 text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
-                              >
-                                <Trash2Icon className="size-3" />
-                              </button>
-                            ) : null}
-                          </span>
-                        </MenuItem>
-                      );
-                    })}
-                  </MenuGroup>
+                <MenuPopup align="end" className="w-80">
+                  <MenuSearchInput
+                    autoFocus
+                    value={menuSearchQuery}
+                    onChange={(event) => setMenuSearchQuery(event.currentTarget.value)}
+                    onClear={() => setMenuSearchQuery("")}
+                    clearLabel={gt("清空搜索")}
+                    placeholder={gt("搜索对话或协作来源…")}
+                    aria-label={gt("搜索对话或协作记录")}
+                  />
 
-                  <MenuSeparator />
-                  <MenuGroup>
-                    <MenuGroupLabel>{gt("协作记录（只读）")}</MenuGroupLabel>
-                    {activeCollaborations.length > 0 ? (
-                      activeCollaborations.map((entry) => {
-                        const labels = botCollaborationLabels(
-                          entry,
-                          bots,
-                          projectNames,
-                          collaborationFallback,
-                        );
-                        const needsConfirm = entry.latest.status === "needs_confirmation";
-                        return (
-                          <MenuItem
-                            key={entry.id}
-                            onClick={() => selectConversation(botConversationSearch(entry))}
-                            className="justify-between"
-                          >
-                            <span className="flex min-w-0 flex-1 items-center gap-2">
-                              <MessagesSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                              <span className="min-w-0 flex-1">
-                                <span className="block truncate">{labels.title}</span>
-                                <span className="block truncate text-2xs text-muted-foreground">
-                                  {labels.sourceName} · {formatSessionTime(entry.updatedAt)}
-                                </span>
-                              </span>
-                            </span>
-                            <span
-                              className={cn(
-                                "ms-2 shrink-0 rounded-sm px-1.5 py-0.5 text-3xs font-medium",
-                                needsConfirm
-                                  ? "bg-warning/15 text-warning"
-                                  : "bg-muted text-muted-foreground",
-                              )}
-                            >
-                              {needsConfirm ? gt("待确认") : gt("协作")}
-                            </span>
-                          </MenuItem>
-                        );
-                      })
-                    ) : (
-                      <div className="px-2.5 py-1.5 text-xs text-muted-foreground/75">
-                        {gt("暂无协作记录")}
+                  <div className="max-h-[min(22rem,calc(var(--available-height,32rem)-3.75rem))] overflow-y-auto">
+                    {menuSearchActive && !hasAnyMenuMatches ? (
+                      <div className="px-2.5 py-4 text-center text-xs text-muted-foreground">
+                        {gt("暂无匹配的对话或协作记录")}
                       </div>
-                    )}
-                  </MenuGroup>
+                    ) : null}
 
-                  {archivedConversations.length > 0 ? (
-                    <>
-                      <MenuSeparator />
+                    {!menuSearchActive || filteredDirectSessions.length > 0 ? (
                       <MenuGroup>
-                        <MenuGroupLabel>
-                          {gt("已归档（{count}）", { count: archivedConversations.length })}
-                        </MenuGroupLabel>
-                        {archivedConversations.map((entry) => {
-                          const title =
-                            entry.kind === "direct"
-                              ? entry.session.title
-                              : botCollaborationLabels(
-                                  entry,
-                                  bots,
-                                  projectNames,
-                                  collaborationFallback,
-                                ).title;
+                        <MenuGroupLabel>{gt("直接对话")}</MenuGroupLabel>
+                        {filteredDirectSessions.map((session) => {
+                          const isMain = session.id === mainSessionId;
+                          const isSelected = activeSession?.id === session.id;
                           return (
                             <MenuItem
-                              key={entry.id}
-                              onClick={() => selectConversation(botConversationSearch(entry))}
+                              key={session.id}
+                              onClick={() => selectConversation({ sessionId: session.id })}
                               className="justify-between"
                             >
-                              <span className="flex min-w-0 flex-1 items-center gap-2 text-muted-foreground">
-                                <ArchiveIcon className="size-3.5 shrink-0" />
-                                <span className="truncate">{title}</span>
+                              <span className="flex min-w-0 flex-1 items-center gap-2">
+                                <MessageSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                                <span className={cn("truncate", isSelected && "font-semibold")}>
+                                  {isMain &&
+                                  (session.title === "默认对话" ||
+                                    session.title === "新对话" ||
+                                    session.title === "主对话")
+                                    ? mainDisplayLabel
+                                    : session.title}
+                                </span>
                               </span>
-                              {canArchive ? (
+                              <span className="ms-2 flex shrink-0 items-center gap-1">
+                                {isSelected ? (
+                                  <CheckIcon
+                                    style={{ color: accentColor }}
+                                    className="size-3.5 shrink-0"
+                                  />
+                                ) : null}
                                 <button
                                   type="button"
-                                  aria-label={gt("恢复归档")}
+                                  aria-label={gt("重命名对话")}
                                   onClick={(event) => {
                                     event.stopPropagation();
-                                    void handleArchiveConversation(entry);
+                                    setAllMenuOpen(false);
+                                    handleStartRename(session);
                                   }}
-                                  className="ms-2 shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-2xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+                                  className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
                                 >
-                                  <T>恢复</T>
+                                  <PencilIcon className="size-3" />
                                 </button>
-                              ) : null}
+                                {!isMain && canArchive ? (
+                                  <button
+                                    type="button"
+                                    aria-label={gt("归档 {title}", { title: session.title })}
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      void handleArchiveConversation({
+                                        kind: "direct",
+                                        session,
+                                        id: session.id,
+                                        updatedAt: session.updatedAt,
+                                      });
+                                    }}
+                                    className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                                  >
+                                    <ArchiveIcon className="size-3" />
+                                  </button>
+                                ) : null}
+                                {!isMain ? (
+                                  <button
+                                    type="button"
+                                    aria-label={gt("删除对话")}
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      void handleDeleteSession(session.id);
+                                    }}
+                                    className="rounded p-0.5 text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
+                                  >
+                                    <Trash2Icon className="size-3" />
+                                  </button>
+                                ) : null}
+                              </span>
                             </MenuItem>
                           );
                         })}
                       </MenuGroup>
-                    </>
-                  ) : null}
+                    ) : null}
+
+                    {!menuSearchActive || filteredCollaborations.length > 0 ? (
+                      <>
+                        {!menuSearchActive || filteredDirectSessions.length > 0 ? (
+                          <MenuSeparator />
+                        ) : null}
+                        <MenuGroup>
+                          <MenuGroupLabel>{gt("协作记录（只读）")}</MenuGroupLabel>
+                          {filteredCollaborations.length > 0 ? (
+                            filteredCollaborations.map(({ entry, labels }) => {
+                              const needsConfirm = entry.latest.status === "needs_confirmation";
+                              return (
+                                <MenuItem
+                                  key={entry.id}
+                                  onClick={() => selectConversation(botConversationSearch(entry))}
+                                  className="justify-between"
+                                >
+                                  <span className="flex min-w-0 flex-1 items-center gap-2">
+                                    <MessagesSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                                    <span className="min-w-0 flex-1">
+                                      <span className="block truncate">{labels.title}</span>
+                                      <span className="block truncate text-2xs text-muted-foreground">
+                                        {labels.sourceName} · {formatSessionTime(entry.updatedAt)}
+                                      </span>
+                                    </span>
+                                  </span>
+                                  <span
+                                    className={cn(
+                                      "ms-2 shrink-0 rounded-sm px-1.5 py-0.5 text-3xs font-medium",
+                                      needsConfirm
+                                        ? "bg-warning/15 text-warning"
+                                        : "bg-muted text-muted-foreground",
+                                    )}
+                                  >
+                                    {needsConfirm ? gt("待确认") : gt("协作")}
+                                  </span>
+                                </MenuItem>
+                              );
+                            })
+                          ) : (
+                            <div className="px-2.5 py-1.5 text-xs text-muted-foreground/75">
+                              {gt("暂无协作记录")}
+                            </div>
+                          )}
+                        </MenuGroup>
+                      </>
+                    ) : null}
+
+                    {filteredArchivedConversations.length > 0 ? (
+                      <>
+                        {!menuSearchActive ||
+                        filteredDirectSessions.length > 0 ||
+                        filteredCollaborations.length > 0 ? (
+                          <MenuSeparator />
+                        ) : null}
+                        <MenuGroup>
+                          <button
+                            type="button"
+                            aria-expanded={isArchivedSectionExpanded}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setArchivedMenuExpanded((prev) => !prev);
+                            }}
+                            className="flex w-full cursor-pointer items-center justify-between rounded-sm px-2 py-1.5 text-left font-medium text-muted-foreground text-xs hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                          >
+                            <span>
+                              {gt("已归档（{count}）", {
+                                count: filteredArchivedConversations.length,
+                              })}
+                            </span>
+                            <ChevronDownIcon
+                              aria-hidden="true"
+                              className={cn(
+                                "size-3.5 shrink-0 transition-transform",
+                                !isArchivedSectionExpanded && "-rotate-90",
+                              )}
+                            />
+                          </button>
+                          {isArchivedSectionExpanded
+                            ? filteredArchivedConversations.map(({ entry, title }) => (
+                                <MenuItem
+                                  key={entry.id}
+                                  onClick={() => selectConversation(botConversationSearch(entry))}
+                                  className="justify-between"
+                                >
+                                  <span className="flex min-w-0 flex-1 items-center gap-2 text-muted-foreground">
+                                    <ArchiveIcon className="size-3.5 shrink-0" />
+                                    <span className="truncate">{title}</span>
+                                  </span>
+                                  {canArchive ? (
+                                    <button
+                                      type="button"
+                                      aria-label={gt("恢复归档")}
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        void handleArchiveConversation(entry);
+                                      }}
+                                      className="ms-2 shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-2xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+                                    >
+                                      <T>恢复</T>
+                                    </button>
+                                  ) : null}
+                                </MenuItem>
+                              ))
+                            : null}
+                        </MenuGroup>
+                      </>
+                    ) : null}
+                  </div>
                 </MenuPopup>
               </Menu>
             </div>
@@ -1718,221 +2139,297 @@ export function BotWorkspacePanel({
             </div>
           ) : null}
 
-          {/* Scrollable IM Timeline */}
-          <div
-            ref={timelineScrollRef}
-            className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-5 pt-5 pb-4"
-          >
-            <div
-              className={cn(
-                "mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-1",
-                !collaboration && activeSession && visibleMessages.length === 0 && "min-h-full",
-              )}
+          {/* Scrollable IM Timeline + Left Minimap + Scroll-to-End */}
+          <TooltipProvider>
+            <TooltipScrollDismissArea
+              ref={attachTimelineWrapper}
+              className="relative min-h-0 flex-1"
             >
-              {collaboration ? (
-                collaboration.dispatches.map((card) => (
-                  <div key={card.id} className="space-y-2 py-2">
-                    <div className="my-2 text-center text-2xs text-muted-foreground/75 tabular-nums">
-                      {collaborationLabels?.sourceName} · {formatSessionTime(card.createdAt)}
-                    </div>
-                    {card.attachments?.length ? (
-                      <BotMessageAttachments
-                        attachments={card.attachments}
-                        environmentId={primaryEnvironmentId}
-                        resolvedTheme={resolvedTheme}
-                        onExpandImage={setExpandedPreview}
-                        onPreviewFile={setPreviewFile}
-                        onDownloadFile={(file) => void handleDownloadFile(file)}
-                      />
-                    ) : null}
-                    <div className="flex flex-row-reverse items-start gap-2.5">
-                      <BotUserAvatar size="chat" className="mt-0.5" />
-                      <p
-                        style={botUserBubbleStyle(bot.avatarColor)}
-                        className="max-w-[min(82%,560px)] rounded-3xl border px-4 py-2.5 text-sm whitespace-pre-wrap wrap-break-word text-foreground"
-                      >
-                        {card.request ?? card.summary}
-                      </p>
-                    </div>
-                    <BotDispatchCard
-                      card={card}
-                      target={bot}
-                      environmentId={primaryEnvironmentId}
-                      showConversation
-                    />
-                    {growthNotices(card.id, "dispatch")}
-                  </div>
-                ))
-              ) : !activeSession ? (
-                <div className="flex flex-col items-center justify-center gap-3 py-14">
-                  <p className="text-sm text-muted-foreground">
-                    <T>暂无活跃对话</T>
-                  </p>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={sessionBusy}
-                    onClick={() => void handleCreateSession()}
-                  >
-                    <PlusIcon className="size-3.5" />
-                    <T>新建对话</T>
-                  </Button>
-                </div>
-              ) : visibleMessages.length === 0 ? (
-                <div className="flex flex-1 flex-col items-center justify-center gap-4 px-5 py-10 text-center">
-                  <BotAvatar
-                    name={bot.name}
-                    avatar={bot.avatar}
-                    avatarColor={bot.avatarColor}
-                    size="xl"
-                  />
-                  <div>
-                    <h2 className="text-lg font-semibold tracking-tight text-foreground">
-                      <T>
-                        <Var>{bot.name}</Var> 已就绪
-                      </T>
-                    </h2>
-                    <p className="mt-1.5 max-w-md text-xs leading-relaxed text-muted-foreground">
-                      {messages(resolveBotGreeting(bot))}
-                    </p>
-                  </div>
-                  {canCompose && !bot.paused ? (
-                    <div className="mt-1.5 flex max-w-xl flex-wrap justify-center gap-2">
-                      {starterPrompts.map((prompt) => {
-                        const promptText = messages(prompt);
-                        return (
-                          <button
-                            key={prompt}
-                            type="button"
-                            disabled={isSessionBusy}
-                            onClick={() => void sendTextPayload(promptText)}
-                            className="bot-starter-chip inline-flex cursor-pointer items-center gap-2 rounded-2xl border border-border bg-card px-3.5 py-2 text-left text-xs text-foreground/85 transition-colors hover:bg-accent hover:text-foreground active:scale-97 disabled:opacity-50"
-                          >
-                            <SparkleIcon
-                              aria-hidden
-                              style={{ color: accentColor }}
-                              className="size-3.5 shrink-0"
-                            />
-                            <span>{promptText}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
+              <div
+                ref={timelineScrollRef}
+                onScroll={handleTimelineScroll}
+                className="scrollbar-gutter-both h-full overflow-y-auto px-5 pt-5 pb-4 [overflow-anchor:none]"
+              >
+                <div
+                  ref={attachTimelineLane}
+                  data-bot-timeline-lane="true"
+                  className={cn(
+                    "mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-1",
+                    !collaboration && activeSession && visibleMessages.length === 0 && "min-h-full",
+                  )}
+                >
+                  {hiddenHistoryCount > 0 ? (
+                    <button
+                      type="button"
+                      onClick={handleLoadEarlierHistory}
+                      className="mb-2 flex w-full cursor-pointer items-center gap-3 py-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                    >
+                      <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
+                      <span className="shrink-0">
+                        {gt("加载更早记录（还有 {count} 条）", { count: hiddenHistoryCount })}
+                      </span>
+                      <span aria-hidden="true" className="h-px flex-1 bg-border/70" />
+                    </button>
                   ) : null}
-                </div>
-              ) : (
-                <>
-                  {visibleMessages.map((msg, idx) => {
-                    const prev = visibleMessages[idx - 1];
-                    const next = visibleMessages[idx + 1];
-                    const msgTs = Date.parse(msg.createdAt);
-                    const prevTs = prev ? Date.parse(prev.createdAt) : NaN;
-                    const nextTs = next ? Date.parse(next.createdAt) : NaN;
 
-                    const showDivider =
-                      !prev ||
-                      Number.isNaN(msgTs) ||
-                      Number.isNaN(prevTs) ||
-                      msgTs - prevTs > TIME_DIVIDER_GAP_MS ||
-                      new Date(msg.createdAt).toDateString() !==
-                        new Date(prev.createdAt).toDateString();
-
-                    const samePrev =
-                      Boolean(prev) &&
-                      !showDivider &&
-                      prev!.role === msg.role &&
-                      prev!.sender === msg.sender &&
-                      !Number.isNaN(msgTs) &&
-                      !Number.isNaN(prevTs) &&
-                      msgTs - prevTs <= BUBBLE_GROUP_GAP_MS;
-
-                    const sameNext =
-                      Boolean(next) &&
-                      next!.role === msg.role &&
-                      next!.sender === msg.sender &&
-                      !Number.isNaN(msgTs) &&
-                      !Number.isNaN(nextTs) &&
-                      nextTs - msgTs <= BUBBLE_GROUP_GAP_MS &&
-                      new Date(msg.createdAt).toDateString() ===
-                        new Date(next!.createdAt).toDateString();
-
-                    return (
-                      <BotTimelineMessageRow
-                        key={msg.id}
-                        msg={msg}
-                        idx={idx}
-                        showDivider={showDivider}
-                        samePrev={samePrev}
-                        sameNext={sameNext}
-                        bot={bot}
-                        bots={bots}
-                        activeSessionId={activeSession.id}
-                        primaryEnvironmentId={primaryEnvironmentId}
-                        resolvedTheme={resolvedTheme}
-                        todayLabel={todayLabel}
-                        yesterdayLabel={yesterdayLabel}
-                        copiedMsgId={copiedMsgId}
-                        onCopyMessage={handleCopyMessage}
-                        onExpandImage={setExpandedPreview}
-                        onPreviewFile={setPreviewFile}
-                        onDownloadFile={(file) => void handleDownloadFile(file)}
-                        growthNotices={growthNotices(msg.id, "message")}
-                      />
-                    );
-                  })}
-
-                  {isSubmittingCurrentSession && !hasRunningReply ? (
-                    <div className="mt-3 flex w-full max-w-full items-start gap-2.5">
+                  {collaboration ? (
+                    renderedDispatches.map((card) => (
+                      <div
+                        key={card.id}
+                        data-bot-timeline-item-id={card.id}
+                        ref={(node) => {
+                          if (!node) return;
+                          const map = turnElementMapRef.current;
+                          map.set(card.id, node);
+                          return () => {
+                            if (map.get(card.id) === node) map.delete(card.id);
+                          };
+                        }}
+                        className="space-y-2 py-2"
+                      >
+                        <div className="my-2 text-center text-2xs text-muted-foreground/75 tabular-nums">
+                          {collaborationLabels?.sourceName} · {formatSessionTime(card.createdAt)}
+                        </div>
+                        {card.attachments?.length ? (
+                          <BotMessageAttachments
+                            attachments={card.attachments}
+                            environmentId={primaryEnvironmentId}
+                            resolvedTheme={resolvedTheme}
+                            onExpandImage={setExpandedPreview}
+                            onPreviewFile={setPreviewFile}
+                            onDownloadFile={(file) => void handleDownloadFile(file)}
+                          />
+                        ) : null}
+                        <div className="flex flex-row-reverse items-start gap-2.5">
+                          <BotUserAvatar size="chat" className="mt-0.5" />
+                          <p
+                            style={botUserBubbleStyle(bot.avatarColor)}
+                            className="max-w-[min(82%,560px)] rounded-3xl border px-4 py-2.5 text-sm whitespace-pre-wrap wrap-break-word text-foreground"
+                          >
+                            {card.request ?? card.summary}
+                          </p>
+                        </div>
+                        <BotDispatchCard
+                          card={card}
+                          target={bot}
+                          environmentId={primaryEnvironmentId}
+                          showConversation
+                        />
+                        {growthNotices(card.id, "dispatch")}
+                      </div>
+                    ))
+                  ) : !activeSession ? (
+                    <div className="flex flex-col items-center justify-center gap-3 py-14">
+                      <p className="text-sm text-muted-foreground">
+                        <T>暂无活跃对话</T>
+                      </p>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={sessionBusy}
+                        onClick={() => void handleCreateSession()}
+                      >
+                        <PlusIcon className="size-3.5" />
+                        <T>新建对话</T>
+                      </Button>
+                    </div>
+                  ) : visibleMessages.length === 0 ? (
+                    <div className="flex flex-1 flex-col items-center justify-center gap-4 px-5 py-10 text-center">
                       <BotAvatar
                         name={bot.name}
                         avatar={bot.avatar}
                         avatarColor={bot.avatarColor}
-                        size="chat"
-                        className="mt-0.5"
+                        size="xl"
                       />
-                      <div className="flex min-w-0 flex-1 flex-col items-start">
-                        <BotWorkLog
-                          id={`pending:${activeSession.id}`}
-                          status="running"
-                          startedAt={submittingStartedAt ?? activeSession.updatedAt}
-                          hasStreamingText={false}
-                          environmentId={primaryEnvironmentId}
-                          cwd={bot.workspaceDir}
-                          routePrefix="bot-message"
-                          className="w-full max-w-[min(96%,690px)]"
-                          dataTestAttr="message"
-                        />
+                      <div>
+                        <h2 className="text-lg font-semibold tracking-tight text-foreground">
+                          <T>
+                            <Var>{bot.name}</Var> 已就绪
+                          </T>
+                        </h2>
+                        <p className="mt-1.5 max-w-md text-xs leading-relaxed text-muted-foreground">
+                          {messages(resolveBotGreeting(bot))}
+                        </p>
                       </div>
+                      {canCompose && !bot.paused ? (
+                        <div className="mt-1.5 flex max-w-xl flex-wrap justify-center gap-2">
+                          {starterPrompts.map((prompt) => {
+                            const promptText = messages(prompt);
+                            return (
+                              <button
+                                key={prompt}
+                                type="button"
+                                disabled={isSessionBusy}
+                                onClick={() => void sendTextPayload(promptText)}
+                                className="bot-starter-chip inline-flex cursor-pointer items-center gap-2 rounded-2xl border border-border bg-card px-3.5 py-2 text-left text-xs text-foreground/85 transition-colors hover:bg-accent hover:text-foreground active:scale-97 disabled:opacity-50"
+                              >
+                                <SparkleIcon
+                                  aria-hidden
+                                  style={{ color: accentColor }}
+                                  className="size-3.5 shrink-0"
+                                />
+                                <span>{promptText}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : null}
                     </div>
-                  ) : null}
+                  ) : (
+                    <>
+                      {renderedMessages.map((msg, idx) => {
+                        const prev = renderedMessages[idx - 1];
+                        const next = renderedMessages[idx + 1];
+                        const msgTs = Date.parse(msg.createdAt);
+                        const prevTs = prev ? Date.parse(prev.createdAt) : NaN;
+                        const nextTs = next ? Date.parse(next.createdAt) : NaN;
 
-                  {!hasUserMessages && canCompose && !bot.paused ? (
-                    <div className="mt-4 flex flex-wrap gap-2">
-                      {starterPrompts.map((prompt) => {
-                        const promptText = messages(prompt);
+                        const showDivider =
+                          !prev ||
+                          Number.isNaN(msgTs) ||
+                          Number.isNaN(prevTs) ||
+                          msgTs - prevTs > TIME_DIVIDER_GAP_MS ||
+                          new Date(msg.createdAt).toDateString() !==
+                            new Date(prev.createdAt).toDateString();
+
+                        const samePrev =
+                          Boolean(prev) &&
+                          !showDivider &&
+                          prev!.role === msg.role &&
+                          prev!.sender === msg.sender &&
+                          !Number.isNaN(msgTs) &&
+                          !Number.isNaN(prevTs) &&
+                          msgTs - prevTs <= BUBBLE_GROUP_GAP_MS;
+
+                        const sameNext =
+                          Boolean(next) &&
+                          next!.role === msg.role &&
+                          next!.sender === msg.sender &&
+                          !Number.isNaN(msgTs) &&
+                          !Number.isNaN(nextTs) &&
+                          nextTs - msgTs <= BUBBLE_GROUP_GAP_MS &&
+                          new Date(msg.createdAt).toDateString() ===
+                            new Date(next!.createdAt).toDateString();
+
                         return (
-                          <button
-                            key={prompt}
-                            type="button"
-                            disabled={isSessionBusy}
-                            onClick={() => void sendTextPayload(promptText)}
-                            className="bot-starter-chip inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-border bg-card px-3 py-1.5 text-left text-xs text-foreground/85 transition-colors hover:bg-accent hover:text-foreground active:scale-97 disabled:opacity-50"
-                          >
-                            <SparkleIcon
-                              aria-hidden
-                              style={{ color: accentColor }}
-                              className="size-3 shrink-0"
-                            />
-                            <span>{promptText}</span>
-                          </button>
+                          <BotTimelineMessageRow
+                            key={msg.id}
+                            msg={msg}
+                            idx={idx}
+                            showDivider={showDivider}
+                            samePrev={samePrev}
+                            sameNext={sameNext}
+                            bot={bot}
+                            bots={bots}
+                            activeSessionId={activeSession.id}
+                            primaryEnvironmentId={primaryEnvironmentId}
+                            resolvedTheme={resolvedTheme}
+                            todayLabel={todayLabel}
+                            yesterdayLabel={yesterdayLabel}
+                            copiedMsgId={copiedMsgId}
+                            onCopyMessage={handleCopyMessage}
+                            onExpandImage={setExpandedPreview}
+                            onPreviewFile={setPreviewFile}
+                            onDownloadFile={(file) => void handleDownloadFile(file)}
+                            growthNotices={growthNotices(msg.id, "message")}
+                            rowRef={
+                              msg.role === "user"
+                                ? (node) => {
+                                    if (!node) return;
+                                    const map = turnElementMapRef.current;
+                                    map.set(msg.id, node);
+                                    return () => {
+                                      if (map.get(msg.id) === node) map.delete(msg.id);
+                                    };
+                                  }
+                                : undefined
+                            }
+                          />
                         );
                       })}
-                    </div>
-                  ) : null}
-                </>
-              )}
-            </div>
-          </div>
+
+                      {isSubmittingCurrentSession && !hasRunningReply ? (
+                        <div className="mt-3 flex w-full max-w-full items-start gap-2.5">
+                          <BotAvatar
+                            name={bot.name}
+                            avatar={bot.avatar}
+                            avatarColor={bot.avatarColor}
+                            size="chat"
+                            className="mt-0.5"
+                          />
+                          <div className="flex min-w-0 flex-1 flex-col items-start">
+                            <BotWorkLog
+                              id={`pending:${activeSession.id}`}
+                              status="running"
+                              startedAt={submittingStartedAt ?? activeSession.updatedAt}
+                              hasStreamingText={false}
+                              environmentId={primaryEnvironmentId}
+                              cwd={bot.workspaceDir}
+                              routePrefix="bot-message"
+                              className="w-full max-w-[min(96%,690px)]"
+                              dataTestAttr="message"
+                            />
+                          </div>
+                        </div>
+                      ) : null}
+
+                      {!hasUserMessages && canCompose && !bot.paused ? (
+                        <div className="mt-4 flex flex-wrap gap-2">
+                          {starterPrompts.map((prompt) => {
+                            const promptText = messages(prompt);
+                            return (
+                              <button
+                                key={prompt}
+                                type="button"
+                                disabled={isSessionBusy}
+                                onClick={() => void sendTextPayload(promptText)}
+                                className="bot-starter-chip inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-border bg-card px-3 py-1.5 text-left text-xs text-foreground/85 transition-colors hover:bg-accent hover:text-foreground active:scale-97 disabled:opacity-50"
+                              >
+                                <SparkleIcon
+                                  aria-hidden
+                                  style={{ color: accentColor }}
+                                  className="size-3 shrink-0"
+                                />
+                                <span>{promptText}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <TimelineMinimap
+                items={minimapItems}
+                hasPersistentGutter={minimapHasPersistentGutter}
+                hitStrip={minimapHitStrip}
+                currentIndex={minimapCurrentIndex}
+                atEnd={minimapAtEnd}
+                stripMap={minimapStripMap}
+                onWheel={forwardMinimapWheel}
+                onSelect={handleSelectMinimapItem}
+              />
+
+              {showScrollToBottom ? (
+                <div className="pointer-events-none absolute end-4 bottom-3 z-30 flex justify-end sm:end-6">
+                  <Button
+                    data-scroll-to-end="true"
+                    aria-label={gt("回到底部")}
+                    onPointerDown={(event) => event.preventDefault()}
+                    onClick={handleScrollToBottom}
+                    className="pointer-events-auto"
+                    size="xs"
+                    variant="glass"
+                  >
+                    <ChevronDownIcon className="size-3.5" />
+                    <T>回到底部</T>
+                  </Button>
+                </div>
+              ) : null}
+            </TooltipScrollDismissArea>
+          </TooltipProvider>
 
           {activeSession?.archivedAt && selectedConversation ? (
             <div className="flex shrink-0 items-center justify-center gap-2 border-t px-4 py-2 text-xs text-muted-foreground">

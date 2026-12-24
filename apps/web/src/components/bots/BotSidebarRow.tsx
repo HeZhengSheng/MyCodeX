@@ -29,7 +29,11 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { BotAvatar } from "./BotAvatar";
-import { botCollaborationLabels, type BotConversation } from "./botConversations";
+import {
+  botCollaborationLabels,
+  partitionBotSidebarConversations,
+  type BotConversation,
+} from "./botConversations";
 import type { BotSidebarGroup } from "./botSidebarPrefs";
 
 interface VirtualPointAnchor {
@@ -88,6 +92,7 @@ export function BotSidebarRow({
   const gt = useGT();
   const m = useMessages();
   const [expanded, setExpanded] = useState(false);
+  const [showAllConversations, setShowAllConversations] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [contextAnchor, setContextAnchor] = useState<VirtualPointAnchor | null>(null);
 
@@ -210,7 +215,11 @@ export function BotSidebarRow({
               type="button"
               aria-label={gt("对话列表 · {name}", { name: bot.name })}
               aria-expanded={expanded}
-              onClick={() => setExpanded(!expanded)}
+              onClick={() => {
+                const next = !expanded;
+                setExpanded(next);
+                if (!next) setShowAllConversations(false);
+              }}
               className="grid size-5.5 shrink-0 place-items-center rounded-sm text-sidebar-muted-foreground hover:bg-card hover:text-sidebar-foreground focus-visible:outline-ring"
             >
               {expanded ? (
@@ -327,63 +336,78 @@ export function BotSidebarRow({
       {expanded && conversations.length > 0 ? (
         <ul className="ms-6.5 my-0.5 space-y-0.5 border-s border-sidebar-border ps-2.5">
           {(() => {
-            const directEntries = conversations
-              .filter(
-                (entry): entry is Extract<BotConversation, { kind: "direct" }> =>
-                  entry.kind === "direct",
-              )
-              .toSorted(
-                (a, b) => Date.parse(a.session.createdAt) - Date.parse(b.session.createdAt),
-              );
-            const mainDirectId = directEntries[0]?.id;
-            const ordered = [
-              ...(mainDirectId ? directEntries.slice(0, 1) : []),
-              ...conversations.filter((entry) => entry.id !== mainDirectId),
-            ];
-            return ordered.map((entry) => {
-              const isMain = entry.kind === "direct" && entry.id === mainDirectId;
-              const { title } =
-                entry.kind === "direct"
-                  ? {
-                      title:
-                        isMain &&
-                        (entry.session.title === "默认对话" || entry.session.title === "新对话")
-                          ? gt("主对话")
-                          : entry.session.title,
-                    }
-                  : botCollaborationLabels(entry, directory, projects, {
-                      project: gt("项目"),
-                      bot: gt("Bot"),
-                      title: gt("协作会话"),
-                    });
-              const selected = entry.id === selectedId;
-              return (
-                <li key={entry.id}>
-                  <button
-                    type="button"
-                    aria-current={selected ? "page" : undefined}
-                    className={cn(
-                      "flex w-full min-w-0 items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-left text-xs hover:bg-sidebar-row-hover focus-visible:outline-ring",
-                      selected
-                        ? "bg-sidebar-row-active font-medium text-sidebar-foreground"
-                        : "text-sidebar-muted-foreground",
-                    )}
-                    onClick={() => onOpenConversation(entry)}
-                  >
-                    <span className="truncate">{title}</span>
-                    {entry.kind === "collaboration" ? (
-                      <span className="shrink-0 rounded-sm bg-card px-1.5 py-0.5 text-3xs text-muted-foreground">
-                        {gt("协作")}
+            const { mainEntry, visibleEntries, hiddenCount, canCollapse } =
+              partitionBotSidebarConversations(conversations, selectedId, showAllConversations);
+            return (
+              <>
+                {visibleEntries.map((entry) => {
+                  const isMain = entry.kind === "direct" && entry.id === mainEntry?.id;
+                  const { title } =
+                    entry.kind === "direct"
+                      ? {
+                          title:
+                            isMain &&
+                            (entry.session.title === "默认对话" || entry.session.title === "新对话")
+                              ? gt("主对话")
+                              : entry.session.title,
+                        }
+                      : botCollaborationLabels(entry, directory, projects, {
+                          project: gt("项目"),
+                          bot: gt("Bot"),
+                          title: gt("协作会话"),
+                        });
+                  const selected = entry.id === selectedId;
+                  return (
+                    <li key={entry.id}>
+                      <button
+                        type="button"
+                        aria-current={selected ? "page" : undefined}
+                        className={cn(
+                          "flex w-full min-w-0 items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-left text-xs hover:bg-sidebar-row-hover focus-visible:outline-ring",
+                          selected
+                            ? "bg-sidebar-row-active font-medium text-sidebar-foreground"
+                            : "text-sidebar-muted-foreground",
+                        )}
+                        onClick={() => onOpenConversation(entry)}
+                      >
+                        <span className="truncate">{title}</span>
+                        {entry.kind === "collaboration" ? (
+                          <span className="shrink-0 rounded-sm bg-card px-1.5 py-0.5 text-3xs text-muted-foreground">
+                            {gt("协作")}
+                          </span>
+                        ) : !isMain ? (
+                          <span className="shrink-0 text-3xs text-sidebar-muted-foreground/75 tabular-nums">
+                            {relativeTime(entry.updatedAt)}
+                          </span>
+                        ) : null}
+                      </button>
+                    </li>
+                  );
+                })}
+                {hiddenCount > 0 || canCollapse ? (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => setShowAllConversations((prev) => !prev)}
+                      className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-left text-2xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-ring"
+                    >
+                      <ChevronDownIcon
+                        aria-hidden
+                        className={cn(
+                          "size-3 shrink-0 transition-transform",
+                          showAllConversations && canCollapse && "rotate-180",
+                        )}
+                      />
+                      <span>
+                        {showAllConversations && canCollapse
+                          ? gt("收起")
+                          : gt("展开更多（剩余 {count} 条）", { count: hiddenCount })}
                       </span>
-                    ) : !isMain ? (
-                      <span className="shrink-0 text-3xs text-sidebar-muted-foreground/75 tabular-nums">
-                        {relativeTime(entry.updatedAt)}
-                      </span>
-                    ) : null}
-                  </button>
-                </li>
-              );
-            });
+                    </button>
+                  </li>
+                ) : null}
+              </>
+            );
           })()}
         </ul>
       ) : null}

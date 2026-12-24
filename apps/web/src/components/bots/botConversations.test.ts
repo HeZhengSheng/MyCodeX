@@ -1,0 +1,202 @@
+import {
+  BotId,
+  BotSessionId,
+  IsoDateTime,
+  ProjectId,
+  ThreadId,
+  type BotChatMessage,
+  type BotDispatchRequest,
+  type BotSession,
+} from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  BOT_TIMELINE_WINDOW_INITIAL,
+  botConversationList,
+  deriveBotCollaborationMinimapItems,
+  deriveBotDirectMinimapItems,
+  matchesBotConversationQuery,
+  partitionBotSidebarConversations,
+  selectBotTopSideSessions,
+  sliceBotTimelineWindow,
+  syncBotHistoryWindowState,
+} from "./botConversations";
+
+const BOT_ID = BotId.make("bot_ethan");
+
+function makeSession(
+  id: string,
+  title: string,
+  createdMinute: number,
+  updatedMinute: number,
+): BotSession {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return {
+    id: BotSessionId.make(id),
+    title,
+    messages: [],
+    createdAt: IsoDateTime.make(`2026-12-24T09:${pad(createdMinute)}:00.000Z`),
+    updatedAt: IsoDateTime.make(`2026-12-24T10:${pad(updatedMinute)}:00.000Z`),
+  };
+}
+
+function makeDispatch(
+  id: string,
+  updatedMinute: number,
+  overrides?: Partial<BotDispatchRequest>,
+): BotDispatchRequest {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const ts = IsoDateTime.make(`2026-12-24T10:${pad(updatedMinute)}:00.000Z`);
+  return {
+    id,
+    source: {
+      kind: "project",
+      projectId: ProjectId.make("proj_1"),
+      threadId: ThreadId.make(`thread_${id}`),
+      messageId: `msg_${id}` as BotDispatchRequest["source"] extends { messageId: infer M }
+        ? M
+        : never,
+    } as BotDispatchRequest["source"],
+    botId: BOT_ID,
+    botName: "Ethan",
+    mode: "ask",
+    summary: `Summary ${id}`,
+    request: `Request ${id}`,
+    status: "completed",
+    result: `Result ${id}`,
+    depth: 1,
+    callChain: [BOT_ID],
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
+describe("partitionBotSidebarConversations", () => {
+  it("pins main conversation, caps active others at 5, and preserves an out-of-window selection", () => {
+    const main = makeSession("sess_main", "主对话", 0, 1);
+    const sides = Array.from({ length: 7 }, (_, i) =>
+      makeSession(`sess_${i + 1}`, `支线 ${i + 1}`, i + 1, i + 10),
+    );
+    const collab = makeDispatch("disp_1", 25);
+    const collabId = JSON.stringify(["project", "proj_1", "thread_disp_1"]);
+    const conversations = botConversationList([main, ...sides], [collab]);
+
+    const collapsed = partitionBotSidebarConversations(conversations, undefined, false);
+    expect(collapsed.mainEntry?.id).toBe(main.id);
+    expect(collapsed.visibleEntries.map((entry) => entry.id)).toEqual([
+      main.id,
+      collabId,
+      "sess_7",
+      "sess_6",
+      "sess_5",
+      "sess_4",
+    ]);
+    expect(collapsed.hiddenCount).toBe(3);
+    expect(collapsed.canCollapse).toBe(true);
+
+    const withOlderSelected = partitionBotSidebarConversations(conversations, "sess_1", false);
+    expect(withOlderSelected.visibleEntries.map((entry) => entry.id)).toEqual([
+      main.id,
+      collabId,
+      "sess_7",
+      "sess_6",
+      "sess_5",
+      "sess_4",
+      "sess_1",
+    ]);
+    expect(withOlderSelected.hiddenCount).toBe(2);
+    expect(withOlderSelected.canCollapse).toBe(true);
+
+    const expanded = partitionBotSidebarConversations(conversations, undefined, true);
+    expect(expanded.visibleEntries).toHaveLength(9);
+    expect(expanded.hiddenCount).toBe(0);
+    expect(expanded.canCollapse).toBe(true);
+  });
+});
+
+describe("selectBotTopSideSessions", () => {
+  it("keeps at most 5 recent side sessions while ensuring pinned active/renaming tabs remain visible", () => {
+    const sides = Array.from({ length: 8 }, (_, i) =>
+      makeSession(`sess_${i + 1}`, `支线 ${i + 1}`, i + 1, i + 10),
+    );
+
+    const defaultTop = selectBotTopSideSessions(sides, [undefined]);
+    expect(defaultTop.map((s) => s.id)).toEqual(["sess_8", "sess_7", "sess_6", "sess_5", "sess_4"]);
+
+    const withPinnedOld = selectBotTopSideSessions(sides, [BotSessionId.make("sess_2")]);
+    expect(withPinnedOld).toHaveLength(5);
+    expect(withPinnedOld.map((s) => s.id)).toEqual([
+      "sess_8",
+      "sess_7",
+      "sess_6",
+      "sess_5",
+      "sess_2",
+    ]);
+  });
+});
+
+describe("matchesBotConversationQuery", () => {
+  it("matches case-insensitively across candidate fields", () => {
+    expect(matchesBotConversationQuery("", ["abc"])).toBe(true);
+    expect(matchesBotConversationQuery("  mycodex ", ["MyCodeX 研发", "Alam"])).toBe(true);
+    expect(matchesBotConversationQuery("bob", ["协作标题", "Bob"])).toBe(true);
+    expect(matchesBotConversationQuery("missing", ["主对话", "Alam"])).toBe(false);
+  });
+});
+
+describe("bot timeline windowing", () => {
+  it("slices recent window, keeps expanded history across tail appends, and resets on context switch", () => {
+    const items = Array.from({ length: 50 }, (_, i) => `item_${i + 1}`);
+    const initial = sliceBotTimelineWindow(items, 0);
+    expect(initial.hiddenCount).toBe(50 - BOT_TIMELINE_WINDOW_INITIAL);
+    expect(initial.visibleItems).toHaveLength(BOT_TIMELINE_WINDOW_INITIAL);
+    expect(initial.visibleItems[0]).toBe("item_11");
+
+    let state = { contextKey: "bot:sess_1", extraCount: 0, prevTotal: 50 };
+    state = { ...state, extraCount: 10 };
+    // New message arrives at the tail while user expanded earlier history.
+    state = syncBotHistoryWindowState(state, "bot:sess_1", 51);
+    expect(state.extraCount).toBe(11);
+
+    const expandedSlice = sliceBotTimelineWindow([...items, "item_51"], state.extraCount);
+    expect(expandedSlice.hiddenCount).toBe(0);
+    expect(expandedSlice.visibleItems).toHaveLength(51);
+
+    // Switching conversations resets pagination state cleanly.
+    const switched = syncBotHistoryWindowState(state, "bot:sess_2", 45);
+    expect(switched).toEqual({ contextKey: "bot:sess_2", extraCount: 0, prevTotal: 45 });
+  });
+});
+
+describe("bot minimap item derivation", () => {
+  it("pairs each user prompt with its final bot reply and indexes collaboration dispatches", () => {
+    const ts = IsoDateTime.make("2026-12-24T10:00:00.000Z");
+    const messages: BotChatMessage[] = [
+      { id: "u1", role: "user", sender: "Hank", text: "第一问", createdAt: ts },
+      { id: "b1a", role: "bot", sender: "Ethan", text: "中间回复", createdAt: ts },
+      { id: "b1b", role: "bot", sender: "Ethan", text: "最终答复 1", createdAt: ts },
+      { id: "u2", role: "user", sender: "Hank", text: "第二问", createdAt: ts },
+      { id: "b2", role: "bot", sender: "Ethan", text: "最终答复 2", createdAt: ts },
+    ];
+
+    expect(deriveBotDirectMinimapItems(messages)).toEqual([
+      { id: "u1", rowIndex: 0, userText: "第一问", assistantText: "最终答复 1" },
+      { id: "u2", rowIndex: 3, userText: "第二问", assistantText: "最终答复 2" },
+    ]);
+
+    const dispatches = [
+      makeDispatch("d1", 1, { request: "协作问题 1", result: "协作结论 1" }),
+      makeDispatch("d2", 2, {
+        request: undefined,
+        summary: "摘要问题 2",
+        result: undefined,
+        streamingText: "流式输出 2",
+      }),
+    ];
+    expect(deriveBotCollaborationMinimapItems(dispatches)).toEqual([
+      { id: "d1", rowIndex: 0, userText: "协作问题 1", assistantText: "协作结论 1" },
+      { id: "d2", rowIndex: 1, userText: "摘要问题 2", assistantText: "流式输出 2" },
+    ]);
+  });
+});

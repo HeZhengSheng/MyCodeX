@@ -1,5 +1,6 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
-import { CheckIcon, ChevronRightIcon, SearchIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, SearchIcon, XIcon } from "lucide-react";
+import { useGT } from "gt-react";
 import type * as React from "react";
 
 import { cn } from "~/lib/utils";
@@ -86,9 +87,17 @@ function MenuPopup({
 /** A menu's filter field, drawn like `ComboboxSearchInput` so every searchable popup matches. */
 function MenuSearchInput({
   busy = false,
+  onClear,
+  clearLabel,
   onKeyDown,
   ...props
-}: Omit<InputProps, "className" | "size" | "unstyled" | "nativeInput"> & { busy?: boolean }) {
+}: Omit<InputProps, "className" | "size" | "unstyled" | "nativeInput"> & {
+  busy?: boolean;
+  onClear?: () => void;
+  clearLabel?: string;
+}) {
+  const gt = useGT();
+  const hasValue = typeof props.value === "string" && props.value.length > 0;
   return (
     <label className="block min-w-0 shrink-0 cursor-text px-2 pt-1.5 pb-1">
       <div className="relative -translate-y-px border-b border-border/70 pb-1.5 transition-colors focus-within:border-ring">
@@ -107,7 +116,10 @@ function MenuSearchInput({
         )}
         <Input
           {...props}
-          className="rounded-none bg-transparent text-sm [&_input]:h-6.5 [&_input]:ps-5 [&_input]:font-sans [&_input]:leading-6.5"
+          className={cn(
+            "rounded-none bg-transparent text-sm [&_input]:h-6.5 [&_input]:ps-5 [&_input]:font-sans [&_input]:leading-6.5",
+            onClear && hasValue && "[&_input]:pe-6",
+          )}
           size="sm"
           unstyled
           onKeyDown={(event) => {
@@ -118,6 +130,22 @@ function MenuSearchInput({
             onKeyDown?.(event);
           }}
         />
+        {onClear && hasValue ? (
+          <button
+            type="button"
+            aria-label={clearLabel ?? gt("Clear search")}
+            onPointerDown={(event) => event.preventDefault()}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              onClear();
+              event.currentTarget.closest("label")?.querySelector("input")?.focus();
+            }}
+            className="absolute top-1 right-0 grid size-5 cursor-pointer place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            <XIcon className="size-3" />
+          </button>
+        ) : null}
       </div>
     </label>
   );

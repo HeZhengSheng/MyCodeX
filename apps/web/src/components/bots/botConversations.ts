@@ -1,11 +1,19 @@
 import {
   botCollaborationKey,
   BotSessionId,
+  type BotChatMessage,
   type BotDispatchRequest,
   type BotRecord,
   type BotSession,
   type ProjectId,
 } from "@t3tools/contracts";
+
+import type { TimelineMinimapItem } from "../chat/timelineMinimapItems";
+
+const BOT_SIDEBAR_CONVERSATION_LIMIT = 5;
+const BOT_TOP_SIDE_TAB_LIMIT = 5;
+export const BOT_TIMELINE_WINDOW_INITIAL = 40;
+export const BOT_TIMELINE_WINDOW_STEP = 40;
 
 interface BotCollaboration {
   readonly id: string;
@@ -107,4 +115,186 @@ export function botConversationSearch(entry: BotConversation | undefined) {
     : entry?.kind === "collaboration"
       ? { collaborationId: entry.id }
       : {};
+}
+
+export function partitionBotSidebarConversations(
+  conversations: readonly BotConversation[],
+  selectedId: string | undefined,
+  showAll: boolean,
+  limit = BOT_SIDEBAR_CONVERSATION_LIMIT,
+): {
+  readonly mainEntry: Extract<BotConversation, { kind: "direct" }> | undefined;
+  readonly visibleEntries: readonly BotConversation[];
+  readonly hiddenCount: number;
+  readonly canCollapse: boolean;
+} {
+  const directEntries = conversations
+    .filter(
+      (entry): entry is Extract<BotConversation, { kind: "direct" }> => entry.kind === "direct",
+    )
+    .toSorted((a, b) => Date.parse(a.session.createdAt) - Date.parse(b.session.createdAt));
+  const mainEntry = directEntries[0];
+  const otherEntries = conversations.filter((entry) => entry.id !== mainEntry?.id);
+
+  if (otherEntries.length <= limit) {
+    return {
+      mainEntry,
+      visibleEntries: [...(mainEntry ? [mainEntry] : []), ...otherEntries],
+      hiddenCount: 0,
+      canCollapse: false,
+    };
+  }
+
+  const topOthers = otherEntries.slice(0, limit);
+  const selectedExtra = selectedId
+    ? otherEntries.slice(limit).find((entry) => entry.id === selectedId)
+    : undefined;
+  const collapsedOthers = selectedExtra ? [...topOthers, selectedExtra] : topOthers;
+  const canCollapse = otherEntries.length > collapsedOthers.length;
+  const visibleOthers = showAll && canCollapse ? otherEntries : collapsedOthers;
+
+  return {
+    mainEntry,
+    visibleEntries: [...(mainEntry ? [mainEntry] : []), ...visibleOthers],
+    hiddenCount: Math.max(0, otherEntries.length - visibleOthers.length),
+    canCollapse,
+  };
+}
+
+export function selectBotTopSideSessions(
+  sideSessions: readonly BotSession[],
+  pinnedIds: ReadonlyArray<BotSessionId | null | undefined>,
+  maxTabs = BOT_TOP_SIDE_TAB_LIMIT,
+): readonly BotSession[] {
+  if (sideSessions.length <= maxTabs) {
+    return sideSessions;
+  }
+
+  const recent = sideSessions.toSorted(
+    (a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.createdAt.localeCompare(a.createdAt),
+  );
+  const base = recent.slice(0, maxTabs);
+  const baseIds = new Set(base.map((session) => session.id));
+
+  const extraPinned: BotSession[] = [];
+  const seenExtra = new Set<BotSessionId>();
+  for (const pinnedId of pinnedIds) {
+    if (!pinnedId || baseIds.has(pinnedId) || seenExtra.has(pinnedId)) continue;
+    const match = sideSessions.find((session) => session.id === pinnedId);
+    if (match) {
+      extraPinned.push(match);
+      seenExtra.add(pinnedId);
+    }
+  }
+
+  if (extraPinned.length === 0) {
+    return base;
+  }
+
+  const keptRecent = recent
+    .filter((session) => !seenExtra.has(session.id))
+    .slice(0, Math.max(0, maxTabs - extraPinned.length));
+  return [...keptRecent, ...extraPinned];
+}
+
+export function matchesBotConversationQuery(
+  query: string,
+  fields: ReadonlyArray<string | undefined>,
+): boolean {
+  const folded = query.trim().toLocaleLowerCase();
+  if (!folded) return true;
+  return fields.some((field) => field?.toLocaleLowerCase().includes(folded) ?? false);
+}
+
+export interface BotHistoryWindowState {
+  readonly contextKey: string;
+  readonly extraCount: number;
+  readonly prevTotal: number;
+}
+
+export function syncBotHistoryWindowState(
+  current: BotHistoryWindowState,
+  contextKey: string,
+  totalCount: number,
+): BotHistoryWindowState {
+  if (current.contextKey !== contextKey) {
+    return { contextKey, extraCount: 0, prevTotal: totalCount };
+  }
+  if (current.prevTotal === totalCount) {
+    return current;
+  }
+  // Keep already-expanded history visible when new messages or cards append at the tail.
+  const delta =
+    current.prevTotal > 0 && current.extraCount > 0 && totalCount > current.prevTotal
+      ? totalCount - current.prevTotal
+      : 0;
+  return {
+    contextKey,
+    extraCount: current.extraCount + delta,
+    prevTotal: totalCount,
+  };
+}
+
+export function sliceBotTimelineWindow<T>(
+  items: readonly T[],
+  extraCount: number,
+  initialCount = BOT_TIMELINE_WINDOW_INITIAL,
+): {
+  readonly visibleItems: readonly T[];
+  readonly hiddenCount: number;
+} {
+  const limit = Math.max(0, initialCount + extraCount);
+  if (items.length <= limit) {
+    return { visibleItems: items, hiddenCount: 0 };
+  }
+  const startIndex = items.length - limit;
+  return {
+    visibleItems: items.slice(startIndex),
+    hiddenCount: startIndex,
+  };
+}
+
+export function deriveBotDirectMinimapItems(
+  messages: readonly BotChatMessage[],
+  attachmentFallbackLabel?: (attachments: BotChatMessage["attachments"]) => string | undefined,
+): TimelineMinimapItem[] {
+  const items: TimelineMinimapItem[] = [];
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index];
+    if (message?.role !== "user") continue;
+    let assistantText: string | null = null;
+    for (let nextIndex = index + 1; nextIndex < messages.length; nextIndex += 1) {
+      const candidate = messages[nextIndex];
+      if (!candidate) continue;
+      if (candidate.role === "user") break;
+      if (candidate.role === "bot" && candidate.text.trim().length > 0) {
+        assistantText = candidate.text;
+      }
+    }
+    const userText =
+      message.text.trim().length > 0
+        ? message.text
+        : (attachmentFallbackLabel?.(message.attachments) ?? "");
+    items.push({
+      id: message.id,
+      rowIndex: index,
+      userText,
+      assistantText,
+    });
+  }
+  return items;
+}
+
+export function deriveBotCollaborationMinimapItems(
+  dispatches: readonly BotDispatchRequest[],
+): TimelineMinimapItem[] {
+  return dispatches.map((card, index) => {
+    const rawReply = card.result ?? (card.streamingText?.trim() ? card.streamingText : undefined);
+    return {
+      id: card.id,
+      rowIndex: index,
+      userText: (card.request ?? card.summary) || "",
+      assistantText: rawReply ?? null,
+    };
+  });
 }
