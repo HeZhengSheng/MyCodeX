@@ -693,14 +693,16 @@ export function BotDetailsDrawer({
             <span className="text-2xs text-destructive">{gt("保存失败")}</span>
           ) : null}
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label={gt("关闭详情")}
-          className="grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          <XIcon className="size-4" />
-        </button>
+        {!docked || isMobile ? (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={gt("关闭详情")}
+            className="grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <XIcon className="size-4" />
+          </button>
+        ) : null}
       </div>
 
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3.5 pt-4 pb-6 text-xs">

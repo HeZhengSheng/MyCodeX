@@ -121,6 +121,23 @@ it("stays hidden when closed and renders drill-down inspector home when opened",
 
   await page.getByRole("button", { name: "关闭详情" }).click();
   expect(onClose).toHaveBeenCalledTimes(1);
+  await page.viewport(1280, 800);
+
+  await screen.rerender(
+    <BotDetailsDrawer
+      open
+      docked
+      onClose={onClose}
+      bot={bot}
+      dispatches={dispatches}
+      onAddKnowledge={onAddKnowledge}
+      onUndoMemory={onUndoMemory}
+      onUpdateBot={onUpdateBot}
+      animationDurationMs={0}
+    />,
+  );
+  await expect.element(page.getByRole("complementary", { name: "Bot 配置与详情" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "关闭详情" })).not.toBeInTheDocument();
 });
 
 it("drills into knowledge and memory sub-pages, creates docs on demand, and undoes memory", async () => {

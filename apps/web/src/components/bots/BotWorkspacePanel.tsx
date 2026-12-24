@@ -40,7 +40,8 @@ import {
   Settings2Icon,
   Trash2Icon,
   XIcon,
-  ZapIcon,
+  // oxlint-disable-next-line mxcode/no-sparkles-icon -- Decorative four-point marker from the Bot prompt design.
+  SparkleIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -128,7 +129,7 @@ import {
 } from "./botConversations";
 import { botMentionsAsText, selectedBotMentions, useBotDirectory } from "./botMentions";
 import { markBotRead } from "./botSidebarPrefs";
-import { resolveBotStarterPrompts } from "./botTemplates";
+import { resolveBotGreeting, resolveBotStarterPrompts } from "./botTemplates";
 import { botUserBubbleStyle, buildBotUpsertInput, resolveBotAccentColor } from "./botTheme";
 
 const TIME_DIVIDER_GAP_MS = 15 * 60 * 1000;
@@ -970,12 +971,7 @@ export function BotWorkspacePanel({
                       selectConversation({ sessionId: mainSessionId });
                     }
                   }}
-                  className={cn(
-                    "flex h-8.5 max-w-60 min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded-xl pr-2.5 pl-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                    isMainChatSelected
-                      ? "bg-card shadow-2xs ring-1 ring-inset ring-border/80"
-                      : "hover:bg-muted/70",
-                  )}
+                  className="flex h-8.5 max-w-60 min-w-0 shrink-0 cursor-pointer items-center gap-2 pr-2.5 pl-1.5 text-left hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 />
               }
               label={isMainChatSelected ? <T>点击打开右侧 Bot 配置</T> : <T>切回主对话</T>}
@@ -986,7 +982,7 @@ export function BotWorkspacePanel({
                 avatarColor={bot.avatarColor}
                 size="sm"
               />
-              <span className="truncate text-sm font-semibold text-foreground">{bot.name}</span>
+              <span className="truncate text-sm font-semibold">{bot.name}</span>
               {bot.roleTitle ? (
                 <span className="hidden truncate text-2xs font-normal text-muted-foreground sm:inline">
                   {bot.roleTitle}
@@ -1473,10 +1469,7 @@ export function BotWorkspacePanel({
                       </T>
                     </h2>
                     <p className="mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">
-                      {bot.soul.trim() ||
-                        gt(
-                          "新对话已就绪，上下文独立于其他对话及外部协作，已自动加载角色职责与知识库。",
-                        )}
+                      {messages(resolveBotGreeting(bot))}
                     </p>
                   </div>
                   {canCompose && !bot.paused ? (
@@ -1491,7 +1484,7 @@ export function BotWorkspacePanel({
                             onClick={() => void sendTextPayload(promptText)}
                             className="inline-flex cursor-pointer items-center gap-2 rounded-2xl border border-border bg-card px-3.5 py-2 text-left text-xs text-foreground/85 transition-colors hover:bg-muted/70 hover:text-foreground disabled:opacity-50"
                           >
-                            <ZapIcon
+                            <SparkleIcon
                               aria-hidden
                               style={{ color: accentColor }}
                               className="size-3.5 shrink-0"
@@ -1689,7 +1682,7 @@ export function BotWorkspacePanel({
                             onClick={() => void sendTextPayload(promptText)}
                             className="inline-flex cursor-pointer items-center gap-1.5 rounded-2xl border border-border bg-card px-3 py-1.5 text-left text-xs text-foreground/85 transition-colors hover:bg-muted/70 hover:text-foreground disabled:opacity-50"
                           >
-                            <ZapIcon
+                            <SparkleIcon
                               aria-hidden
                               style={{ color: accentColor }}
                               className="size-3 shrink-0"
