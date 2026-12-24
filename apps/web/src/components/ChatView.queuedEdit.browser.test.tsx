@@ -65,10 +65,10 @@ it("Enter in a queued-message edit saves /usage-limits as its text", async () =>
 
   await userEvent.click(page.getByTestId("composer-editor"));
   await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}/usage-limits");
-  await expect
-    .element(page.getByText(/Searching workspace skills\.\.\.|No skills found\./).first())
-    .toBeVisible();
-  expect(page.getByRole("option", { name: /^\/usage-limits/ }).query()).toBeNull();
+  const suggestion = page.getByRole("option", { name: /^\/usage-limits/ });
+  await expect.element(suggestion).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(suggestion).not.toBeInTheDocument();
   await userEvent.keyboard("{Enter}");
 
   await vi.waitFor(() =>

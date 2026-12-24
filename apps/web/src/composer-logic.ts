@@ -23,6 +23,7 @@ import {
 
 export { detectComposerTrigger, type ComposerTrigger };
 export type { ComposerTriggerKind } from "@t3tools/shared/composerTrigger";
+export type ComposerSlashCommand = "model" | "side" | "btw" | "clear" | "mcp" | "tools";
 export type ComposerSubmissionIntent = "foreground" | "background" | "alternate";
 
 export function isPathSuggestionCurrent(

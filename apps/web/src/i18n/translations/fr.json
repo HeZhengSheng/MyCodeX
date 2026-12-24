@@ -1261,7 +1261,7 @@
   "c47ebef856c52c5f": "réinitialisation dans {duration}",
   "aeac6844ac2cde59": "Texte brut",
   "d1d2b3130458bf2e": "Assembleur",
-  "5730e9d723b417e6": "Demandez ce que vous voulez. @ fichiers, / skills",
+  "4f563cc0a5f6fefc": "Demandez ce que vous voulez. @ bots et MCP, / commandes et skills",
   "279a7589a1c78b0d": "Menu contextuel",
   "54f1a9e3c9e146cd": "Éditeur",
   "c3b46a31a4d3999b": "Ouvrir dans l’éditeur",
@@ -12412,5 +12412,14 @@
   "ad874f429ec352d0": "Ignorer les modifications non enregistrées ?",
   "6cebb4b689b69395": "Vous avez des modifications non enregistrées pour cette compétence. Changer maintenant les supprimera.",
   "abac141768d80661": "Continuer la modification",
-  "45233814e2d53449": "Ignorer et changer"
+  "45233814e2d53449": "Ignorer et changer",
+  "0e83c3bf28f8958e": "Commandes",
+  "13b68a0a711bb96b": "Manage MCP servers and skills for this conversation",
+  "df02c1d51d158d32": "Changer le modèle de réponse de ce fil",
+  "929781439a221aae": "Poser une question annexe dans une nouvelle discussion annexe",
+  "378c3404c430fc05": "Identique à /side",
+  "8ce7ee2a95c49bdb": "Démarrer une nouvelle session ; les messages précédents restent visibles",
+  "f78d0be9dbf90eab": "Exécuter une commande du fournisseur",
+  "27c9e8ff92329812": "Commandes et skills",
+  "478c55c157d8d787": "Aucune commande ni aucun skill correspondant."
 }

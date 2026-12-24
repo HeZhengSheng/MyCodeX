@@ -167,7 +167,7 @@ it("drops the compact offer on a cold Claude thread while /clear is armed", asyn
   await expect.element(compactAndSend).toBeVisible();
 });
 
-it("typing /compact while a turn runs queues it instead of offering a slash menu command", async () => {
+it("/compact stays in the slash menu while a turn runs, since a typed command queues", async () => {
   const history = threadWithHistory("compact-mid-turn", 2, {
     instanceId: CLAUDE,
     model: "claude-opus-4-6",
@@ -187,15 +187,15 @@ it("typing /compact while a turn runs queues it instead of offering a slash menu
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
   await expect.element(page.getByText(`Answer 1 for ${history.id}.`)).toBeVisible();
+  const compact = page.getByRole("option", { name: /^\/compact/ });
 
   const running = { ...history.runs[1]!, status: "running" as const, completedAt: null };
   await act(() => emitThreadEvent(history.id, { type: "run.updated", payload: running }));
   await userEvent.type(page.getByTestId("composer-editor"), "/compact");
   await expect.element(page.getByRole("button", { name: "Queue message" })).toBeVisible();
-  await expect
-    .element(page.getByText(/Searching workspace skills\.\.\.|No skills found\./).first())
-    .toBeVisible();
-  expect(page.getByRole("option", { name: /^\/compact/ }).query()).toBeNull();
+  await expect.element(compact).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(compact).not.toBeInTheDocument();
   await userEvent.keyboard("{Enter}");
 
   await vi.waitFor(() =>

@@ -1261,7 +1261,7 @@
   "c47ebef856c52c5f": "wird in {duration} zurückgesetzt",
   "aeac6844ac2cde59": "Nur Text",
   "d1d2b3130458bf2e": "Assembly",
-  "5730e9d723b417e6": "Frag einfach. @ Dateien, / Skills",
+  "4f563cc0a5f6fefc": "Frag einfach. @ Bots & MCP, / Befehle & Skills",
   "279a7589a1c78b0d": "Kontextmenü",
   "54f1a9e3c9e146cd": "Editor",
   "c3b46a31a4d3999b": "Im Editor öffnen",
@@ -12413,5 +12413,14 @@
   "ad874f429ec352d0": "Ungespeicherte Änderungen verwerfen?",
   "6cebb4b689b69395": "Sie haben ungespeicherte Änderungen an diesem Skill. Beim Wechseln werden sie verworfen.",
   "abac141768d80661": "Weiter bearbeiten",
-  "45233814e2d53449": "Verwerfen & wechseln"
+  "45233814e2d53449": "Verwerfen & wechseln",
+  "0e83c3bf28f8958e": "Befehle",
+  "13b68a0a711bb96b": "Manage MCP servers and skills for this conversation",
+  "df02c1d51d158d32": "Antwortmodell für diesen Thread wechseln",
+  "929781439a221aae": "Eine Nebenfrage in einem neuen Nebenchat stellen",
+  "378c3404c430fc05": "Wie /side",
+  "8ce7ee2a95c49bdb": "Eine neue Sitzung starten; frühere Nachrichten bleiben sichtbar",
+  "f78d0be9dbf90eab": "Anbieterbefehl ausführen",
+  "27c9e8ff92329812": "Befehle und Skills",
+  "478c55c157d8d787": "Keine passenden Befehle oder Skills."
 }

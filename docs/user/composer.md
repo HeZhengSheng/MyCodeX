@@ -123,8 +123,9 @@ If you stop the agent or the server restarts, queued messages pause in order. Cl
 
 ## Commands and skills
 
-Type `/` on any line to search skills from the selected environment and provider. Choose a skill to insert it into the prompt.
+Type `/` at the start of a message to browse both commands (built-in and provider commands) and skills from the selected environment and provider. Type `/` later in a message to search skills only.
 
+- Provider commands and built-in commands (such as `/model`, `/compact`, `/clear`, `/side`, `/mcp`, `/tools`) appear in the **Commands** section at the start of a message; skills appear in the **Skills** section and insert into the prompt.
 - `/compact` reduces context usage when supported by the provider.
 - `/clear` starts a fresh provider session in the same thread (earlier messages and diffs stay visible above a **New session** divider).
 - After adding or changing skills, plugins, or MCP servers, run **Restart agent session** from the command palette so your next message picks up the new config.

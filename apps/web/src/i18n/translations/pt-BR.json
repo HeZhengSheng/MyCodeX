@@ -1261,7 +1261,7 @@
   "c47ebef856c52c5f": "renova em {duration}",
   "aeac6844ac2cde59": "Texto simples",
   "d1d2b3130458bf2e": "Assembly",
-  "5730e9d723b417e6": "Pergunte qualquer coisa. @ arquivos, / skills",
+  "4f563cc0a5f6fefc": "Pergunte qualquer coisa. @ bots e MCP, / comandos e skills",
   "279a7589a1c78b0d": "Menu de contexto",
   "54f1a9e3c9e146cd": "Editor",
   "c3b46a31a4d3999b": "Abrir no editor",
@@ -12412,5 +12412,14 @@
   "ad874f429ec352d0": "Descartar alterações não salvas?",
   "6cebb4b689b69395": "Você tem edições não salvas nesta habilidade. Trocar agora irá descartá-las.",
   "abac141768d80661": "Continuar editando",
-  "45233814e2d53449": "Descartar e trocar"
+  "45233814e2d53449": "Descartar e trocar",
+  "0e83c3bf28f8958e": "Comandos",
+  "13b68a0a711bb96b": "Manage MCP servers and skills for this conversation",
+  "df02c1d51d158d32": "Trocar o modelo de resposta desta thread",
+  "929781439a221aae": "Fazer uma pergunta paralela em um novo chat paralelo",
+  "378c3404c430fc05": "Igual a /side",
+  "8ce7ee2a95c49bdb": "Iniciar uma nova sessão; as mensagens anteriores continuam visíveis",
+  "f78d0be9dbf90eab": "Executar comando do provedor",
+  "27c9e8ff92329812": "Comandos e skills",
+  "478c55c157d8d787": "Nenhum comando ou skill correspondente."
 }

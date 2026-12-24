@@ -1261,7 +1261,7 @@
   "c47ebef856c52c5f": "resetuje się za {duration}",
   "aeac6844ac2cde59": "Zwykły tekst",
   "d1d2b3130458bf2e": "Asembler",
-  "5730e9d723b417e6": "Zapytaj o cokolwiek. @ pliki, / umiejętności",
+  "4f563cc0a5f6fefc": "Zapytaj o cokolwiek. @ boty i MCP, / polecenia i umiejętności",
   "279a7589a1c78b0d": "Menu kontekstowe",
   "54f1a9e3c9e146cd": "Edytor",
   "c3b46a31a4d3999b": "Otwórz w edytorze",
@@ -12421,5 +12421,14 @@
   "ad874f429ec352d0": "Odrzucić niezapisane zmiany?",
   "6cebb4b689b69395": "Masz niezapisane zmiany w tej umiejętności. Przełączenie teraz spowoduje ich odrzucenie.",
   "abac141768d80661": "Kontynuuj edycję",
-  "45233814e2d53449": "Odrzuć i przełącz"
+  "45233814e2d53449": "Odrzuć i przełącz",
+  "0e83c3bf28f8958e": "Polecenia",
+  "13b68a0a711bb96b": "Manage MCP servers and skills for this conversation",
+  "df02c1d51d158d32": "Zmień model odpowiedzi dla tego wątku",
+  "929781439a221aae": "Zadaj pytanie poboczne w nowym czacie bocznym",
+  "378c3404c430fc05": "To samo co /side",
+  "8ce7ee2a95c49bdb": "Rozpocznij nową sesję; wcześniejsze wiadomości pozostają widoczne",
+  "f78d0be9dbf90eab": "Uruchom polecenie dostawcy",
+  "27c9e8ff92329812": "Polecenia i umiejętności",
+  "478c55c157d8d787": "Brak pasujących poleceń lub umiejętności."
 }

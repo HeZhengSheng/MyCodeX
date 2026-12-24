@@ -11,6 +11,7 @@ import {
   type ProviderInstanceId,
   type ScopedThreadRef,
   type ServerProviderSkill,
+  type ServerProviderSlashCommand,
 } from "@t3tools/contracts";
 import {
   BlocksIcon,
@@ -24,7 +25,7 @@ import {
 import { msg, useGT, useMessages } from "gt-react";
 import { memo, useLayoutEffect, useRef, useState } from "react";
 
-import type { ComposerTriggerKind } from "../../composer-logic";
+import type { ComposerSlashCommand, ComposerTriggerKind } from "../../composer-logic";
 import { Badge } from "../ui/badge";
 import { Command, CommandGroup, CommandGroupLabel, CommandItem, CommandList } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -55,6 +56,21 @@ export type ComposerCommandItem =
       id: string;
       type: "mcp";
       name: string;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "slash-command";
+      command: ComposerSlashCommand;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "provider-slash-command";
+      provider: ProviderDriverKind;
+      command: ServerProviderSlashCommand;
       label: string;
       description: string;
     }
@@ -109,7 +125,17 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   const m = useMessages();
   const listRef = useRef<HTMLDivElement>(null);
   const botItems = props.items.filter((item) => item.type === "bot");
-  const otherItems = props.items.filter((item) => item.type !== "bot");
+  const commandItems = props.items.filter(
+    (item) => item.type === "slash-command" || item.type === "provider-slash-command",
+  );
+  const skillItems = props.items.filter((item) => item.type === "skill");
+  const otherItems = props.items.filter(
+    (item) =>
+      item.type !== "bot" &&
+      item.type !== "slash-command" &&
+      item.type !== "provider-slash-command" &&
+      item.type !== "skill",
+  );
   const highlightScrollTopRef = useRef<number | null>(null);
   const [descriptionDismissed, setDescriptionDismissed] = useState(false);
   const [highlightedItemId, setHighlightedItemId] = useState(props.activeItemId);
@@ -165,12 +191,18 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
           >
             {[
               { kind: "bots", items: botItems },
+              { kind: "commands", items: commandItems },
+              { kind: "skills", items: skillItems },
               { kind: "other", items: otherItems },
             ]
               .filter((group) => group.items.length > 0)
               .map((group) => (
                 <CommandGroup key={group.kind}>
                   {group.kind === "bots" && <CommandGroupLabel>{gt("Bots")}</CommandGroupLabel>}
+                  {group.kind === "commands" && (
+                    <CommandGroupLabel>{gt("Commands")}</CommandGroupLabel>
+                  )}
+                  {group.kind === "skills" && <CommandGroupLabel>{gt("Skills")}</CommandGroupLabel>}
                   {group.items.map((item) => (
                     <ComposerCommandMenuItem
                       key={item.id}
@@ -196,7 +228,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                   : gt("Loading...")
                 : (props.emptyStateText ??
                   (props.triggerKind === "skill"
-                    ? gt("No skills found.")
+                    ? gt("No matching commands or skills.")
                     : gt("No matches found.")))}
             </p>
           </div>
@@ -309,7 +341,7 @@ export function composerSuggestionOptionId(listId: string, itemId: string): stri
 
 const LISTBOX_LABEL_BY_TRIGGER: Record<ComposerTriggerKind, string> = {
   path: msg("Search results"),
-  skill: msg("Skills"),
+  skill: msg("Commands and skills"),
 };
 
 const SKILL_SOURCE_ICON_BY_KIND: Record<ProviderSkillSourceKind, LucideIcon> = {

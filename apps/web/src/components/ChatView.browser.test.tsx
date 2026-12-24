@@ -1488,7 +1488,9 @@ it("submitting /clear while editing a queued message saves it without arming a f
   await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
   await insertText("/clear");
   await expect
-    .element(page.getByText(/Searching workspace skills\.\.\.|No skills found\./).first())
+    .element(
+      page.getByText(/Searching workspace skills\.\.\.|No matching commands or skills\./).first(),
+    )
     .toBeVisible();
   expect(page.getByRole("option", { name: /^\/clear/ }).query()).toBeNull();
   await userEvent.keyboard("{Enter}");
