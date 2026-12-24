@@ -28,7 +28,6 @@ export function BotPromptEditor(props: {
   readonly editorRef?: RefObject<ComposerPromptEditorHandle | null>;
   readonly disabled: boolean;
   readonly embedded?: boolean;
-  readonly capsule?: boolean;
 }) {
   const gt = useGT();
   const internalEditorRef = useRef<ComposerPromptEditorHandle>(null);
@@ -66,7 +65,13 @@ export function BotPromptEditor(props: {
       }
     >
       {matches.length !== 0 && (
-        <div className="absolute inset-x-0 bottom-full z-10 mb-1">
+        <div
+          className={
+            props.embedded
+              ? "absolute inset-x-0 bottom-full z-30 mb-3"
+              : "absolute inset-x-0 bottom-full z-10 mb-1"
+          }
+        >
           <ComposerCommandMenu
             listId={listId}
             triggerKind="path"
@@ -113,13 +118,7 @@ export function BotPromptEditor(props: {
           activeSuggestionId={
             selected ? composerSuggestionOptionId(listId, selected.id) : undefined
           }
-          className={
-            props.capsule
-              ? "min-h-9 px-1.5 py-1.5 text-sm"
-              : props.embedded
-                ? "min-h-11 px-3.5 pt-3 pb-1.5 text-sm"
-                : "min-h-14 px-3 py-2 text-sm"
-          }
+          {...(props.embedded ? {} : { className: "min-h-14 px-3 py-2 text-sm" })}
           onChange={(value, collapsed, expanded) => {
             props.onChange(value);
             setCursor({ collapsed, expanded });

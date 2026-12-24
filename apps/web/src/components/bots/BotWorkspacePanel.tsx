@@ -10,6 +10,7 @@ import {
   type BotUpsertMemoryInput,
   type ChatFileAttachment,
   type EnvironmentId,
+  type ProviderOptionSelection,
   getProviderAttachmentLimitError,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
@@ -24,7 +25,6 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   ArchiveIcon,
-  ArrowUpIcon,
   AtSignIcon,
   BotIcon,
   CheckIcon,
@@ -34,7 +34,6 @@ import {
   ExternalLinkIcon,
   MessageSquareIcon,
   MessagesSquareIcon,
-  PanelRightIcon,
   PaperclipIcon,
   PencilIcon,
   PlayIcon,
@@ -66,8 +65,10 @@ import {
   prepareImageForAttachment,
 } from "../../lib/imageCompression";
 import { randomUUID } from "../../lib/utils";
+import { withImplicitFastModeDefault } from "@t3tools/shared/model";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
+import { getProviderModelCapabilities } from "../../providerModels";
 import { assetEnvironment } from "../../state/assets";
 import { useProjects } from "../../state/entities";
 import {
@@ -90,9 +91,13 @@ import {
   normalizeComposerImageFileMimeType,
   shouldHandleComposerAttachmentPaste,
 } from "../chat/composerAttachmentFiles";
+import { ComposerControl } from "../chat/ComposerControl";
+import { ComposerEffortColumn, describeComposerEffort } from "../chat/ComposerModelEffort";
+import { ComposerSurface } from "../chat/ComposerSurface";
 import { ExpandedImageDialog } from "../chat/ExpandedImageDialog";
 import { expandedImageKey, type ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import { readPromptUltrathink, type TraitsSelectionInput } from "../chat/TraitsPicker";
 import { decodeModelRef, encodeModelRef, formatBotModelDisplay } from "../settings/BotEditorDialog";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { Button } from "../ui/button";
@@ -1121,6 +1126,46 @@ export function BotWorkspacePanel({
     await handleUpdateBot(buildBotUpsertInput(bot, { primaryModel: nextRef }));
   };
 
+  const handleInlinePrimaryModelOptionsChange = async (
+    nextOptions: ReadonlyArray<ProviderOptionSelection> | undefined,
+  ) => {
+    const normalized = nextOptions && nextOptions.length > 0 ? nextOptions : null;
+    await handleUpdateBot(buildBotUpsertInput(bot, { primaryModelOptions: normalized }));
+  };
+
+  const activeModelEntry =
+    modelEntries.find((entry) => entry.instanceId === currentPrimaryRef.instanceId) ?? null;
+  const activeProviderModels = activeModelEntry?.models ?? [];
+  const activeModelCaps = activeModelEntry
+    ? getProviderModelCapabilities(
+        activeProviderModels,
+        currentPrimaryRef.model,
+        activeModelEntry.driverKind,
+      )
+    : null;
+  const effectivePrimaryModelOptions = activeModelCaps
+    ? withImplicitFastModeDefault(activeModelCaps, bot.primaryModelOptions)
+    : bot.primaryModelOptions;
+  const botTraitsInput: TraitsSelectionInput | null = activeModelEntry
+    ? {
+        provider: activeModelEntry.driverKind,
+        instanceId: activeModelEntry.instanceId,
+        model: currentPrimaryRef.model,
+        models: activeProviderModels,
+        modelOptions: effectivePrimaryModelOptions,
+        promptUltrathink: readPromptUltrathink(composerText),
+        onPromptEdit: (edit) => setComposerText((prev) => edit(prev)),
+        onModelOptionsChange: (nextOptions) =>
+          void handleInlinePrimaryModelOptionsChange(nextOptions),
+      }
+    : null;
+  const primaryModelEffort = describeComposerEffort(
+    botTraitsInput,
+    unifiedSettings.effortDisplay,
+    "sm",
+    messages,
+  );
+
   const handleUndoMem = async (memoryId: BotMemoryId) => {
     await undoMemory({
       environmentId: primaryEnvironmentId,
@@ -1215,8 +1260,6 @@ export function BotWorkspacePanel({
   const hasUserMessages = visibleMessages.some((msg) => msg.role === "user");
   const starterPrompts = resolveBotStarterPrompts(bot);
   const hasAttachments = stagedImages.length > 0 || stagedFiles.length > 0;
-  const isCapsuleExpanded =
-    hasAttachments || composerText.includes("\n") || composerText.length > 52;
   const canSend =
     canCompose &&
     (composerText.trim().length > 0 || hasAttachments) &&
@@ -1587,78 +1630,6 @@ export function BotWorkspacePanel({
               </Menu>
             </div>
           </div>
-
-          {/* Right Controls: Pending pill + Pill Model Picker + Inspector Toggle Icon */}
-          <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
-            {pendingModelLabel ? (
-              <span className="hidden h-6 items-center gap-1 rounded-full bg-info/15 px-2 text-2xs font-medium text-info md:inline-flex">
-                <ClockIcon className="size-3" />
-                <span>
-                  <T>
-                    下轮切换：<Var>{pendingModelLabel}</Var>
-                  </T>
-                </span>
-              </span>
-            ) : null}
-
-            {modelEntries.length > 0 ? (
-              <div className="hidden h-7.5 items-center rounded-full border border-border bg-card pl-2.5 transition-colors hover:border-input hover:bg-accent sm:flex">
-                <span
-                  aria-hidden
-                  style={{ backgroundColor: accentColor }}
-                  className="size-1.75 shrink-0 rounded-full"
-                />
-                <ProviderModelPicker
-                  environmentId={primaryEnvironmentId}
-                  activeInstanceId={currentPrimaryRef.instanceId}
-                  model={currentPrimaryRef.model}
-                  lockedProvider={null}
-                  instanceEntries={modelEntries}
-                  modelOptionsByInstance={primaryModelOptions}
-                  size="xs"
-                  popupAlign="end"
-                  triggerClassName="h-7 rounded-full border-0 bg-transparent pr-2.5 pl-1.5 text-xs font-medium shadow-none hover:bg-transparent"
-                  onInstanceModelChange={(instanceId, model) =>
-                    void handleInlinePrimaryModelChange(instanceId, model)
-                  }
-                />
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setDrawerOpen(true)}
-                className="hidden h-7.5 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-2.5 text-xs font-medium text-foreground/85 transition-colors hover:border-input hover:bg-accent sm:inline-flex"
-              >
-                <span
-                  aria-hidden
-                  style={{ backgroundColor: accentColor }}
-                  className="size-1.75 rounded-full"
-                />
-                <span className="max-w-32 truncate">{formatBotModelDisplay(bot.primaryModel)}</span>
-                <ChevronDownIcon className="size-3 text-muted-foreground" />
-              </button>
-            )}
-
-            <SharedTooltipTrigger
-              render={
-                <button
-                  type="button"
-                  aria-label={gt("Bot 配置与详情")}
-                  aria-expanded={drawerOpen}
-                  onClick={() => setDrawerOpen((prev) => !prev)}
-                  className={cn(
-                    "grid size-7.5 shrink-0 place-items-center rounded-lg transition-colors",
-                    drawerOpen
-                      ? "bg-muted text-foreground"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                  )}
-                />
-              }
-              label={<T>Bot 配置与详情面板</T>}
-            >
-              <PanelRightIcon className="size-4" />
-            </SharedTooltipTrigger>
-          </div>
         </WorkspacePageHeader>
 
         {/* Main Full-Width Chat Area */}
@@ -1754,7 +1725,7 @@ export function BotWorkspacePanel({
           >
             <div
               className={cn(
-                "mx-auto flex w-full max-w-3xl flex-col gap-1",
+                "mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-1",
                 !collaboration && activeSession && visibleMessages.length === 0 && "min-h-full",
               )}
             >
@@ -1981,163 +1952,256 @@ export function BotWorkspacePanel({
             </div>
           ) : null}
 
-          {/* Floating Pill Capsule Composer (or Paused Pill Bar) */}
+          {/* Unified Project-Style Composer (or Paused Bar) */}
           {canCompose ? (
             bot.paused ? (
-              <div className="shrink-0 px-5 pt-1.5 pb-4.5">
-                <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-3 rounded-full border border-border bg-card px-4 py-2.5 text-xs text-muted-foreground">
-                  <span className="truncate">
-                    <T>
-                      <Var>{bot.name}</Var> 当前已暂停，暂停期间不会响应消息与定时任务。
-                    </T>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void setPaused({
-                        environmentId: primaryEnvironmentId,
-                        input: { id: bot.id, paused: false },
-                      })
-                    }
-                    className="inline-flex h-7.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-foreground px-3.5 text-xs font-medium text-background transition-opacity hover:opacity-90"
-                  >
-                    <PlayIcon className="size-3.5" />
-                    <T>恢复运行</T>
-                  </button>
-                </div>
+              <div className="shrink-0 px-5 pt-1.5 pb-4 sm:pt-2 sm:pb-5">
+                <ComposerSurface.Shell>
+                  <ComposerSurface.Host>
+                    <ComposerSurface.Main>
+                      <div className="flex items-center justify-between gap-3 px-4 py-3 text-xs text-muted-foreground">
+                        <span className="truncate">
+                          <T>
+                            <Var>{bot.name}</Var> 当前已暂停，暂停期间不会响应消息与定时任务。
+                          </T>
+                        </span>
+                        <Button
+                          size="xs"
+                          onClick={() =>
+                            void setPaused({
+                              environmentId: primaryEnvironmentId,
+                              input: { id: bot.id, paused: false },
+                            })
+                          }
+                        >
+                          <PlayIcon />
+                          <T>恢复运行</T>
+                        </Button>
+                      </div>
+                    </ComposerSurface.Main>
+                  </ComposerSurface.Host>
+                </ComposerSurface.Shell>
               </div>
             ) : (
-              <div className="shrink-0 px-5 pt-1.5 pb-4.5">
-                <div className="mx-auto w-full max-w-3xl">
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    multiple
-                    aria-label={gt("选择图片或文件附件")}
-                    className="hidden"
-                    onChange={(event) => {
-                      const files = Array.from(event.currentTarget.files ?? []);
-                      event.currentTarget.value = "";
-                      void handleAddFiles(files);
-                    }}
-                  />
-                  <div
-                    className={cn(
-                      "bot-composer-pill border border-input bg-card shadow-composer transition-all dark:shadow-composer-dark",
-                      isCapsuleExpanded ? "rounded-3xl px-2.5 py-2" : "rounded-full px-2 py-1.5",
-                    )}
-                  >
-                    {hasAttachments || preparingImages.length > 0 ? (
-                      <div className="mb-1.5">
-                        <BotComposerAttachmentStrip
-                          images={stagedImages}
-                          preparingImages={preparingImages}
-                          files={stagedFiles}
-                          environmentId={primaryEnvironmentId}
-                          resolvedTheme={resolvedTheme}
-                          disabled={bot.paused}
-                          onExpandImage={setExpandedPreview}
-                          onPreviewFile={setPreviewFile}
-                          onRemoveImage={handleRemoveStagedImage}
-                          onRemoveFile={handleRemoveStagedFile}
-                        />
-                      </div>
-                    ) : null}
-
-                    <div className="flex items-end gap-2">
-                      {otherBots.length > 0 ? (
-                        <Menu>
-                          <MenuTrigger
-                            render={
-                              <button
-                                type="button"
-                                disabled={bot.paused}
-                                aria-label={gt("添加附件或提及 Bot")}
-                                onPointerDown={(event) => event.preventDefault()}
-                                className="grid size-8.5 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45"
-                              />
-                            }
-                          >
-                            <PlusIcon className="size-4.5" />
-                          </MenuTrigger>
-                          <MenuPopup align="start" side="top" sideOffset={8}>
-                            <MenuItem onClick={() => fileInputRef.current?.click()}>
-                              <PaperclipIcon className="size-3.5" />
-                              <T>上传图片或文件</T>
-                            </MenuItem>
-                            <MenuItem
-                              onClick={() => {
-                                setComposerText((prev) => {
-                                  const needsSpace = prev.length > 0 && !/\s$/.test(prev);
-                                  return `${prev}${needsSpace ? " " : ""}@`;
-                                });
-                                window.setTimeout(() => promptEditorRef.current?.focus(), 0);
-                              }}
-                            >
-                              <AtSignIcon className="size-3.5" />
-                              <T>协同其他 Bot（@）</T>
-                            </MenuItem>
-                          </MenuPopup>
-                        </Menu>
-                      ) : (
-                        <SharedTooltipTrigger
-                          render={
-                            <button
-                              type="button"
-                              disabled={bot.paused}
-                              aria-label={gt("添加文件或图片")}
-                              onPointerDown={(event) => event.preventDefault()}
-                              onClick={() => fileInputRef.current?.click()}
-                              className="grid size-8.5 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45"
-                            />
-                          }
-                          label={<T>添加文件或图片</T>}
-                        >
-                          <PlusIcon className="size-4.5" />
-                        </SharedTooltipTrigger>
-                      )}
-
-                      <BotPromptEditor
-                        embedded
-                        capsule
-                        botId={bot.id}
-                        botName={bot.name}
-                        editorRef={promptEditorRef}
-                        bots={bots}
-                        value={composerText}
-                        onChange={setComposerText}
-                        onSend={() => void handleSend()}
-                        onPaste={handlePaste}
-                        disabled={bot.paused}
-                      />
-
-                      <SharedTooltipTrigger
-                        render={
-                          <button
-                            type="button"
-                            aria-label={isSessionBusy ? gt("执行中…") : gt("发送")}
-                            disabled={!canSend}
-                            onClick={() => void handleSend()}
-                            className={cn(
-                              "grid size-8.5 shrink-0 cursor-pointer place-items-center rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed",
-                              canSend
-                                ? "bg-foreground text-background hover:opacity-90 active:scale-95"
-                                : "bg-muted text-muted-foreground/60",
-                            )}
-                          />
-                        }
-                        label={isSessionBusy ? <T>执行中…</T> : <T>发送</T>}
+              <div className="shrink-0 px-5 pt-1.5 pb-4 sm:pt-2 sm:pb-5">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  aria-label={gt("选择图片或文件附件")}
+                  className="hidden"
+                  onChange={(event) => {
+                    const files = Array.from(event.currentTarget.files ?? []);
+                    event.currentTarget.value = "";
+                    void handleAddFiles(files);
+                  }}
+                />
+                <ComposerSurface.Shell>
+                  <ComposerSurface.Host>
+                    <ComposerSurface.Main>
+                      <div
+                        data-chat-composer-surface="true"
+                        className="rounded-2xl transition-[background-color] duration-200"
                       >
-                        {isSessionBusy ? <Spinner size="sm" /> : <ArrowUpIcon className="size-4" />}
-                      </SharedTooltipTrigger>
-                    </div>
-                  </div>
-                  {sendError ? (
-                    <p role="alert" className="mt-1.5 px-3 text-xs font-medium text-destructive">
-                      {sendError}
-                    </p>
-                  ) : null}
-                </div>
+                        <div
+                          data-chat-composer-body="true"
+                          className="relative px-4 pt-3.5 pb-2 sm:pt-4"
+                        >
+                          {hasAttachments || preparingImages.length > 0 ? (
+                            <BotComposerAttachmentStrip
+                              images={stagedImages}
+                              preparingImages={preparingImages}
+                              files={stagedFiles}
+                              environmentId={primaryEnvironmentId}
+                              resolvedTheme={resolvedTheme}
+                              disabled={bot.paused}
+                              onExpandImage={setExpandedPreview}
+                              onPreviewFile={setPreviewFile}
+                              onRemoveImage={handleRemoveStagedImage}
+                              onRemoveFile={handleRemoveStagedFile}
+                            />
+                          ) : null}
+
+                          <BotPromptEditor
+                            embedded
+                            botId={bot.id}
+                            botName={bot.name}
+                            editorRef={promptEditorRef}
+                            bots={bots}
+                            value={composerText}
+                            onChange={setComposerText}
+                            onSend={() => void handleSend()}
+                            onPaste={handlePaste}
+                            disabled={bot.paused}
+                          />
+                        </div>
+
+                        <div
+                          data-chat-composer-footer="true"
+                          className="flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2"
+                        >
+                          <div className="me-2">
+                            {otherBots.length > 0 ? (
+                              <Menu>
+                                <SharedTooltipTrigger
+                                  render={
+                                    <MenuTrigger
+                                      render={
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          size="icon-sm"
+                                          disabled={bot.paused}
+                                          aria-label={gt("添加附件或提及 Bot")}
+                                          onPointerDown={(event) => event.preventDefault()}
+                                        />
+                                      }
+                                    />
+                                  }
+                                  label={<T>添加附件或提及 Bot</T>}
+                                >
+                                  <PaperclipIcon className="translate-y-px" />
+                                </SharedTooltipTrigger>
+                                <MenuPopup align="start" side="top" sideOffset={8}>
+                                  <MenuItem onClick={() => fileInputRef.current?.click()}>
+                                    <PaperclipIcon />
+                                    <T>上传图片或文件</T>
+                                  </MenuItem>
+                                  <MenuItem
+                                    onClick={() => {
+                                      setComposerText((prev) => {
+                                        const needsSpace = prev.length > 0 && !/\s$/.test(prev);
+                                        return `${prev}${needsSpace ? " " : ""}@`;
+                                      });
+                                      window.setTimeout(() => promptEditorRef.current?.focus(), 0);
+                                    }}
+                                  >
+                                    <AtSignIcon />
+                                    <T>协同其他 Bot（@）</T>
+                                  </MenuItem>
+                                </MenuPopup>
+                              </Menu>
+                            ) : (
+                              <SharedTooltipTrigger
+                                render={
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    disabled={bot.paused}
+                                    aria-label={gt("添加文件或图片")}
+                                    onPointerDown={(event) => event.preventDefault()}
+                                    onClick={() => fileInputRef.current?.click()}
+                                  />
+                                }
+                                label={<T>添加文件或图片</T>}
+                              >
+                                <PaperclipIcon className="translate-y-px" />
+                              </SharedTooltipTrigger>
+                            )}
+                          </div>
+
+                          <div
+                            data-chat-composer-actions="right"
+                            className="flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2"
+                          >
+                            <div
+                              data-chat-composer-controls="footer"
+                              data-chat-composer-footer-controls="true"
+                              className="relative flex min-w-0 flex-1 items-center justify-end gap-1"
+                            >
+                              {pendingModelLabel ? (
+                                <span className="hidden h-6 items-center gap-1 rounded-full bg-info/15 px-2 text-2xs font-medium text-info md:inline-flex">
+                                  <ClockIcon className="size-3" />
+                                  <span>
+                                    <T>
+                                      下轮切换：<Var>{pendingModelLabel}</Var>
+                                    </T>
+                                  </span>
+                                </span>
+                              ) : null}
+
+                              {modelEntries.length > 0 ? (
+                                <ProviderModelPicker
+                                  environmentId={primaryEnvironmentId}
+                                  activeInstanceId={currentPrimaryRef.instanceId}
+                                  model={currentPrimaryRef.model}
+                                  lockedProvider={null}
+                                  instanceEntries={modelEntries}
+                                  modelOptionsByInstance={primaryModelOptions}
+                                  size="sm"
+                                  isComposerOwned
+                                  popupAlign="end"
+                                  instanceIndicatorBackground="var(--contrast-input)"
+                                  triggerClassName="group/model-trigger data-popup-open:bg-accent data-popup-open:text-foreground min-w-13"
+                                  triggerSuffix={primaryModelEffort.suffix}
+                                  triggerDetail={primaryModelEffort.detail}
+                                  effortColumn={<ComposerEffortColumn traits={botTraitsInput} />}
+                                  onInstanceModelChange={(instanceId, model) =>
+                                    void handleInlinePrimaryModelChange(instanceId, model)
+                                  }
+                                />
+                              ) : (
+                                <ComposerControl
+                                  type="button"
+                                  size="sm"
+                                  onClick={() => setDrawerOpen(true)}
+                                >
+                                  <span className="max-w-36 truncate">
+                                    {formatBotModelDisplay(bot.primaryModel)}
+                                  </span>
+                                  <ChevronDownIcon className="size-3.5 text-muted-foreground" />
+                                </ComposerControl>
+                              )}
+                            </div>
+
+                            <SharedTooltipTrigger
+                              render={
+                                <button
+                                  type="button"
+                                  aria-label={isSessionBusy ? gt("执行中…") : gt("发送")}
+                                  aria-busy={isSessionBusy || undefined}
+                                  disabled={!canSend}
+                                  onClick={() => void handleSend()}
+                                  className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-message-action text-message-action-foreground shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:shadow-message-action/24 enabled:inset-shadow-control-highlight hover:scale-105 hover:bg-message-action-hover active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none"
+                                />
+                              }
+                              label={isSessionBusy ? <T>执行中…</T> : <T>发送</T>}
+                            >
+                              {isSessionBusy ? (
+                                <Spinner size="sm" aria-hidden="true" />
+                              ) : (
+                                <svg
+                                  width="14"
+                                  height="14"
+                                  viewBox="0 0 14 14"
+                                  fill="none"
+                                  aria-hidden="true"
+                                >
+                                  <path
+                                    d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
+                                    stroke="currentColor"
+                                    strokeWidth="1.8"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                  />
+                                </svg>
+                              )}
+                            </SharedTooltipTrigger>
+                          </div>
+                        </div>
+                      </div>
+                    </ComposerSurface.Main>
+                  </ComposerSurface.Host>
+                </ComposerSurface.Shell>
+                {sendError ? (
+                  <p
+                    role="alert"
+                    className="mx-auto mt-1.5 w-full max-w-(--chat-content-max-width) px-3 text-xs font-medium text-destructive"
+                  >
+                    {sendError}
+                  </p>
+                ) : null}
               </div>
             )
           ) : sendError ? (

@@ -115,7 +115,7 @@ export function BotComposerAttachmentStrip({
   }
 
   return (
-    <div className="flex flex-col gap-2 px-3.5 pt-3">
+    <div className="mb-3 flex flex-col gap-2">
       {images.length > 0 || preparingImages.length > 0 ? (
         <div className="flex max-w-full flex-wrap gap-2">
           {[

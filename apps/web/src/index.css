@@ -2887,10 +2887,6 @@ code {
   animation: bot-bubble-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.bot-composer-pill:focus-within {
-  border-color: color-mix(in srgb, var(--bot-accent, var(--primary)) 55%, var(--input));
-}
-
 .bot-starter-chip:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--bot-accent, var(--primary)) 45%, var(--border));
 }

@@ -14,6 +14,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ChatAttachment, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "./chatAttachment.ts";
+import { ProviderOptionSelection } from "./model.ts";
 import { OrchestrationV2TurnItemJson } from "./orchestrationV2.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
@@ -247,6 +248,7 @@ export const BotRecord = Schema.Struct({
   avatar: Schema.optional(BotAvatarValue),
   soul: Schema.String,
   primaryModel: TrimmedNonEmptyString,
+  primaryModelOptions: Schema.optional(Schema.Array(ProviderOptionSelection)),
   fallbackModel: Schema.optional(TrimmedNonEmptyString),
   reflectionModel: Schema.optional(TrimmedNonEmptyString),
   autoEvolutionEnabled: Schema.optional(Schema.Boolean),
@@ -281,6 +283,7 @@ export const BotUpsertInput = Schema.Struct({
   avatar: Schema.optional(BotAvatarValue),
   soul: Schema.String,
   primaryModel: TrimmedNonEmptyString,
+  primaryModelOptions: Schema.optional(Schema.NullOr(Schema.Array(ProviderOptionSelection))),
   fallbackModel: Schema.optional(TrimmedNonEmptyString),
   reflectionModel: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   autoEvolutionEnabled: Schema.optional(Schema.Boolean),

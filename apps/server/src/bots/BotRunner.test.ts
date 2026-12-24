@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import {
   ChatAttachmentId,
   MessageId,
+  type ModelSelection,
   NodeId,
   ProjectId,
   ProviderDriverKind,
@@ -2056,4 +2057,157 @@ it.effect(
         yield* bots.remove({ id: created.bot.id });
       }).pipe(Effect.provide(appLayer));
     }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("forwards bot primaryModelOptions into provider modelSelection on direct turns", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-effort-run-" });
+    const instanceId = ProviderInstanceId.make("antigravity-effort");
+    const serverConfigLayer = ServerConfig.layerTest(baseDir, baseDir).pipe(
+      Layer.provide(NodeServices.layer),
+    );
+    const botServiceLayer = BotService.layer.pipe(
+      Layer.provideMerge(serverConfigLayer),
+      Layer.provideMerge(NodeCrypto.layer),
+      Layer.provideMerge(NodeServices.layer),
+    );
+    const settingsLayer = ServerSettings.ServerSettingsService.layerTest();
+    const projectionLayer = Layer.mock(ProjectionStoreV2)({
+      getThreadSnapshot: () => Effect.die("unused"),
+    });
+
+    const driver = ProviderDriverKind.make("antigravity");
+    const seenSelections: Array<ModelSelection> = [];
+    const mockAdapter = {
+      openSession: ({
+        threadId,
+        providerSessionId,
+        modelSelection,
+      }: ProviderAdapter.ProviderAdapterV2OpenSessionInput) =>
+        Effect.gen(function* () {
+          seenSelections.push(modelSelection);
+          const pubsub = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const now = yield* DateTime.now;
+          const providerThreadId = ProviderThreadId.make(`pth:${threadId}`);
+          const providerTurnId = ProviderTurnId.make(`pturn:${threadId}`);
+          return {
+            providerSessionId,
+            events: Stream.fromPubSub(pubsub),
+            subscribeEvents: Effect.gen(function* () {
+              const sub = yield* PubSub.subscribe(pubsub);
+              return { events: Stream.fromSubscription(sub), close: Effect.void };
+            }),
+            ensureThread: (input: { readonly modelSelection: ModelSelection }) => {
+              seenSelections.push(input.modelSelection);
+              return Effect.succeed({
+                id: providerThreadId,
+                driver,
+                providerInstanceId: instanceId,
+                providerSessionId,
+                appThreadId: threadId,
+                ownerNodeId: null,
+                nativeThreadRef: null,
+                nativeConversationHeadRef: null,
+                status: "active" as const,
+                firstRunOrdinal: 1,
+                lastRunOrdinal: 1,
+                handoffIds: [],
+                forkedFrom: null,
+                createdAt: now,
+                updatedAt: now,
+              });
+            },
+            resumeThread: () => Effect.die("unused"),
+            startTurn: (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+              Effect.gen(function* () {
+                seenSelections.push(turnInput.modelSelection);
+                yield* Effect.forkDetach(
+                  Effect.gen(function* () {
+                    yield* PubSub.publish(pubsub, {
+                      type: "message.updated",
+                      driver,
+                      message: {
+                        id: MessageId.make(`assistant:${turnInput.message.messageId}`),
+                        threadId,
+                        runId: turnInput.runId,
+                        nodeId: turnInput.rootNodeId,
+                        role: "assistant",
+                        createdBy: "agent",
+                        creationSource: "provider",
+                        text: "高思考深度答复",
+                        attachments: [],
+                        streaming: false,
+                        createdAt: now,
+                        updatedAt: now,
+                      },
+                    });
+                    yield* PubSub.publish(pubsub, {
+                      type: "turn.terminal",
+                      driver,
+                      providerThreadId,
+                      providerTurnId,
+                      runOrdinal: 1 as never,
+                      status: "completed",
+                      failure: null,
+                      threadDisposition: "reusable",
+                    });
+                  }),
+                );
+              }),
+            interruptTurn: () => Effect.void,
+            respondToRuntimeRequest: () => Effect.void,
+            readThreadSnapshot: () => Effect.die("unused"),
+            rollbackThread: () => Effect.die("unused"),
+            forkThread: () => Effect.die("unused"),
+          };
+        }),
+    } as unknown as ProviderAdapter.ProviderAdapterV2["Service"];
+
+    const mockInstance = {
+      instanceId,
+      driverKind: "antigravity",
+      enabled: true,
+      orchestrationAdapter: mockAdapter,
+    } as unknown as ProviderInstance;
+    const providerLayer = Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+      listInstances: Effect.succeed([mockInstance]),
+      getInstance: (id) => Effect.succeed(id === instanceId ? mockInstance : undefined),
+    });
+
+    const appLayer = BotRunner.layer.pipe(
+      Layer.provideMerge(BotToolRelay.layer.pipe(Layer.provide(botServiceLayer))),
+      Layer.provideMerge(botServiceLayer),
+      Layer.provideMerge(providerLayer),
+      Layer.provideMerge(Layer.mock(TextGenerators.TextGenerators)({})),
+      Layer.provideMerge(settingsLayer),
+      Layer.provideMerge(McpProviderSessions.layer),
+      Layer.provideMerge(projectionLayer),
+      Layer.provideMerge(NodeCrypto.layer),
+      Layer.provideMerge(NodeServices.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      yield* BotRunner;
+      const bots = yield* BotService;
+      const created = yield* bots.upsert({
+        name: "Alam",
+        soul: "深度分析助手",
+        primaryModel: `${instanceId}::gemini-4-hydrogen`,
+        primaryModelOptions: [{ id: "effort", value: "high" }],
+      });
+
+      const sent = yield* bots.sendMessage({
+        botId: created.bot.id,
+        text: "分析这个架构",
+      });
+      assert.strictEqual(sent.bot.messages.at(-1)?.text, "高思考深度答复");
+      assert.strictEqual(seenSelections.length, 3);
+      for (const selection of seenSelections) {
+        assert.deepStrictEqual(selection.options, [{ id: "effort", value: "high" }]);
+      }
+
+      yield* bots.remove({ id: created.bot.id });
+    }).pipe(Effect.provide(appLayer));
+  }).pipe(Effect.provide(NodeServices.layer)),
 );

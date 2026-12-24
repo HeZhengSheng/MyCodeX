@@ -4,15 +4,17 @@ import {
   EnvironmentId,
   IsoDateTime,
   ProviderDriverKind,
+  ProviderInstanceId,
   RunId,
   ThreadId,
   TurnItemId,
   type BotDispatchRequest,
   type BotRecord,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
@@ -27,6 +29,8 @@ const mockDirectory = vi.fn<
 >();
 
 const mockSendMessage = vi.fn();
+const mockUpsertBot = vi.fn(async () => ({ _tag: "Success" as const, value: {} }));
+const mockProviders = vi.fn<() => ReadonlyArray<ServerProvider>>(() => []);
 
 vi.mock("./botMentions", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./botMentions")>();
@@ -36,10 +40,21 @@ vi.mock("./botMentions", async (importOriginal) => {
   };
 });
 
+vi.mock("../../state/environments", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../state/environments")>();
+  return {
+    ...actual,
+    useEnvironmentProviders: () => new Map([[ENV_ID, mockProviders()]]),
+  };
+});
+
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (cmd: { label?: string }) => {
     if (cmd?.label === "environment-data:server:bot:send-message") {
       return mockSendMessage;
+    }
+    if (cmd?.label === "environment-data:server:bot:upsert") {
+      return mockUpsertBot;
     }
     return vi.fn(async () => ({ _tag: "Success" as const, value: {} }));
   },
@@ -101,6 +116,9 @@ function createProfileScope() {
     [Symbol.dispose]() {
       setUserProfile(null);
       mockSendMessage.mockReset();
+      mockUpsertBot.mockClear();
+      mockProviders.mockReset();
+      mockProviders.mockReturnValue([]);
     },
   };
 }
@@ -295,4 +313,107 @@ it("clears the composer immediately and keeps editing responsive while the Bot i
   await expect.poll(() => editor?.textContent ?? "").toContain("下一条草稿");
 
   sendDeferred.resolve({ _tag: "Success", value: {} });
+});
+
+it("uses the shared project composer surface with model selector in footer and removes top-right header controls", async () => {
+  using _scope = createProfileScope();
+  mockDirectory.mockReturnValue({
+    bots: [makeBot([])],
+    dispatches: [],
+  });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={SESSION_ID} />
+    </SidebarProvider>,
+  );
+
+  // Top-right inspector toggle button is removed from the header.
+  expect(screen.container.querySelector('button[aria-label="Bot 配置与详情"]')).toBeNull();
+
+  // Composer uses the shared ComposerSurface shell + footer with model control inside footer.
+  const composerShell = screen.container.querySelector('[data-slot="composer-shell"]');
+  expect(composerShell).not.toBeNull();
+  const composerFooter = composerShell?.querySelector('[data-chat-composer-footer="true"]');
+  expect(composerFooter).not.toBeNull();
+  expect(composerFooter?.textContent).toContain("gemini-4-hydrogen");
+});
+
+it("lets users pick reasoning effort in the Bot composer model picker and persists primaryModelOptions", async () => {
+  using _scope = createProfileScope();
+  const instanceId = ProviderInstanceId.make("antigravity");
+  const now = IsoDateTime.make("2026-12-24T09:00:00.000Z");
+  mockProviders.mockReturnValue([
+    {
+      instanceId,
+      driver: ProviderDriverKind.make("antigravity"),
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: now,
+      slashCommands: [],
+      skills: [],
+      models: [
+        {
+          slug: "gemini-4-hydrogen",
+          name: "Hydrogen",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "effort",
+                label: "Effort",
+                type: "select",
+                options: [
+                  { id: "low", label: "Low" },
+                  { id: "medium", label: "Medium", isDefault: true },
+                  { id: "high", label: "High" },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    },
+  ]);
+
+  mockDirectory.mockReturnValue({
+    bots: [
+      {
+        ...makeBot([]),
+        primaryModel: `${instanceId}::gemini-4-hydrogen`,
+      },
+    ],
+    dispatches: [],
+  });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={SESSION_ID} />
+    </SidebarProvider>,
+  );
+
+  const modelTrigger = screen.container.querySelector(
+    '[data-chat-composer-footer="true"] button',
+  ) as HTMLButtonElement | null;
+  expect(modelTrigger).not.toBeNull();
+  const pickerButton = screen.getByRole("button", { name: /Hydrogen/ });
+  await userEvent.click(pickerButton);
+
+  const highOption = page.getByRole("radio", { name: "High" });
+  await expect.element(highOption).toBeVisible();
+  await userEvent.click(highOption);
+
+  expect(mockUpsertBot).toHaveBeenCalledWith(
+    expect.objectContaining({
+      environmentId: ENV_ID,
+      input: expect.objectContaining({
+        id: BOT_ID,
+        primaryModel: `${instanceId}::gemini-4-hydrogen`,
+        primaryModelOptions: [{ id: "effort", value: "high" }],
+      }),
+    }),
+  );
 });

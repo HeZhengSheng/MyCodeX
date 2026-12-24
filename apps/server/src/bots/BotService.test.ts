@@ -589,3 +589,70 @@ it.effect(
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect(
+  "persists primaryModelOptions, preserves them on unrelated edits, and clears them when primaryModel changes",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({
+        prefix: "mxcode-bot-model-options-test-",
+      });
+      const layer = BotService.layer.pipe(
+        Layer.provide(
+          ServerConfig.layerTest(baseDir, baseDir).pipe(Layer.provide(NodeServices.layer)),
+        ),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(NodeServices.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* BotService;
+        const created = yield* service.upsert({
+          name: "Alam",
+          soul: "产品经理",
+          primaryModel: "antigravity::gemini-4-hydrogen",
+          primaryModelOptions: [{ id: "effort", value: "high" }],
+        });
+        assert.deepStrictEqual(created.bot.primaryModelOptions, [{ id: "effort", value: "high" }]);
+
+        // Updating unrelated fields without passing primaryModelOptions preserves the saved effort.
+        const renamed = yield* service.upsert({
+          id: created.bot.id,
+          name: "Alam Pro",
+          soul: "资深产品经理",
+          primaryModel: "antigravity::gemini-4-hydrogen",
+        });
+        assert.deepStrictEqual(renamed.bot.primaryModelOptions, [{ id: "effort", value: "high" }]);
+
+        // Switching primaryModel clears stale options from the previous model.
+        const switched = yield* service.upsert({
+          id: created.bot.id,
+          name: "Alam Pro",
+          soul: "资深产品经理",
+          primaryModel: "codex::gpt-5",
+        });
+        assert.isUndefined(switched.bot.primaryModelOptions);
+
+        // Explicitly setting then clearing with null works as expected.
+        const withCodexEffort = yield* service.upsert({
+          id: created.bot.id,
+          name: "Alam Pro",
+          soul: "资深产品经理",
+          primaryModel: "codex::gpt-5",
+          primaryModelOptions: [{ id: "reasoningEffort", value: "xhigh" }],
+        });
+        assert.deepStrictEqual(withCodexEffort.bot.primaryModelOptions, [
+          { id: "reasoningEffort", value: "xhigh" },
+        ]);
+        const cleared = yield* service.upsert({
+          id: created.bot.id,
+          name: "Alam Pro",
+          soul: "资深产品经理",
+          primaryModel: "codex::gpt-5",
+          primaryModelOptions: null,
+        });
+        assert.isUndefined(cleared.bot.primaryModelOptions);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);

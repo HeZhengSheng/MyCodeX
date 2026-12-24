@@ -12,6 +12,7 @@ import {
   type OrchestrationV2ProviderThread,
   ProjectId,
   ProviderInstanceId,
+  type ProviderOptionSelection,
   ProviderSessionId,
   type ResolvedMcpServer,
   RunAttemptId,
@@ -647,6 +648,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
 
       type CandidateInput = BotTurnExecutionInput & {
         readonly candidate: ResolvedModelCandidate;
+        readonly modelOptions?: ReadonlyArray<ProviderOptionSelection>;
         readonly fullPrompt: string;
         readonly resumePrompt?: string;
         readonly wsCtx: BotWorkspaceContext;
@@ -776,6 +778,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
         const modelSelection: ModelSelection = {
           instanceId: instance.instanceId,
           model: input.candidate.model,
+          ...(input.modelOptions?.length ? { options: input.modelOptions } : {}),
         };
 
         const closeSessionScope = Effect.all(
@@ -1237,6 +1240,9 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
               runCandidate({
                 ...input,
                 candidate: selection,
+                ...(selection === primary && bot.primaryModelOptions?.length
+                  ? { modelOptions: bot.primaryModelOptions }
+                  : {}),
                 fullPrompt: withMemoryInstruction(dispatchPrompt),
                 allowLongTurn: true,
                 wsCtx,
@@ -1315,6 +1321,9 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
               ...input,
               ...(activeSession ? { sessionId: activeSession.id, session: activeSession } : {}),
               candidate,
+              ...(candidate === primary && bot.primaryModelOptions?.length
+                ? { modelOptions: bot.primaryModelOptions }
+                : {}),
               fullPrompt: withMemoryInstruction(fullPrompt),
               resumePrompt: withMemoryInstruction(resumePrompt),
               allowLongTurn: canCollaborate,

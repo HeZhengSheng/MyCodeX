@@ -769,10 +769,19 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         const orderedSessions = sortSessionsByRecent(initialSessions);
         const {
           fallbackModel: _previousFallback,
+          primaryModelOptions: previousPrimaryModelOptions,
           reflectionModel: previousReflectionModel,
           roleTitle: previousRoleTitle,
           ...preserved
         } = existing ?? {};
+        const primaryModelOptions =
+          input.primaryModelOptions !== undefined
+            ? input.primaryModelOptions && input.primaryModelOptions.length > 0
+              ? input.primaryModelOptions
+              : undefined
+            : existing && input.primaryModel === existing.primaryModel
+              ? previousPrimaryModelOptions
+              : undefined;
         const reflectionModel =
           input.reflectionModel === undefined ? previousReflectionModel : input.reflectionModel;
         const roleTitle = input.roleTitle === undefined ? previousRoleTitle : input.roleTitle;
@@ -790,6 +799,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           ...(avatar === undefined ? {} : { avatar }),
           soul: input.soul,
           primaryModel: input.primaryModel,
+          ...(primaryModelOptions ? { primaryModelOptions } : {}),
           ...(input.fallbackModel !== undefined ? { fallbackModel: input.fallbackModel } : {}),
           paused: existing?.paused ?? false,
           workspaceDir,
@@ -840,14 +850,20 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         const updatedAt = yield* nowIso();
         const saved = new Map<BotRecord["id"], StoredBotRecord>();
         for (const bot of targets) {
-          const { fallbackModel, reflectionModel, ...rest } = bot;
+          const { fallbackModel, primaryModelOptions, reflectionModel, ...rest } = bot;
           const fallback = input.fallbackModel === undefined ? fallbackModel : input.fallbackModel;
           const reflection =
             input.reflectionModel === undefined ? reflectionModel : input.reflectionModel;
+          const nextPrimaryModel = input.primaryModel ?? bot.primaryModel;
+          const nextPrimaryModelOptions =
+            nextPrimaryModel === bot.primaryModel ? primaryModelOptions : undefined;
           const updated = {
             ...rest,
             updatedAt,
-            primaryModel: input.primaryModel ?? bot.primaryModel,
+            primaryModel: nextPrimaryModel,
+            ...(nextPrimaryModelOptions?.length
+              ? { primaryModelOptions: nextPrimaryModelOptions }
+              : {}),
             ...(fallback ? { fallbackModel: fallback } : {}),
             ...(reflection ? { reflectionModel: reflection } : {}),
           };

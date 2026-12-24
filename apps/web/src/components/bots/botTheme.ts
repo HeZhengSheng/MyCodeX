@@ -1,4 +1,4 @@
-import type { BotRecord, BotUpsertInput } from "@t3tools/contracts";
+import type { BotRecord, BotUpsertInput, ProviderOptionSelection } from "@t3tools/contracts";
 import { msg } from "gt-react";
 import type { CSSProperties } from "react";
 
@@ -51,12 +51,20 @@ export function buildBotUpsertInput(
     readonly avatar: string;
     readonly soul: string;
     readonly primaryModel: string;
+    readonly primaryModelOptions: ReadonlyArray<ProviderOptionSelection> | null;
     readonly fallbackModel: string | null;
     readonly reflectionModel: string | null;
     readonly autoEvolutionEnabled: boolean;
   }>,
 ): BotUpsertInput {
   const nextRoleTitle = patch.roleTitle === undefined ? bot.roleTitle : patch.roleTitle;
+  const nextPrimaryModel = patch.primaryModel ?? bot.primaryModel;
+  const nextPrimaryModelOptions =
+    patch.primaryModelOptions !== undefined
+      ? patch.primaryModelOptions
+      : nextPrimaryModel !== bot.primaryModel
+        ? null
+        : bot.primaryModelOptions;
   const nextFallbackModel =
     patch.fallbackModel === undefined ? bot.fallbackModel : patch.fallbackModel;
   const nextReflectionModel =
@@ -70,7 +78,10 @@ export function buildBotUpsertInput(
     avatarColor: patch.avatarColor ?? bot.avatarColor,
     ...(nextAvatar !== undefined ? { avatar: nextAvatar } : {}),
     soul: patch.soul ?? bot.soul,
-    primaryModel: patch.primaryModel ?? bot.primaryModel,
+    primaryModel: nextPrimaryModel,
+    ...(nextPrimaryModelOptions !== undefined
+      ? { primaryModelOptions: nextPrimaryModelOptions }
+      : {}),
     ...(nextFallbackModel ? { fallbackModel: nextFallbackModel } : {}),
     ...(nextReflectionModel !== undefined ? { reflectionModel: nextReflectionModel } : {}),
     autoEvolutionEnabled: patch.autoEvolutionEnabled ?? bot.autoEvolutionEnabled ?? true,
