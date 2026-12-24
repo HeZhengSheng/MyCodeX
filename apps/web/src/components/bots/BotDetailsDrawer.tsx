@@ -13,33 +13,37 @@ import {
   type ProviderInstanceId,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
+import * as Schema from "effect/Schema";
+import { T, useGT, useMessages } from "gt-react";
 import {
-  ArrowLeftIcon,
   ArrowUpRightIcon,
   BookOpenIcon,
   BrainIcon,
   CheckIcon,
+  ChevronLeftIcon,
   ChevronRightIcon,
+  ClockIcon,
   CopyIcon,
   CpuIcon,
   FileTextIcon,
   FolderOpenIcon,
+  HistoryIcon,
   MessagesSquareIcon,
-  PaletteIcon,
+  PauseIcon,
+  PencilIcon,
+  PlayIcon,
   PlusIcon,
   Settings2Icon,
   Trash2Icon,
-  TrendingUpIcon,
   UploadIcon,
-  WorkflowIcon,
   XIcon,
 } from "lucide-react";
 import { type ChangeEvent, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
-import { useMessages } from "gt-react";
 import { namedClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { usePanelAnimationSettings } from "../../panelAnimations";
@@ -79,37 +83,42 @@ const MAX_RECENT_DISPATCHES = 5;
 function DrilldownRow({
   icon,
   title,
-  subtitle,
-  badge,
+  value,
   onClick,
+  danger = false,
 }: {
   readonly icon: React.ReactNode;
   readonly title: React.ReactNode;
-  readonly subtitle?: React.ReactNode;
-  readonly badge?: React.ReactNode;
+  readonly value?: React.ReactNode;
   readonly onClick: () => void;
+  readonly danger?: boolean;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="flex w-full cursor-pointer items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      className={cn(
+        "flex w-full cursor-pointer items-center justify-between gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        danger && "text-destructive hover:bg-destructive/10",
+      )}
     >
-      <span className="grid size-7 shrink-0 place-items-center rounded-lg bg-muted/80 text-muted-foreground">
-        {icon}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-xs font-medium text-foreground">{title}</span>
-        {subtitle ? (
-          <span className="block truncate text-2xs text-muted-foreground">{subtitle}</span>
-        ) : null}
-      </span>
-      {badge !== undefined ? (
-        <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-2xs font-medium text-muted-foreground tabular-nums">
-          {badge}
+      <span className="flex min-w-0 items-center gap-2.5">
+        <span
+          className={cn(
+            "grid size-6.5 shrink-0 place-items-center rounded-md border border-border/50 bg-background text-foreground/80",
+            danger && "border-destructive/20 text-destructive",
+          )}
+        >
+          {icon}
         </span>
-      ) : null}
-      <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/75" />
+        <span className="truncate text-xs font-medium">{title}</span>
+      </span>
+      <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+        {value !== undefined ? (
+          <span className="max-w-32 truncate tabular-nums">{value}</span>
+        ) : null}
+        {!danger ? <ChevronRightIcon className="size-3.5 text-muted-foreground/75" /> : null}
+      </span>
     </button>
   );
 }
@@ -202,162 +211,172 @@ function BotModelsInspectorSubpage({
 
   return (
     <div className="space-y-4">
-      <section className="space-y-3 rounded-xl border border-border/70 bg-muted/25 p-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div className="text-xs font-medium text-foreground">
-              <T>主执行模型</T>
-            </div>
-            <div className="text-2xs text-muted-foreground">
-              <T>切换后立即保存并在下一轮对话生效</T>
-            </div>
-          </div>
-          {pickModel(
-            primaryRef.instanceId,
-            primaryRef.model,
-            primaryModelOptions,
-            (instanceId, model) =>
-              void onSavePatch({ primaryModel: encodeModelRef(instanceId, model) }),
-            primaryRef.model,
-            () => {},
-            gt("输入模型名"),
-          )}
+      <div className="space-y-1.5">
+        <div className="px-1.5 text-2xs font-semibold text-muted-foreground">
+          <T>主模型与撞限额兜底模型</T>
         </div>
-
-        <div className="space-y-2 border-t border-border/60 pt-3">
-          <div className="flex items-center justify-between gap-2">
+        <div className="divide-y divide-border/50 rounded-2xl border border-border/70 bg-card">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
             <div>
               <div className="text-xs font-medium text-foreground">
-                <T>撞限额兜底模型</T>
+                <T>主执行模型</T>
               </div>
               <div className="text-2xs text-muted-foreground">
-                <T>主模型超额或不可用时自动切换</T>
+                <T>切换后立即保存</T>
               </div>
             </div>
-            <Switch
-              checked={Boolean(bot.fallbackModel)}
-              disabled={saving}
-              aria-label={gt("启用撞限额备用模型")}
-              onCheckedChange={(checked) => {
-                if (checked) {
-                  const target = fallbackRef.model
-                    ? encodeModelRef(fallbackRef.instanceId, fallbackRef.model)
-                    : bot.primaryModel;
-                  void onSavePatch({ fallbackModel: target });
-                } else {
-                  void onSavePatch({ fallbackModel: null });
-                }
-              }}
-            />
+            {pickModel(
+              primaryRef.instanceId,
+              primaryRef.model,
+              primaryModelOptions,
+              (instanceId, model) =>
+                void onSavePatch({ primaryModel: encodeModelRef(instanceId, model) }),
+              primaryRef.model,
+              () => {},
+              gt("输入模型名"),
+            )}
           </div>
-          {bot.fallbackModel ? (
-            <div className="flex justify-end">
-              {pickModel(
-                fallbackRef.instanceId,
-                fallbackRef.model,
-                fallbackModelOptions,
-                (instanceId, model) =>
-                  void onSavePatch({ fallbackModel: encodeModelRef(instanceId, model) }),
-                fallbackDraft,
-                setFallbackDraft,
-                gt("备用模型名"),
-              )}
-            </div>
-          ) : null}
-        </div>
-      </section>
 
-      <section className="space-y-3 rounded-xl border border-border/70 bg-muted/25 p-3.5">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <div className="text-xs font-medium text-foreground">
-              <T>自动成长与反思</T>
-            </div>
-            <div className="text-2xs text-muted-foreground">
-              <T>对话后自动沉淀长期记忆与工作准则</T>
-            </div>
-          </div>
-          <Switch
-            checked={bot.autoEvolutionEnabled !== false}
-            disabled={saving}
-            aria-label={gt("Automatic growth")}
-            onCheckedChange={(checked) => void onSavePatch({ autoEvolutionEnabled: checked })}
-          />
-        </div>
-
-        <div className="space-y-2 border-t border-border/60 pt-3">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <div className="text-xs font-medium text-foreground">
-                <T>独立反思模型</T>
+          <div className="space-y-2 px-3 py-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-medium text-foreground">
+                  <T>兜底模型</T>
+                </div>
+                <div className="text-2xs text-muted-foreground">
+                  <T>主模型不可用或限流时自动切换</T>
+                </div>
               </div>
-              <div className="text-2xs text-muted-foreground">
-                <T>关闭时依次复用兜底模型与主模型</T>
-              </div>
-            </div>
-            <Switch
-              checked={Boolean(bot.reflectionModel)}
-              disabled={saving}
-              aria-label={gt("Choose a reflection model")}
-              onCheckedChange={(checked) => {
-                if (checked) {
-                  const target = reflectionRef.model
-                    ? encodeModelRef(reflectionRef.instanceId, reflectionRef.model)
-                    : bot.primaryModel;
-                  void onSavePatch({ reflectionModel: target });
-                } else {
-                  void onSavePatch({ reflectionModel: null });
-                }
-              }}
-            />
-          </div>
-          {bot.reflectionModel ? (
-            <div className="flex justify-end">
-              {pickModel(
-                reflectionRef.instanceId,
-                reflectionRef.model,
-                reflectionModelOptions,
-                (instanceId, model) =>
-                  void onSavePatch({ reflectionModel: encodeModelRef(instanceId, model) }),
-                reflectionDraft,
-                setReflectionDraft,
-                gt("反思模型名"),
-              )}
-            </div>
-          ) : null}
-        </div>
-
-        <div className="space-y-1.5 border-t border-border/60 pt-3">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-foreground">
-              <T>已沉淀工作准则</T>
-            </span>
-            {bot.evolvedSoul && canClearEvolvedSoul && onClearEvolvedSoul ? (
-              <Button
-                size="xs"
-                variant="ghost"
-                disabled={clearingEvolvedSoul}
-                onClick={async () => {
-                  setClearingEvolvedSoul(true);
-                  await onClearEvolvedSoul();
-                  setClearingEvolvedSoul(false);
+              <Switch
+                checked={Boolean(bot.fallbackModel)}
+                disabled={saving}
+                aria-label={gt("启用撞限额备用模型")}
+                onCheckedChange={(checked) => {
+                  if (checked) {
+                    const target = fallbackRef.model
+                      ? encodeModelRef(fallbackRef.instanceId, fallbackRef.model)
+                      : bot.primaryModel;
+                    void onSavePatch({ fallbackModel: target });
+                  } else {
+                    void onSavePatch({ fallbackModel: null });
+                  }
                 }}
-              >
-                <T>清空准则</T>
-              </Button>
+              />
+            </div>
+            {bot.fallbackModel ? (
+              <div className="flex justify-end">
+                {pickModel(
+                  fallbackRef.instanceId,
+                  fallbackRef.model,
+                  fallbackModelOptions,
+                  (instanceId, model) =>
+                    void onSavePatch({ fallbackModel: encodeModelRef(instanceId, model) }),
+                  fallbackDraft,
+                  setFallbackDraft,
+                  gt("备用模型名"),
+                )}
+              </div>
             ) : null}
           </div>
-          {bot.evolvedSoul ? (
-            <p className="rounded-lg bg-background/70 px-2.5 py-2 text-xs leading-relaxed whitespace-pre-wrap text-foreground/90">
-              {bot.evolvedSoul}
-            </p>
-          ) : (
-            <p className="text-2xs text-muted-foreground">
-              <T>暂未沉淀出工作准则</T>
-            </p>
-          )}
         </div>
-      </section>
+      </div>
+
+      <div className="space-y-1.5">
+        <div className="px-1.5 text-2xs font-semibold text-muted-foreground">
+          <T>反思与成长模型</T>
+        </div>
+        <div className="divide-y divide-border/50 rounded-2xl border border-border/70 bg-card">
+          <div className="flex items-center justify-between gap-2 px-3 py-2.5">
+            <div>
+              <div className="text-xs font-medium text-foreground">
+                <T>自动成长与反思</T>
+              </div>
+              <div className="text-2xs text-muted-foreground">
+                <T>对话后自动沉淀记忆与工作准则</T>
+              </div>
+            </div>
+            <Switch
+              checked={bot.autoEvolutionEnabled !== false}
+              disabled={saving}
+              aria-label={gt("Automatic growth")}
+              onCheckedChange={(checked) => void onSavePatch({ autoEvolutionEnabled: checked })}
+            />
+          </div>
+
+          <div className="space-y-2 px-3 py-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-medium text-foreground">
+                  <T>独立反思模型</T>
+                </div>
+                <div className="text-2xs text-muted-foreground">
+                  <T>关闭时依次复用兜底模型与主模型</T>
+                </div>
+              </div>
+              <Switch
+                checked={Boolean(bot.reflectionModel)}
+                disabled={saving}
+                aria-label={gt("Choose a reflection model")}
+                onCheckedChange={(checked) => {
+                  if (checked) {
+                    const target = reflectionRef.model
+                      ? encodeModelRef(reflectionRef.instanceId, reflectionRef.model)
+                      : bot.primaryModel;
+                    void onSavePatch({ reflectionModel: target });
+                  } else {
+                    void onSavePatch({ reflectionModel: null });
+                  }
+                }}
+              />
+            </div>
+            {bot.reflectionModel ? (
+              <div className="flex justify-end">
+                {pickModel(
+                  reflectionRef.instanceId,
+                  reflectionRef.model,
+                  reflectionModelOptions,
+                  (instanceId, model) =>
+                    void onSavePatch({ reflectionModel: encodeModelRef(instanceId, model) }),
+                  reflectionDraft,
+                  setReflectionDraft,
+                  gt("反思模型名"),
+                )}
+              </div>
+            ) : null}
+          </div>
+
+          <div className="space-y-1.5 px-3 py-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-foreground">
+                <T>已学习的工作准则</T>
+              </span>
+              {bot.evolvedSoul && canClearEvolvedSoul && onClearEvolvedSoul ? (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={clearingEvolvedSoul}
+                  onClick={async () => {
+                    setClearingEvolvedSoul(true);
+                    await onClearEvolvedSoul();
+                    setClearingEvolvedSoul(false);
+                  }}
+                >
+                  <T>清空准则</T>
+                </Button>
+              ) : null}
+            </div>
+            {bot.evolvedSoul ? (
+              <p className="rounded-lg bg-muted/50 px-2.5 py-2 text-xs leading-relaxed whitespace-pre-wrap text-foreground/90">
+                {bot.evolvedSoul}
+              </p>
+            ) : (
+              <p className="text-2xs text-muted-foreground">
+                <T>尚未沉淀自动学习规范</T>
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -369,6 +388,7 @@ export function BotDetailsDrawer({
   bots,
   dispatches,
   environmentId,
+  docked = false,
   onAddKnowledge,
   onUndoMemory,
   onSaveMemory,
@@ -388,6 +408,7 @@ export function BotDetailsDrawer({
   readonly bots?: readonly BotRecord[];
   readonly dispatches: readonly BotDispatchRequest[];
   readonly environmentId?: EnvironmentId | undefined;
+  readonly docked?: boolean;
   readonly onAddKnowledge: (fileName: string, content: string) => Promise<boolean>;
   readonly onUndoMemory: (memoryId: BotMemoryId) => Promise<void>;
   readonly onSaveMemory?:
@@ -405,9 +426,19 @@ export function BotDetailsDrawer({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const isMobile = useMediaQuery("(max-width: 760px)");
   const { durationMs: configuredDurationMs } = usePanelAnimationSettings();
   const effectiveDurationMs = animationDurationMs ?? configuredDurationMs;
   const upsertBot = useAtomCommand(serverEnvironment.upsertBot);
+
+  const [dockedWidth, setDockedWidth] = useLocalStorage(
+    "bot-inspector-docked-width",
+    356,
+    Schema.Number,
+  );
+  const clampedWidth = Math.min(520, Math.max(300, dockedWidth));
+  const [draggingResizer, setDraggingResizer] = useState(false);
+  const dragStartRef = useRef<{ x: number; width: number } | null>(null);
 
   const knowledgeFileInputRef = useRef<HTMLInputElement>(null);
   const avatarFileInputRef = useRef<HTMLInputElement>(null);
@@ -622,8 +653,8 @@ export function BotDetailsDrawer({
   };
 
   const pageTitles: Record<InspectorPage, string> = {
-    home: gt("配置与详情"),
-    models: gt("模型与容灾反思"),
+    home: gt("Bot 配置"),
+    models: gt("备选与反思模型"),
     knowledge: gt("知识库"),
     memory: gt("长期记忆"),
     growth: gt("成长历史"),
@@ -631,727 +662,738 @@ export function BotDetailsDrawer({
   };
 
   const accentColor = resolveBotAccentColor(bot.avatarColor);
+  const enabledTriggers = bot.triggers.filter((t) => t.enabled).length;
 
-  return (
-    <RightPanelSheet
-      animationDurationMs={effectiveDurationMs}
-      open={open}
-      onClose={onClose}
-      resizable
-      storageKey="bot-inspector-width"
-      defaultWidth={420}
-      minWidth={340}
-      maxWidth={640}
-    >
-      <div className="flex h-full min-h-0 flex-col bg-card text-foreground">
-        <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-4">
-          {activePage === "home" ? (
-            <h2 className="flex min-w-0 items-center gap-2 text-xs font-semibold text-foreground">
-              <BotAvatar {...bot} size="compact" />
-              <span className="truncate">{bot.name}</span>
-              <span className="shrink-0 font-normal text-muted-foreground">
-                · {pageTitles.home}
-              </span>
-            </h2>
-          ) : (
-            <div className="flex min-w-0 items-center gap-1.5">
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={gt("返回概览")}
-                onClick={() => setActivePage("home")}
-              >
-                <ArrowLeftIcon className="size-3.5" />
-              </Button>
-              <h2 className="truncate text-xs font-semibold text-foreground">
-                {pageTitles[activePage]}
-              </h2>
-            </div>
-          )}
-
-          <div className="flex shrink-0 items-center gap-2">
-            {saveState === "saving" ? (
-              <span className="text-2xs text-muted-foreground">{gt("保存中…")}</span>
-            ) : saveState === "saved" ? (
-              <span className="inline-flex items-center gap-0.5 text-2xs text-success">
-                <CheckIcon className="size-3" />
-                {gt("已自动保存")}
-              </span>
-            ) : saveState === "error" ? (
-              <span className="text-2xs text-destructive">{gt("保存失败")}</span>
-            ) : null}
-            <Button size="icon-xs" variant="ghost" onClick={onClose} aria-label={gt("关闭详情")}>
-              <XIcon className="size-3.5" />
-            </Button>
-          </div>
+  const inspectorBody = (
+    <div className="flex h-full min-h-0 flex-col bg-sidebar text-foreground">
+      {/* Prototype 50px Inspector Header */}
+      <div className="flex h-12.5 shrink-0 items-center justify-between gap-2 border-b border-border/70 px-3.5">
+        <div className="flex min-w-0 items-center gap-1.5">
+          {activePage !== "home" ? (
+            <button
+              type="button"
+              aria-label={gt("返回概览")}
+              onClick={() => setActivePage("home")}
+              className="grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <ChevronLeftIcon className="size-4" />
+            </button>
+          ) : null}
+          <h2 className="truncate text-sm font-semibold text-foreground">
+            {pageTitles[activePage]}
+          </h2>
+          {saveState === "saving" ? (
+            <span className="text-2xs text-muted-foreground">{gt("保存中…")}</span>
+          ) : saveState === "saved" ? (
+            <span className="inline-flex items-center gap-1 text-2xs text-success">
+              <CheckIcon className="size-3" />
+              {gt("已自动保存")}
+            </span>
+          ) : saveState === "error" ? (
+            <span className="text-2xs text-destructive">{gt("保存失败")}</span>
+          ) : null}
         </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label={gt("关闭详情")}
+          className="grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          <XIcon className="size-4" />
+        </button>
+      </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 text-xs">
-          {activePage === "home" ? (
-            <div className="space-y-4">
-              {/* Identity Hero + Avatar & Theme Color Popover */}
-              <section className="space-y-3 rounded-2xl border border-border/70 bg-muted/25 p-3.5">
-                <div className="flex items-start gap-3">
-                  <input
-                    ref={avatarFileInputRef}
-                    type="file"
-                    accept={BOT_AVATAR_ACCEPT}
-                    aria-label={gt("选择头像图片")}
-                    className="hidden"
-                    onChange={handleAvatarFileChange}
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-3.5 pt-4 pb-6 text-xs">
+        {activePage === "home" ? (
+          <>
+            {/* Prototype Centered Avatar Hero + Pencil Badge */}
+            <div className="flex flex-col items-center gap-2 py-1">
+              <input
+                ref={avatarFileInputRef}
+                type="file"
+                accept={BOT_AVATAR_ACCEPT}
+                aria-label={gt("选择头像图片")}
+                className="hidden"
+                onChange={handleAvatarFileChange}
+              />
+              <Popover open={avatarMenuOpen} onOpenChange={setAvatarMenuOpen}>
+                <PopoverTrigger
+                  render={
+                    <button
+                      type="button"
+                      disabled={!canEditBot}
+                      aria-label={gt("更换头像与主题色")}
+                      className="relative cursor-pointer rounded-3xl p-0.5 transition-opacity hover:opacity-92 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default"
+                    />
+                  }
+                >
+                  <BotAvatar
+                    name={nameDraft || bot.name}
+                    avatar={bot.avatar}
+                    avatarColor={bot.avatarColor}
+                    size="xl"
                   />
-                  <Popover open={avatarMenuOpen} onOpenChange={setAvatarMenuOpen}>
-                    <PopoverTrigger
-                      render={
+                  {canEditBot ? (
+                    <span
+                      aria-hidden
+                      className="absolute -right-1 -bottom-1 grid size-6 place-items-center rounded-full border border-border bg-popover text-foreground shadow-sm"
+                    >
+                      <PencilIcon className="size-3" />
+                    </span>
+                  ) : null}
+                </PopoverTrigger>
+                <PopoverPopup align="center" className="w-76">
+                  <div className="space-y-2.5 p-1">
+                    <div>
+                      <div className="mb-1.5 px-1 text-2xs font-semibold text-muted-foreground">
+                        <T>选择 Mascot 或首字母</T>
+                      </div>
+                      <div className="grid grid-cols-6 gap-1.5">
                         <button
                           type="button"
-                          disabled={!canEditBot}
-                          aria-label={gt("更换头像与主题色")}
-                          className="group/av relative shrink-0 cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default"
-                        />
-                      }
-                    >
-                      <BotAvatar
-                        name={nameDraft || bot.name}
-                        avatar={bot.avatar}
-                        avatarColor={bot.avatarColor}
-                        size="lg"
-                        accentRing
-                      />
-                      {canEditBot ? (
-                        <span
-                          aria-hidden
-                          className="absolute -right-1 -bottom-1 grid size-5 place-items-center rounded-full border border-border bg-card text-foreground shadow-xs transition-transform group-hover/av:scale-105"
+                          aria-label={gt("Name initial")}
+                          aria-pressed={(bot.avatar ?? "initials") === "initials"}
+                          onClick={() => void persistBotPatch({ avatar: "initials" })}
+                          className={cn(
+                            "grid size-9.5 place-items-center rounded-xl border-2 transition-colors",
+                            (bot.avatar ?? "initials") === "initials"
+                              ? "border-primary"
+                              : "border-transparent hover:border-border",
+                          )}
                         >
-                          <PaletteIcon className="size-3" />
-                        </span>
-                      ) : null}
-                    </PopoverTrigger>
-                    <PopoverPopup align="start" className="w-80">
-                      <div className="space-y-3 p-1">
-                        <div>
-                          <div className="mb-2 text-2xs font-semibold text-muted-foreground">
-                            <T>主题色板（同步头像与消息气泡）</T>
-                          </div>
-                          <div className="flex flex-wrap gap-2">
-                            {BOT_ACCENT_PALETTE.map((option) => {
-                              const selected = accentColor.toLowerCase() === option.color;
-                              const labelText = m(option.label);
-                              return (
-                                <button
-                                  key={option.id}
-                                  type="button"
-                                  aria-label={labelText}
-                                  aria-pressed={selected}
-                                  onClick={() =>
-                                    void persistBotPatch({ avatarColor: option.color })
-                                  }
-                                  style={{ backgroundColor: option.color }}
-                                  className={cn(
-                                    "grid size-6 cursor-pointer place-items-center rounded-full text-white transition-transform hover:scale-110",
-                                    selected && "ring-2 ring-inset ring-foreground",
-                                  )}
-                                >
-                                  {selected ? (
-                                    <CheckIcon className="size-3" strokeWidth={3} />
-                                  ) : null}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        <div className="border-t border-border/60 pt-2.5">
-                          <div className="mb-2 flex items-center justify-between">
-                            <span className="text-2xs font-semibold text-muted-foreground">
-                              <T>头像样式</T>
-                            </span>
+                          <BotAvatar
+                            name={nameDraft || bot.name}
+                            avatar="initials"
+                            avatarColor={bot.avatarColor}
+                            size="sm"
+                          />
+                        </button>
+                        {customAvatar ? (
+                          <button
+                            type="button"
+                            aria-label={gt("自定义头像")}
+                            aria-pressed={bot.avatar === customAvatar}
+                            onClick={() => void persistBotPatch({ avatar: customAvatar })}
+                            className={cn(
+                              "grid size-9.5 place-items-center overflow-hidden rounded-xl border-2 transition-colors",
+                              bot.avatar === customAvatar
+                                ? "border-primary"
+                                : "border-transparent hover:border-border",
+                            )}
+                          >
+                            <BotAvatar
+                              name={nameDraft || bot.name}
+                              avatar={customAvatar}
+                              avatarColor={bot.avatarColor}
+                              size="sm"
+                            />
+                          </button>
+                        ) : null}
+                        {BOT_MASCOT_IDS.map((id) => {
+                          const choice = `mascot:${id}`;
+                          return (
                             <button
+                              key={choice}
                               type="button"
-                              onClick={() => avatarFileInputRef.current?.click()}
-                              className="inline-flex cursor-pointer items-center gap-1 text-2xs font-medium text-primary hover:underline"
-                            >
-                              <UploadIcon className="size-3" />
-                              <T>上传图片</T>
-                            </button>
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            <button
-                              type="button"
-                              aria-label={gt("Name initial")}
-                              aria-pressed={(bot.avatar ?? "initials") === "initials"}
-                              onClick={() => void persistBotPatch({ avatar: "initials" })}
+                              aria-label={gt("Mascot {id}", { id })}
+                              aria-pressed={bot.avatar === choice}
+                              onClick={() => void persistBotPatch({ avatar: choice })}
                               className={cn(
-                                "rounded-xl p-0.5 transition-shadow",
-                                (bot.avatar ?? "initials") === "initials" &&
-                                  "ring-2 ring-inset ring-primary",
+                                "grid size-9.5 place-items-center overflow-hidden rounded-xl border-2 transition-colors",
+                                bot.avatar === choice
+                                  ? "border-primary"
+                                  : "border-transparent hover:border-border",
                               )}
                             >
                               <BotAvatar
                                 name={nameDraft || bot.name}
-                                avatar="initials"
+                                avatar={choice}
                                 avatarColor={bot.avatarColor}
+                                size="sm"
                               />
                             </button>
-                            {customAvatar ? (
-                              <button
-                                type="button"
-                                aria-label={gt("自定义头像")}
-                                aria-pressed={bot.avatar === customAvatar}
-                                onClick={() => void persistBotPatch({ avatar: customAvatar })}
-                                className={cn(
-                                  "rounded-xl p-0.5 transition-shadow",
-                                  bot.avatar === customAvatar && "ring-2 ring-inset ring-primary",
-                                )}
-                              >
-                                <BotAvatar
-                                  name={nameDraft || bot.name}
-                                  avatar={customAvatar}
-                                  avatarColor={bot.avatarColor}
-                                />
-                              </button>
-                            ) : null}
-                            {BOT_MASCOT_IDS.map((id) => {
-                              const choice = `mascot:${id}`;
-                              return (
-                                <button
-                                  key={choice}
-                                  type="button"
-                                  aria-label={gt("Mascot {id}", { id })}
-                                  aria-pressed={bot.avatar === choice}
-                                  onClick={() => void persistBotPatch({ avatar: choice })}
-                                  className={cn(
-                                    "rounded-xl p-0.5 transition-shadow",
-                                    bot.avatar === choice && "ring-2 ring-inset ring-primary",
-                                  )}
-                                >
-                                  <BotAvatar
-                                    name={nameDraft || bot.name}
-                                    avatar={choice}
-                                    avatarColor={bot.avatarColor}
-                                  />
-                                </button>
-                              );
-                            })}
-                          </div>
-                          {avatarError ? (
-                            <p role="alert" className="mt-1.5 text-2xs text-destructive">
-                              {avatarError}
-                            </p>
-                          ) : null}
-                        </div>
+                          );
+                        })}
                       </div>
-                    </PopoverPopup>
-                  </Popover>
+                    </div>
 
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    {canEditBot ? (
-                      <>
-                        <Input
-                          size="sm"
-                          aria-label={gt("Bot 名称")}
-                          value={nameDraft}
-                          placeholder={gt("Bot 名称")}
-                          onChange={(event) => setNameDraft(event.currentTarget.value)}
-                          onBlur={flushInlineDrafts}
-                        />
-                        <Input
-                          size="sm"
-                          aria-label={gt("角色头衔")}
-                          value={roleDraft}
-                          placeholder={gt("添加角色头衔（如：数据开发）")}
-                          onChange={(event) => setRoleDraft(event.currentTarget.value)}
-                          onBlur={flushInlineDrafts}
-                        />
-                      </>
-                    ) : (
-                      <>
-                        <div className="truncate text-sm font-semibold text-foreground">
-                          {bot.name}
-                        </div>
-                        {bot.roleTitle ? (
-                          <Badge variant="secondary" size="sm">
-                            {bot.roleTitle}
-                          </Badge>
-                        ) : null}
-                      </>
-                    )}
+                    <div className="border-t border-border/60 pt-2">
+                      <div className="mb-1.5 flex items-center justify-between px-1">
+                        <span className="text-2xs font-semibold text-muted-foreground">
+                          <T>主题配色</T>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => avatarFileInputRef.current?.click()}
+                          className="inline-flex cursor-pointer items-center gap-1 text-2xs font-medium text-primary hover:underline"
+                        >
+                          <UploadIcon className="size-3" />
+                          <T>上传图片</T>
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-2 px-1">
+                        {BOT_ACCENT_PALETTE.map((option) => {
+                          const selected = accentColor.toLowerCase() === option.color;
+                          const labelText = m(option.label);
+                          return (
+                            <button
+                              key={option.id}
+                              type="button"
+                              aria-label={labelText}
+                              aria-pressed={selected}
+                              onClick={() => void persistBotPatch({ avatarColor: option.color })}
+                              style={{ backgroundColor: option.color }}
+                              className={cn(
+                                "grid size-5.5 cursor-pointer place-items-center rounded-full text-white transition-transform hover:scale-110",
+                                selected && "ring-2 ring-inset ring-foreground",
+                              )}
+                            >
+                              {selected ? <CheckIcon className="size-3" strokeWidth={3} /> : null}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {avatarError ? (
+                        <p role="alert" className="mt-1.5 text-2xs text-destructive">
+                          {avatarError}
+                        </p>
+                      ) : null}
+                    </div>
                   </div>
-                </div>
+                </PopoverPopup>
+              </Popover>
+              <span className="text-2xs text-muted-foreground">
+                <T>点击头像更换形象与主题色</T>
+              </span>
+            </div>
 
-                {onTogglePaused ? (
-                  <div className="flex items-center justify-between border-t border-border/50 pt-2.5">
-                    <span className="text-xs text-muted-foreground">
-                      {bot.paused ? (
-                        <T>当前已暂停接收新指令</T>
-                      ) : (
-                        <T>运行中 · 可正常对话与响应协作</T>
-                      )}
-                    </span>
-                    <Switch
-                      checked={!bot.paused}
-                      aria-label={gt("切换运行状态")}
-                      onCheckedChange={(checked) => void onTogglePaused(!checked)}
-                    />
-                  </div>
-                ) : null}
-              </section>
-
-              {/* Inline SOUL editor */}
-              <section className="space-y-1.5">
-                <div className="flex items-center justify-between">
+            {/* Grouped Card 1: 基础身份 */}
+            <div className="space-y-1.5">
+              <div className="px-1.5 text-2xs font-semibold text-muted-foreground">
+                <T>基础身份</T>
+              </div>
+              <div className="divide-y divide-border/50 overflow-hidden rounded-2xl border border-border/70 bg-card">
+                <div className="space-y-1 px-3 py-2.5">
                   <label
-                    htmlFor="inspector-soul-editor"
-                    className="text-2xs font-semibold tracking-wide text-muted-foreground"
+                    htmlFor="inspector-name-input"
+                    className="block text-2xs text-muted-foreground"
                   >
-                    <T>人设与职责（SOUL.md）</T>
+                    <T>Bot 名称</T>
                   </label>
-                  <span className="text-2xs text-muted-foreground tabular-nums">
-                    {soulDraft.length}
-                  </span>
+                  {canEditBot ? (
+                    <input
+                      id="inspector-name-input"
+                      type="text"
+                      value={nameDraft}
+                      placeholder={gt("Bot 名称")}
+                      onChange={(event) => setNameDraft(event.currentTarget.value)}
+                      onBlur={flushInlineDrafts}
+                      className="w-full border-0 bg-transparent py-0.5 text-sm font-medium text-foreground outline-none"
+                    />
+                  ) : (
+                    <div className="text-sm font-medium text-foreground">{bot.name}</div>
+                  )}
                 </div>
-                {canEditBot ? (
-                  <Textarea
-                    id="inspector-soul-editor"
-                    rows={4}
-                    placeholder={gt("描述这个 Bot 的职责范围、回答风格、常用口径")}
-                    value={soulDraft}
-                    onChange={(event) => setSoulDraft(event.currentTarget.value)}
-                    onBlur={flushInlineDrafts}
-                  />
-                ) : (
-                  <p className="rounded-xl bg-muted/40 px-3 py-2 text-xs leading-relaxed whitespace-pre-wrap text-foreground/90">
-                    {bot.soul.trim() || gt("暂未设置人设说明")}
-                  </p>
-                )}
-              </section>
 
-              {/* Drill-down menu rows */}
-              <section
-                aria-label={gt("详细配置与资产")}
-                className="divide-y divide-border/60 overflow-hidden rounded-2xl border border-border/70 bg-background/40"
-              >
-                {environmentId ? (
+                <div className="space-y-1 px-3 py-2.5">
+                  <label
+                    htmlFor="inspector-role-input"
+                    className="block text-2xs text-muted-foreground"
+                  >
+                    <T>角色头衔</T>
+                  </label>
+                  {canEditBot ? (
+                    <input
+                      id="inspector-role-input"
+                      type="text"
+                      value={roleDraft}
+                      placeholder={gt("例如：数据开发、BI 运维")}
+                      onChange={(event) => setRoleDraft(event.currentTarget.value)}
+                      onBlur={flushInlineDrafts}
+                      className="w-full border-0 bg-transparent py-0.5 text-sm text-foreground outline-none placeholder:text-muted-foreground/60"
+                    />
+                  ) : (
+                    <div className="text-sm text-foreground">{bot.roleTitle || gt("未设置")}</div>
+                  )}
+                </div>
+
+                <div className="space-y-1 px-3 py-2.5">
+                  <div className="flex items-center justify-between text-2xs text-muted-foreground">
+                    <label htmlFor="inspector-soul-editor">
+                      <T>人设与职责（SOUL.md）</T>
+                    </label>
+                    <span className="tabular-nums">{soulDraft.length} 字</span>
+                  </div>
+                  {canEditBot ? (
+                    <textarea
+                      id="inspector-soul-editor"
+                      rows={4}
+                      value={soulDraft}
+                      placeholder={gt("描述这个 Bot 的职责范围、回答风格、常用口径")}
+                      onChange={(event) => setSoulDraft(event.currentTarget.value)}
+                      onBlur={flushInlineDrafts}
+                      className="w-full resize-y border-0 bg-transparent py-0.5 text-xs leading-relaxed text-foreground outline-none placeholder:text-muted-foreground/60"
+                    />
+                  ) : (
+                    <p className="text-xs leading-relaxed whitespace-pre-wrap text-foreground/90">
+                      {bot.soul.trim() || gt("暂未设置人设说明")}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Grouped Card 2: 大脑与模型 */}
+            {environmentId ? (
+              <div className="space-y-1.5">
+                <div className="px-1.5 text-2xs font-semibold text-muted-foreground">
+                  <T>大脑与模型</T>
+                </div>
+                <div className="divide-y divide-border/50 overflow-hidden rounded-2xl border border-border/70 bg-card">
                   <DrilldownRow
                     icon={<CpuIcon className="size-3.5" />}
-                    title={<T>模型与容灾反思</T>}
-                    subtitle={
-                      bot.fallbackModel
-                        ? gt("主: {primary} · 兜底: {fallback}", {
-                            primary: formatBotModelDisplay(bot.primaryModel),
-                            fallback: formatBotModelDisplay(bot.fallbackModel),
-                          })
-                        : gt("主模型: {primary}", {
-                            primary: formatBotModelDisplay(bot.primaryModel),
-                          })
-                    }
+                    title={<T>主模型</T>}
+                    value={formatBotModelDisplay(bot.primaryModel)}
                     onClick={() => setActivePage("models")}
                   />
-                ) : null}
+                  <DrilldownRow
+                    icon={<Settings2Icon className="size-3.5" />}
+                    title={<T>备选与反思模型</T>}
+                    value={bot.fallbackModel ? gt("已配置") : gt("未设置")}
+                    onClick={() => setActivePage("models")}
+                  />
+                </div>
+              </div>
+            ) : null}
+
+            {/* Grouped Card 3: 资产与进化 */}
+            <div className="space-y-1.5">
+              <div className="px-1.5 text-2xs font-semibold text-muted-foreground">
+                <T>资产与进化</T>
+              </div>
+              <div className="divide-y divide-border/50 overflow-hidden rounded-2xl border border-border/70 bg-card">
                 <DrilldownRow
                   icon={<BookOpenIcon className="size-3.5" />}
                   title={<T>知识资料库（knowledge/）</T>}
-                  subtitle={
-                    bot.knowledgeFiles.length > 0
-                      ? bot.knowledgeFiles.slice(0, 2).join("、")
-                      : gt("上传课件、口径 SQL 或规范文档")
-                  }
-                  badge={bot.knowledgeFiles.length}
+                  value={gt("{count} 份文档", { count: bot.knowledgeFiles.length })}
                   onClick={() => setActivePage("knowledge")}
                 />
                 <DrilldownRow
                   icon={<BrainIcon className="size-3.5" />}
                   title={<T>长期记忆（MEMORY.md）</T>}
-                  subtitle={
-                    bot.memories.length > 0
-                      ? bot.memories[bot.memories.length - 1]?.text
-                      : gt("暂无记忆条目")
-                  }
-                  badge={bot.memories.length}
+                  value={gt("{count} 条", { count: bot.memories.length })}
                   onClick={() => setActivePage("memory")}
                 />
                 {onReadEvolution ? (
                   <DrilldownRow
-                    icon={<TrendingUpIcon className="size-3.5" />}
-                    title={<T>成长历史（Evolution）</T>}
-                    subtitle={
-                      bot.autoEvolutionEnabled !== false
-                        ? gt("自动反思已开启")
-                        : gt("仅手动触发反思")
-                    }
-                    badge={(bot.evolutionEvents ?? []).length}
+                    icon={<HistoryIcon className="size-3.5" />}
+                    title={<T>成长历史</T>}
+                    value={bot.autoEvolutionEnabled !== false ? gt("自动进化开") : gt("手动")}
                     onClick={() => setActivePage("growth")}
                   />
                 ) : null}
                 <DrilldownRow
-                  icon={<WorkflowIcon className="size-3.5" />}
+                  icon={<ClockIcon className="size-3.5" />}
                   title={<T>触发器、工作目录与协作</T>}
-                  subtitle={bot.workspaceDir}
-                  badge={recentDispatches.length}
+                  value={gt("{count} 个启用", { count: enabledTriggers })}
                   onClick={() => setActivePage("triggers")}
                 />
-              </section>
-
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <Link
-                  to="/settings/bots"
-                  onClick={onClose}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  <Settings2Icon className="size-3.5" />
-                  <T>前往 Bot 管理</T>
-                  <ArrowUpRightIcon className="size-3" />
-                </Link>
-                {onDeleteBot ? (
-                  <Button size="xs" variant="ghost-destructive" onClick={() => void onDeleteBot()}>
-                    <Trash2Icon className="size-3.5" />
-                    <T>删除 Bot</T>
-                  </Button>
-                ) : null}
               </div>
             </div>
-          ) : null}
 
-          {activePage === "models" && environmentId ? (
-            <BotModelsInspectorSubpage
-              environmentId={environmentId}
-              bot={bot}
-              saving={saveState === "saving"}
-              onSavePatch={persistBotPatch}
-              onClearEvolvedSoul={onClearEvolvedSoul}
-            />
-          ) : null}
+            {/* Grouped Card 4: 运行控制 */}
+            {onTogglePaused || onDeleteBot ? (
+              <div className="space-y-1.5">
+                <div className="px-1.5 text-2xs font-semibold text-muted-foreground">
+                  <T>运行控制</T>
+                </div>
+                <div className="divide-y divide-border/50 overflow-hidden rounded-2xl border border-border/70 bg-card">
+                  {onTogglePaused ? (
+                    <div className="flex items-center justify-between gap-2.5 px-3 py-2.5">
+                      <span className="flex items-center gap-2.5">
+                        <span className="grid size-6.5 shrink-0 place-items-center rounded-md border border-border/50 bg-background text-foreground/80">
+                          {bot.paused ? (
+                            <PauseIcon className="size-3.5" />
+                          ) : (
+                            <PlayIcon className="size-3.5" />
+                          )}
+                        </span>
+                        <span className="text-xs font-medium text-foreground">
+                          {bot.paused ? <T>已暂停运行</T> : <T>运行中</T>}
+                        </span>
+                      </span>
+                      <Switch
+                        checked={!bot.paused}
+                        aria-label={gt("切换运行状态")}
+                        onCheckedChange={(checked) => void onTogglePaused(!checked)}
+                      />
+                    </div>
+                  ) : null}
+                  {onDeleteBot ? (
+                    <DrilldownRow
+                      icon={<Trash2Icon className="size-3.5" />}
+                      title={<T>删除此 Bot</T>}
+                      danger
+                      onClick={() => void onDeleteBot()}
+                    />
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
 
-          {activePage === "knowledge" ? (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 font-semibold text-foreground">
-                  <FileTextIcon className="size-3.5 text-muted-foreground" />
-                  <T>知识资料区（knowledge/）</T>
-                </span>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <input
-                    ref={knowledgeFileInputRef}
-                    type="file"
-                    accept=".md,.txt,.sql,.json,.csv,.yaml,.yml"
-                    className="hidden"
-                    onChange={(e) => void handleFileUpload(e)}
-                  />
+            <div className="px-1 pt-1">
+              <Link
+                to="/settings/bots"
+                onClick={onClose}
+                className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+              >
+                <Settings2Icon className="size-3.5" />
+                <T>前往 Bot 管理</T>
+                <ArrowUpRightIcon className="size-3" />
+              </Link>
+            </div>
+          </>
+        ) : null}
+
+        {activePage === "models" && environmentId ? (
+          <BotModelsInspectorSubpage
+            environmentId={environmentId}
+            bot={bot}
+            saving={saveState === "saving"}
+            onSavePatch={persistBotPatch}
+            onClearEvolvedSoul={onClearEvolvedSoul}
+          />
+        ) : null}
+
+        {activePage === "knowledge" ? (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-2xs text-muted-foreground">
+                <T>对话时自动检索并注入上下文</T>
+              </span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <input
+                  ref={knowledgeFileInputRef}
+                  type="file"
+                  accept=".md,.txt,.sql,.json,.csv,.yaml,.yml"
+                  className="hidden"
+                  onChange={(e) => void handleFileUpload(e)}
+                />
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={savingKnowledge}
+                  onClick={() => knowledgeFileInputRef.current?.click()}
+                >
+                  <UploadIcon className="size-3" />
+                  <T>上传</T>
+                </Button>
+                <Button
+                  size="xs"
+                  variant={createOpen ? "secondary" : "outline"}
+                  aria-expanded={createOpen}
+                  onClick={() => {
+                    setCreateOpen((prev) => !prev);
+                    setKnowledgeError(null);
+                  }}
+                >
+                  {createOpen ? (
+                    <T>收起</T>
+                  ) : (
+                    <>
+                      <PlusIcon className="size-3" />
+                      <T>新建</T>
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+
+            {createOpen ? (
+              <div className="space-y-2 rounded-2xl border border-border/80 bg-card p-3">
+                <Input
+                  size="sm"
+                  placeholder={gt("文件名（如 口径定义.md）")}
+                  value={docName}
+                  disabled={savingKnowledge}
+                  onChange={(e) => setDocName(e.target.value)}
+                />
+                <Textarea
+                  rows={4}
+                  placeholder={gt("粘贴文本内容...")}
+                  value={docContent}
+                  disabled={savingKnowledge}
+                  onChange={(e) => setDocContent(e.target.value)}
+                />
+                <div className="flex items-center justify-end gap-1.5">
                   <Button
                     size="xs"
-                    variant="outline"
+                    variant="ghost"
                     disabled={savingKnowledge}
-                    onClick={() => knowledgeFileInputRef.current?.click()}
-                  >
-                    <UploadIcon className="size-3" />
-                    <T>上传</T>
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant={createOpen ? "secondary" : "outline"}
-                    aria-expanded={createOpen}
                     onClick={() => {
-                      setCreateOpen((prev) => !prev);
+                      setCreateOpen(false);
                       setKnowledgeError(null);
                     }}
                   >
-                    {createOpen ? (
-                      <T>收起</T>
-                    ) : (
-                      <>
-                        <PlusIcon className="size-3" />
-                        <T>新建</T>
-                      </>
-                    )}
+                    <T>取消</T>
+                  </Button>
+                  <Button
+                    size="xs"
+                    onClick={() => void handleCreateSubmit()}
+                    disabled={!docName.trim() || savingKnowledge}
+                  >
+                    <PlusIcon className="size-3" />
+                    {savingKnowledge ? <T>写入中…</T> : <T>写入知识库</T>}
                   </Button>
                 </div>
               </div>
+            ) : null}
 
-              {createOpen ? (
-                <div className="space-y-2 rounded-xl border border-border/80 bg-muted/35 p-3">
-                  <Input
-                    size="sm"
-                    placeholder={gt("文件名（如 口径定义.md）")}
-                    value={docName}
-                    disabled={savingKnowledge}
-                    onChange={(e) => setDocName(e.target.value)}
-                  />
-                  <Textarea
-                    rows={4}
-                    placeholder={gt("粘贴文本内容...")}
-                    value={docContent}
-                    disabled={savingKnowledge}
-                    onChange={(e) => setDocContent(e.target.value)}
-                  />
-                  <div className="flex items-center justify-end gap-1.5">
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      disabled={savingKnowledge}
-                      onClick={() => {
-                        setCreateOpen(false);
-                        setKnowledgeError(null);
-                      }}
-                    >
-                      <T>取消</T>
-                    </Button>
-                    <Button
-                      size="xs"
-                      onClick={() => void handleCreateSubmit()}
-                      disabled={!docName.trim() || savingKnowledge}
-                    >
-                      <PlusIcon className="size-3" />
-                      {savingKnowledge ? <T>写入中…</T> : <T>写入知识库</T>}
-                    </Button>
-                  </div>
-                </div>
-              ) : null}
+            {knowledgeError ? (
+              <p role="alert" className="text-xs text-destructive">
+                {knowledgeError}
+              </p>
+            ) : null}
 
-              {knowledgeError ? (
-                <p role="alert" className="text-xs text-destructive">
-                  {knowledgeError}
-                </p>
-              ) : null}
-
+            <div className="divide-y divide-border/50 overflow-hidden rounded-2xl border border-border/70 bg-card">
               {bot.knowledgeFiles.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-border/80 px-3 py-5 text-center text-muted-foreground">
+                <div className="px-3 py-6 text-center text-muted-foreground">
                   <T>暂无资料（支持上传课件、指标口径 SQL 或说明文档）</T>
                 </div>
               ) : (
-                <div className="space-y-1.5">
-                  {bot.knowledgeFiles.map((fileName) => (
-                    <div
-                      key={fileName}
-                      className="flex items-center gap-2 rounded-lg border border-border/80 bg-background/70 px-2.5 py-1.5"
-                    >
-                      <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                      <span className="truncate font-mono text-2xs text-foreground">
-                        {fileName}
-                      </span>
-                    </div>
-                  ))}
-                </div>
+                bot.knowledgeFiles.map((fileName) => (
+                  <div key={fileName} className="flex items-center gap-2.5 px-3 py-2.5">
+                    <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="truncate font-mono text-xs text-foreground">{fileName}</span>
+                  </div>
+                ))
               )}
             </div>
-          ) : null}
+          </div>
+        ) : null}
 
-          {activePage === "memory" ? (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-foreground">
-                  <T>长期记忆（MEMORY.md）</T>
-                </span>
-                <span className="text-2xs text-muted-foreground">
-                  <T>
-                    共 <Var>{bot.memories.length}</Var> 条
-                  </T>
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between gap-2">
-                <select
-                  value={category}
-                  aria-label={gt("Filter by memory category")}
-                  className="rounded-md border bg-background px-2 py-1"
-                  onChange={(event) =>
-                    setCategory(
-                      memoryCategories.find((value) => value === event.target.value) ?? "all",
-                    )
-                  }
+        {activePage === "memory" ? (
+          <div className="space-y-3">
+            {/* Prototype pill category filter row */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() => setCategory("all")}
+                  className={cn(
+                    "cursor-pointer rounded-full border px-2.5 py-0.5 text-2xs transition-colors",
+                    category === "all"
+                      ? "border-primary/45 bg-primary/15 font-medium text-foreground"
+                      : "border-border bg-card text-muted-foreground hover:text-foreground",
+                  )}
                 >
-                  <option value="all">{gt("All categories")}</option>
-                  {memoryCategories.map((value) => (
-                    <option key={value} value={value}>
-                      {categories[value]}
-                    </option>
-                  ))}
-                </select>
-                {onSaveMemory && (
-                  <Button variant="outline" size="xs" onClick={() => setMemoryEditor(null)}>
-                    <T>Add memory</T>
-                  </Button>
-                )}
+                  {gt("All categories")}
+                </button>
+                {memoryCategories.map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setCategory(value)}
+                    className={cn(
+                      "cursor-pointer rounded-full border px-2.5 py-0.5 text-2xs transition-colors",
+                      category === value
+                        ? "border-primary/45 bg-primary/15 font-medium text-foreground"
+                        : "border-border bg-card text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {categories[value]}
+                  </button>
+                ))}
               </div>
-              {onSaveMemory && memoryEditor !== undefined && (
-                <BotMemoryForm
-                  key={memoryEditor?.id ?? "new"}
-                  memory={memoryEditor}
-                  onSave={onSaveMemory}
-                  onCancel={() => setMemoryEditor(undefined)}
-                />
+              {onSaveMemory && (
+                <Button variant="outline" size="xs" onClick={() => setMemoryEditor(null)}>
+                  <T>Add memory</T>
+                </Button>
               )}
+            </div>
+
+            {onSaveMemory && memoryEditor !== undefined && (
+              <BotMemoryForm
+                key={memoryEditor?.id ?? "new"}
+                memory={memoryEditor}
+                onSave={onSaveMemory}
+                onCancel={() => setMemoryEditor(undefined)}
+              />
+            )}
+
+            <div className="divide-y divide-border/50 overflow-hidden rounded-2xl border border-border/70 bg-card">
               {visibleMemories.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-border/80 px-3 py-5 text-center text-muted-foreground">
+                <div className="px-3 py-6 text-center text-muted-foreground">
                   <T>暂无长期记忆记录</T>
                 </div>
               ) : (
-                <div className="space-y-2">
-                  {visibleMemories.map((memory) => (
-                    <div
-                      key={memory.id}
-                      className="space-y-1.5 rounded-xl border border-border/70 bg-background/70 p-3"
-                    >
-                      <div className="leading-relaxed whitespace-pre-wrap text-foreground">
-                        {memory.text}
-                      </div>
-                      <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
-                        <span>
-                          {categories[memory.category ?? "fact"]} ·{" "}
-                          {memory.origin ? sources[memory.origin] : memory.source}
-                        </span>
-                        <div className="flex items-center gap-2">
-                          {memory.undoable && onSaveMemory && (
-                            <Button
-                              variant="ghost"
-                              size="xs"
-                              onClick={() => setMemoryEditor(memory)}
-                            >
-                              <T>Edit memory</T>
-                            </Button>
-                          )}
-                          {memory.undoable && (!onReadEvolution || onSaveMemory) ? (
-                            <button
-                              type="button"
-                              disabled={undoingMemoryId === memory.id}
-                              className="cursor-pointer font-medium text-primary hover:underline disabled:opacity-50"
-                              onClick={() => void handleUndo(memory.id)}
-                            >
-                              <T>撤销</T>
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
+                visibleMemories.map((memory) => (
+                  <div key={memory.id} className="space-y-1.5 px-3 py-2.5">
+                    <div className="leading-relaxed whitespace-pre-wrap text-foreground">
+                      {memory.text}
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          ) : null}
-
-          {activePage === "growth" && onReadEvolution ? (
-            <BotGrowthTimeline
-              events={bot.evolutionEvents ?? []}
-              autoEnabled={bot.autoEvolutionEnabled !== false}
-              {...(requestedGrowthId ? { requestedEventId: requestedGrowthId } : {})}
-              {...(onReflect ? { onReflect } : {})}
-              onRead={onReadEvolution}
-              {...(onRevertEvolution ? { onRevert: onRevertEvolution } : {})}
-            />
-          ) : null}
-
-          {activePage === "triggers" ? (
-            <div className="space-y-4">
-              <section className="space-y-2.5">
-                <h3 className="text-2xs font-semibold tracking-wide text-muted-foreground">
-                  <T>触发器与工作目录</T>
-                </h3>
-                <div className="space-y-2 rounded-xl border border-border/70 bg-muted/25 p-3">
-                  {bot.triggers.map((trigger) => (
-                    <div key={trigger.id} className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="truncate text-foreground/90">{trigger.label}</div>
-                        {trigger.cronExpr ? (
-                          <div className="font-mono text-2xs text-muted-foreground">
-                            {trigger.cronExpr}
-                          </div>
+                    <div className="flex items-center justify-between gap-2 text-2xs text-muted-foreground">
+                      <span>
+                        {categories[memory.category ?? "fact"]} ·{" "}
+                        {memory.origin ? sources[memory.origin] : memory.source}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {memory.undoable && onSaveMemory && (
+                          <Button variant="ghost" size="xs" onClick={() => setMemoryEditor(memory)}>
+                            <T>Edit memory</T>
+                          </Button>
+                        )}
+                        {memory.undoable && (!onReadEvolution || onSaveMemory) ? (
+                          <button
+                            type="button"
+                            disabled={undoingMemoryId === memory.id}
+                            className="cursor-pointer font-medium text-primary hover:underline disabled:opacity-50"
+                            onClick={() => void handleUndo(memory.id)}
+                          >
+                            <T>撤销</T>
+                          </button>
                         ) : null}
                       </div>
-                      <Switch checked={trigger.enabled} disabled aria-label={trigger.label} />
                     </div>
-                  ))}
-                </div>
-                <div className="flex items-center gap-2 rounded-lg bg-muted/60 px-2.5 py-1.5">
-                  <FolderOpenIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                  <Tooltip>
-                    <TooltipTrigger
-                      tabIndex={-1}
-                      render={
-                        <span className="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground" />
-                      }
-                    >
-                      {bot.workspaceDir}
-                    </TooltipTrigger>
-                    <TooltipPopup>{bot.workspaceDir}</TooltipPopup>
-                  </Tooltip>
-                  <button
-                    type="button"
-                    onClick={() => copyToClipboard(bot.workspaceDir, undefined)}
-                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-2xs font-medium text-foreground/80 hover:text-foreground"
-                  >
-                    {isCopied ? (
-                      <>
-                        <CheckIcon className="size-3 text-success" />
-                        <T>已复制</T>
-                      </>
-                    ) : (
-                      <>
-                        <CopyIcon className="size-3" />
-                        <T>复制</T>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </section>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        ) : null}
 
-              <section className="space-y-2 border-t border-border/60 pt-4">
-                <h3 className="text-2xs font-semibold tracking-wide text-muted-foreground">
-                  <T>最近协作调度</T>
-                </h3>
+        {activePage === "growth" && onReadEvolution ? (
+          <BotGrowthTimeline
+            events={bot.evolutionEvents ?? []}
+            autoEnabled={bot.autoEvolutionEnabled !== false}
+            {...(requestedGrowthId ? { requestedEventId: requestedGrowthId } : {})}
+            {...(onReflect ? { onReflect } : {})}
+            onRead={onReadEvolution}
+            {...(onRevertEvolution ? { onRevert: onRevertEvolution } : {})}
+          />
+        ) : null}
+
+        {activePage === "triggers" ? (
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <div className="px-1.5 text-2xs font-semibold text-muted-foreground">
+                <T>触发方式</T>
+              </div>
+              <div className="divide-y divide-border/50 overflow-hidden rounded-2xl border border-border/70 bg-card">
+                {bot.triggers.map((trigger) => (
+                  <div
+                    key={trigger.id}
+                    className="flex items-center justify-between gap-2 px-3 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-foreground">{trigger.label}</div>
+                      {trigger.cronExpr ? (
+                        <div className="font-mono text-2xs text-muted-foreground">
+                          {trigger.cronExpr}
+                        </div>
+                      ) : null}
+                    </div>
+                    <Switch checked={trigger.enabled} disabled aria-label={trigger.label} />
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="px-1.5 text-2xs font-semibold text-muted-foreground">
+                <T>独立工作目录</T>
+              </div>
+              <div className="flex items-center gap-2 rounded-2xl border border-border/70 bg-card px-3 py-2.5">
+                <FolderOpenIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                <Tooltip>
+                  <TooltipTrigger
+                    tabIndex={-1}
+                    render={
+                      <span className="min-w-0 flex-1 truncate font-mono text-2xs text-muted-foreground" />
+                    }
+                  >
+                    {bot.workspaceDir}
+                  </TooltipTrigger>
+                  <TooltipPopup>{bot.workspaceDir}</TooltipPopup>
+                </Tooltip>
+                <button
+                  type="button"
+                  onClick={() => copyToClipboard(bot.workspaceDir, undefined)}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-2xs font-medium text-foreground/80 hover:text-foreground"
+                >
+                  {isCopied ? (
+                    <>
+                      <CheckIcon className="size-3 text-success" />
+                      <T>已复制</T>
+                    </>
+                  ) : (
+                    <>
+                      <CopyIcon className="size-3" />
+                      <T>复制</T>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="px-1.5 text-2xs font-semibold text-muted-foreground">
+                <T>最近协作调度</T>
+              </div>
+              <div className="divide-y divide-border/50 overflow-hidden rounded-2xl border border-border/70 bg-card">
                 {recentDispatches.length === 0 ? (
-                  <p className="text-muted-foreground">
+                  <p className="px-3 py-4 text-center text-muted-foreground">
                     <T>暂无协作调度记录</T>
                   </p>
                 ) : (
-                  <div className="space-y-1.5">
-                    {recentDispatches.map((entry) => {
-                      const statusMeta = dispatchStatusMeta(entry.status);
-                      const sourceBotId =
-                        entry.source.kind === "bot" ? entry.source.botId : undefined;
-                      const isOutgoing = sourceBotId === bot.id;
-                      const otherBotId = isOutgoing ? entry.botId : sourceBotId;
-                      const otherBot = bots?.find((candidate) => candidate.id === otherBotId);
-                      const summaryText = entry.summary.trim() || gt("无摘要");
-                      return (
-                        <div
-                          key={entry.id}
-                          className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/70 px-2.5 py-1.5"
-                        >
-                          {entry.source.kind === "project" ? (
-                            <span
-                              aria-hidden
-                              className="grid size-5 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground"
-                            >
-                              <MessagesSquareIcon className="size-3.5" />
+                  recentDispatches.map((entry) => {
+                    const statusMeta = dispatchStatusMeta(entry.status);
+                    const sourceBotId =
+                      entry.source.kind === "bot" ? entry.source.botId : undefined;
+                    const isOutgoing = sourceBotId === bot.id;
+                    const otherBotId = isOutgoing ? entry.botId : sourceBotId;
+                    const otherBot = bots?.find((candidate) => candidate.id === otherBotId);
+                    const summaryText = entry.summary.trim() || gt("无摘要");
+                    return (
+                      <div
+                        key={entry.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2.5"
+                      >
+                        {entry.source.kind === "project" ? (
+                          <span
+                            aria-hidden
+                            className="grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground"
+                          >
+                            <MessagesSquareIcon className="size-3.5" />
+                          </span>
+                        ) : (
+                          <BotAvatar {...otherBot} size="compact" />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="shrink-0 font-medium text-foreground">
+                              {entry.mode === "ask" ? <T>询问</T> : <T>转交</T>}
                             </span>
-                          ) : (
-                            <BotAvatar {...otherBot} size="compact" />
-                          )}
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="shrink-0 font-medium text-foreground">
-                                {entry.mode === "ask" ? <T>询问</T> : <T>转交</T>}
-                              </span>
-                              <span className="min-w-0 truncate text-muted-foreground">
-                                {isOutgoing
-                                  ? `@${entry.botName} · ${summaryText}`
-                                  : otherBot
-                                    ? `@${otherBot.name} · ${summaryText}`
-                                    : summaryText}
-                              </span>
-                            </div>
+                            <span className="min-w-0 truncate text-muted-foreground">
+                              {isOutgoing
+                                ? `@${entry.botName} · ${summaryText}`
+                                : otherBot
+                                  ? `@${otherBot.name} · ${summaryText}`
+                                  : summaryText}
+                            </span>
                           </div>
-                          <Badge variant={statusMeta.badgeVariant} size="sm">
-                            {statusMeta.label}
-                          </Badge>
                         </div>
-                      );
-                    })}
-                  </div>
+                        <Badge variant={statusMeta.badgeVariant} size="sm">
+                          {statusMeta.label}
+                        </Badge>
+                      </div>
+                    );
+                  })
                 )}
-              </section>
+              </div>
             </div>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
       </div>
 
       <BotAvatarCropDialog
@@ -1363,6 +1405,82 @@ export function BotDetailsDrawer({
           void persistBotPatch({ avatar: croppedDataUrl });
         }}
       />
+    </div>
+  );
+
+  // Desktop docked mode matches prototype side-by-side layout without modal dimming
+  if (docked && !isMobile) {
+    if (!open) return null;
+    return (
+      <>
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={gt("调整右侧面板宽度")}
+          aria-valuemin={300}
+          aria-valuemax={520}
+          aria-valuenow={clampedWidth}
+          tabIndex={0}
+          onPointerDown={(event) => {
+            event.preventDefault();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            dragStartRef.current = { x: event.clientX, width: clampedWidth };
+            setDraggingResizer(true);
+          }}
+          onPointerMove={(event) => {
+            const start = dragStartRef.current;
+            if (!start) return;
+            const delta = start.x - event.clientX;
+            setDockedWidth(Math.min(520, Math.max(300, Math.round(start.width + delta))));
+          }}
+          onPointerUp={(event) => {
+            dragStartRef.current = null;
+            setDraggingResizer(false);
+            if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+              event.currentTarget.releasePointerCapture(event.pointerId);
+            }
+          }}
+          onPointerCancel={() => {
+            dragStartRef.current = null;
+            setDraggingResizer(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowLeft") {
+              event.preventDefault();
+              setDockedWidth(Math.min(520, clampedWidth + 24));
+            } else if (event.key === "ArrowRight") {
+              event.preventDefault();
+              setDockedWidth(Math.max(300, clampedWidth - 24));
+            }
+          }}
+          className={cn(
+            "w-1 shrink-0 cursor-col-resize transition-colors",
+            draggingResizer ? "bg-primary" : "hover:bg-primary/60",
+          )}
+        />
+        <aside
+          aria-label={gt("Bot 配置与详情")}
+          style={{ width: `${clampedWidth}px` }}
+          className="h-full min-h-0 shrink-0 border-l border-border/70 bg-sidebar"
+        >
+          {inspectorBody}
+        </aside>
+      </>
+    );
+  }
+
+  return (
+    <RightPanelSheet
+      animationDurationMs={effectiveDurationMs}
+      open={open}
+      onClose={onClose}
+      resizable
+      storageKey="bot-inspector-width"
+      defaultWidth={380}
+      minWidth={320}
+      maxWidth={560}
+    >
+      {inspectorBody}
     </RightPanelSheet>
   );
 }

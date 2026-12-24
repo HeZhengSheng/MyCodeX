@@ -37,22 +37,6 @@ export function botUserBubbleStyle(avatarColor: string | undefined): CSSProperti
   };
 }
 
-export function botAccentRingStyle(avatarColor: string | undefined): CSSProperties {
-  const accent = resolveBotAccentColor(avatarColor);
-  return {
-    boxShadow: `0 0 0 2px var(--background), 0 0 0 3.5px color-mix(in srgb, ${accent} 70%, transparent)`,
-  };
-}
-
-export function botAccentSoftSurfaceStyle(avatarColor: string | undefined): CSSProperties {
-  const accent = resolveBotAccentColor(avatarColor);
-  return {
-    backgroundColor: `color-mix(in srgb, ${accent} 12%, var(--muted))`,
-    color: `color-mix(in srgb, ${accent} 85%, var(--foreground))`,
-    borderColor: `color-mix(in srgb, ${accent} 28%, var(--border))`,
-  };
-}
-
 /**
  * Builds a complete `BotUpsertInput` from an existing `BotRecord` + partial patch so
  * inline auto-save or top-bar model changes never drop `fallbackModel`, `reflectionModel`,

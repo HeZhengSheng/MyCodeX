@@ -3,6 +3,7 @@ import { useGT, useMessages } from "gt-react";
 import {
   CheckIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   FolderInputIcon,
   MessageSquarePlusIcon,
   MoreHorizontalIcon,
@@ -90,11 +91,6 @@ export function BotSidebarRow({
   const [menuOpen, setMenuOpen] = useState(false);
   const [contextAnchor, setContextAnchor] = useState<VirtualPointAnchor | null>(null);
 
-  const statusLabels = {
-    running: gt("运行中"),
-    needs_confirmation: gt("待确认"),
-    paused: gt("已暂停"),
-  };
   const needsConfirmation = dispatches.some((entry) => entry.status === "needs_confirmation");
   const running = dispatches.some((entry) => entry.status === "running");
   const status = needsConfirmation
@@ -105,6 +101,14 @@ export function BotSidebarRow({
         ? "paused"
         : null;
   const relativeTime = (timestamp: string) => formatRelativeTimeLabel(timestamp, undefined, m);
+
+  const previewText = bot.paused
+    ? gt("已暂停 · 恢复后可继续对话")
+    : running
+      ? gt("正在思考并执行步骤…")
+      : needsConfirmation
+        ? gt("等待你确认一条协作请求")
+        : summary || gt("暂无消息");
 
   const openContextMenu = (clientX: number, clientY: number) => {
     setContextAnchor({
@@ -122,47 +126,44 @@ export function BotSidebarRow({
           openContextMenu(event.clientX, event.clientY);
         }}
         className={cn(
-          "relative flex items-center rounded-xl text-sidebar-foreground transition-colors hover:bg-sidebar-row-hover",
+          "relative flex items-center rounded-2xl text-sidebar-foreground transition-colors hover:bg-sidebar-row-hover",
           active && "bg-sidebar-row-active hover:bg-sidebar-row-active",
           bot.paused && !active && "opacity-65",
         )}
       >
         <button
           type="button"
-          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2 py-2 text-left focus-visible:outline-ring"
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-2xl px-2 py-2 text-left focus-visible:outline-ring"
           aria-current={active ? "page" : undefined}
           onClick={onOpen}
         >
-          <span className="relative shrink-0">
-            <BotAvatar {...bot} size="md" status={status} accentRing={active} />
-            {unreadCount > 0 ? (
-              <span
-                aria-label={gt("{count} 条未读", { count: unreadCount })}
-                className="absolute -top-1 -right-1 grid min-w-4 h-4 place-items-center rounded-full bg-primary px-1 text-3xs leading-none font-semibold text-primary-foreground tabular-nums ring-2 ring-sidebar"
-              >
-                {unreadCount > 99 ? "99+" : unreadCount}
-              </span>
-            ) : null}
-          </span>
+          <BotAvatar
+            {...bot}
+            size="md"
+            status={status}
+            unreadCount={unreadCount}
+            aria-label={unreadCount > 0 ? gt("{count} 条未读", { count: unreadCount }) : undefined}
+          />
 
           <span className="min-w-0 flex-1">
-            <span className="flex min-w-0 items-center gap-1.5">
-              <span className="truncate text-sm font-medium">{bot.name}</span>
-              {bot.roleTitle ? (
-                <span className="max-w-20 shrink-0 truncate rounded-full bg-sidebar-control-surface px-1.5 py-0.5 text-3xs leading-none font-medium text-sidebar-muted-foreground">
-                  {bot.roleTitle}
-                </span>
-              ) : null}
-              {pinned ? (
-                <PinIcon
-                  aria-label={gt("已置顶")}
-                  className="size-2.5 shrink-0 text-sidebar-muted-foreground/80"
-                />
-              ) : null}
-              <span className="ms-auto shrink-0 text-2xs text-sidebar-muted-foreground">
+            <span className="flex min-w-0 items-center justify-between gap-1.5">
+              <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                <span className="truncate text-sm font-semibold">{bot.name}</span>
+                {bot.roleTitle ? (
+                  <span
+                    className={cn(
+                      "max-w-22 shrink-0 truncate rounded-sm border border-border/70 px-1.5 py-0.5 text-2xs leading-none font-medium text-muted-foreground",
+                      active ? "bg-sidebar" : "bg-card",
+                    )}
+                  >
+                    {bot.roleTitle}
+                  </span>
+                ) : null}
+              </span>
+              <span className="shrink-0 text-2xs text-sidebar-muted-foreground/80 tabular-nums">
                 {needsConfirmation ? (
-                  <span className="inline-flex items-center rounded-full bg-warning/15 px-1.5 py-0.5 text-3xs font-medium text-warning">
-                    {gt("待处理")}
+                  <span className="inline-flex h-4.5 items-center rounded-full bg-warning/15 px-1.5 text-3xs font-semibold text-warning">
+                    {gt("待确认")}
                   </span>
                 ) : (
                   relativeTime(latestAt)
@@ -170,37 +171,48 @@ export function BotSidebarRow({
               </span>
             </span>
 
-            <span className="mt-0.5 block truncate text-xs text-sidebar-muted-foreground">
-              {status ? (
-                <span
-                  className={cn(
-                    "font-medium",
-                    status === "needs_confirmation" && "text-warning",
-                    status === "running" && "text-info",
-                  )}
-                >
-                  {statusLabels[status]} ·{" "}
-                </span>
+            <span
+              className={cn(
+                "mt-0.5 flex items-center gap-1 truncate text-xs",
+                unreadCount > 0
+                  ? "font-medium text-sidebar-foreground"
+                  : "text-sidebar-muted-foreground",
+              )}
+            >
+              {pinned && !needsConfirmation ? (
+                <PinIcon
+                  aria-label={gt("已置顶")}
+                  className="size-3 shrink-0 text-sidebar-muted-foreground/70"
+                />
               ) : null}
-              {summary || gt("暂无消息")}
+              <span className="truncate">{previewText}</span>
             </span>
           </span>
         </button>
 
-        <div className="mr-1 flex shrink-0 items-center gap-0.5">
-          {conversations.length > 1 ? (
+        {/* Bottom-right floating hover actions like prototype */}
+        <div
+          className={cn(
+            "absolute right-1.5 bottom-1.5 flex items-center gap-0.5 rounded-md p-0.5 transition-opacity",
+            active ? "bg-sidebar-row-active" : "bg-sidebar-row-hover",
+            !expanded &&
+              !menuOpen &&
+              "pointer-fine:opacity-0 pointer-fine:group-hover/bot-row:opacity-100 pointer-fine:group-focus-within/bot-row:opacity-100",
+          )}
+        >
+          {conversations.length > 0 ? (
             <button
               type="button"
               aria-label={gt("对话列表 · {name}", { name: bot.name })}
               aria-expanded={expanded}
               onClick={() => setExpanded(!expanded)}
-              className={cn(
-                "grid size-6 shrink-0 place-items-center rounded-md text-sidebar-muted-foreground transition-opacity hover:bg-sidebar-control-surface hover:text-sidebar-foreground focus-visible:outline-ring",
-                !expanded &&
-                  "pointer-fine:opacity-0 pointer-fine:group-hover/bot-row:opacity-100 pointer-fine:group-focus-within/bot-row:opacity-100",
-              )}
+              className="grid size-5.5 shrink-0 place-items-center rounded-sm text-sidebar-muted-foreground hover:bg-card hover:text-sidebar-foreground focus-visible:outline-ring"
             >
-              <ChevronDownIcon aria-hidden className={cn("size-3.5", !expanded && "-rotate-90")} />
+              {expanded ? (
+                <ChevronDownIcon aria-hidden className="size-3.5" />
+              ) : (
+                <ChevronRightIcon aria-hidden className="size-3.5" />
+              )}
             </button>
           ) : null}
 
@@ -217,11 +229,7 @@ export function BotSidebarRow({
                   type="button"
                   aria-label={gt("更多操作 · {name}", { name: bot.name })}
                   onClick={() => setContextAnchor(null)}
-                  className={cn(
-                    "grid size-6 shrink-0 place-items-center rounded-md text-sidebar-muted-foreground transition-opacity hover:bg-sidebar-control-surface hover:text-sidebar-foreground focus-visible:outline-ring",
-                    !menuOpen &&
-                      "pointer-fine:opacity-0 pointer-fine:group-hover/bot-row:opacity-100 pointer-fine:group-focus-within/bot-row:opacity-100",
-                  )}
+                  className="grid size-5.5 shrink-0 place-items-center rounded-sm text-sidebar-muted-foreground hover:bg-card hover:text-sidebar-foreground focus-visible:outline-ring"
                 />
               }
             >
@@ -312,11 +320,11 @@ export function BotSidebarRow({
       </div>
 
       {expanded && conversations.length > 0 ? (
-        <ul className="ms-5 my-0.5 space-y-0.5 border-s border-sidebar-border ps-2">
+        <ul className="ms-6.5 my-0.5 space-y-0.5 border-s border-sidebar-border ps-2.5">
           {conversations.map((entry) => {
-            const { title, sourceName } =
+            const { title } =
               entry.kind === "direct"
-                ? { title: entry.session.title, sourceName: undefined }
+                ? { title: entry.session.title }
                 : botCollaborationLabels(entry, directory, projects, {
                     project: gt("项目"),
                     bot: gt("Bot"),
@@ -329,22 +337,23 @@ export function BotSidebarRow({
                   type="button"
                   aria-current={selected ? "page" : undefined}
                   className={cn(
-                    "flex w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs hover:bg-sidebar-row-hover focus-visible:outline-ring",
-                    selected && "bg-sidebar-row-active",
+                    "flex w-full min-w-0 items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-left text-xs hover:bg-sidebar-row-hover focus-visible:outline-ring",
+                    selected
+                      ? "bg-sidebar-row-active font-medium text-sidebar-foreground"
+                      : "text-sidebar-muted-foreground",
                   )}
                   onClick={() => onOpenConversation(entry)}
                 >
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sidebar-foreground">{title}</span>
-                    {sourceName && (
-                      <span className="block truncate text-2xs text-sidebar-muted-foreground">
-                        {sourceName}
-                      </span>
-                    )}
-                  </span>
-                  <span className="shrink-0 text-2xs text-sidebar-muted-foreground">
-                    {relativeTime(entry.updatedAt)}
-                  </span>
+                  <span className="truncate">{title}</span>
+                  {entry.kind === "collaboration" ? (
+                    <span className="shrink-0 rounded-sm bg-card px-1.5 py-0.5 text-3xs text-muted-foreground">
+                      {gt("协作")}
+                    </span>
+                  ) : (
+                    <span className="shrink-0 text-3xs text-sidebar-muted-foreground/75 tabular-nums">
+                      {relativeTime(entry.updatedAt)}
+                    </span>
+                  )}
                 </button>
               </li>
             );

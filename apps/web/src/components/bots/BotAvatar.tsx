@@ -1,19 +1,21 @@
 import type { BotRecord } from "@t3tools/contracts";
-import { BotIcon } from "lucide-react";
+import { BotIcon, PauseIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
-import { botAccentRingStyle, resolveBotAccentColor } from "./botTheme";
+import { resolveBotAccentColor } from "./botTheme";
 
 export type BotAvatarIdentity = Pick<BotRecord, "name" | "avatar"> & {
   avatarColor?: string | undefined;
 };
 
 const avatarSizes = {
-  default: "size-8 rounded-xl text-xs",
-  compact: "size-5 rounded-md text-2xs",
-  inline: "size-[1em] rounded-[3px]",
-  md: "size-9 rounded-xl text-sm",
-  lg: "size-12 rounded-2xl text-base",
-  xl: "size-14 rounded-2xl text-lg",
+  inline: "size-[1em] rounded-[3px] text-3xs",
+  xs: "size-5 rounded-md text-3xs",
+  compact: "size-6 rounded-lg text-2xs",
+  sm: "size-6.5 rounded-lg text-2xs",
+  default: "size-9.5 rounded-xl text-sm",
+  md: "size-9.5 rounded-xl text-sm",
+  lg: "size-14 rounded-2xl text-xl",
+  xl: "size-16 rounded-3xl text-2xl",
 } as const;
 
 const mascotAssets = import.meta.glob("./bot-mascots/*.svg", {
@@ -38,11 +40,13 @@ export function BotAvatar({
   avatarColor,
   size = "default",
   status = null,
+  unreadCount = 0,
   accentRing = false,
   className,
 }: Partial<BotAvatarIdentity> & {
   size?: keyof typeof avatarSizes;
   status?: "running" | "needs_confirmation" | "paused" | null;
+  unreadCount?: number;
   accentRing?: boolean;
   className?: string;
 }) {
@@ -57,53 +61,80 @@ export function BotAvatar({
     <span
       aria-hidden
       className={cn(
-        "grid shrink-0 place-items-center overflow-hidden bg-sidebar-row-selected leading-none font-semibold text-sidebar-foreground select-none transition-transform duration-150",
+        "grid shrink-0 place-items-center overflow-hidden leading-none font-bold select-none",
         avatarSizes[size],
-        status === "running" && "animate-pulse",
+        status === "paused" && "grayscale-65 brightness-90",
         className,
       )}
       style={{
         ...(typeof imageUrl !== "string"
-          ? { backgroundColor: accent, color: "white" }
+          ? { backgroundColor: accent, color: "#ffffff" }
           : {
-              backgroundColor: `color-mix(in srgb, ${accent} 16%, var(--muted))`,
+              backgroundColor: `color-mix(in srgb, ${accent} 26%, var(--card))`,
+              border: `1px solid color-mix(in srgb, ${accent} 35%, transparent)`,
             }),
-        ...(accentRing ? botAccentRingStyle(accent) : undefined),
+        ...(status === "running"
+          ? { boxShadow: `0 0 0 2px var(--sidebar), 0 0 0 3.5px ${accent}` }
+          : accentRing
+            ? {
+                boxShadow: `0 0 0 2px var(--background), 0 0 0 3.5px color-mix(in srgb, ${accent} 70%, transparent)`,
+              }
+            : undefined),
       }}
     >
       {typeof imageUrl === "string" ? (
         <img
           src={imageUrl}
           alt=""
-          width={56}
-          height={56}
+          width={64}
+          height={64}
           className="size-full object-cover"
           draggable={false}
         />
       ) : initial ? (
         initial
       ) : (
-        <BotIcon className={size === "default" ? "size-4" : "size-3.5"} />
+        <BotIcon className={size === "default" || size === "md" ? "size-4" : "size-3.5"} />
       )}
     </span>
   );
 
-  if (!status) {
+  const showBadge = Boolean(status) || unreadCount > 0;
+  if (!showBadge) {
     return avatarNode;
   }
 
   return (
     <span className="relative inline-flex shrink-0">
       {avatarNode}
-      <span
-        aria-hidden
-        className={cn(
-          "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-sidebar",
-          status === "needs_confirmation" && "bg-warning",
-          status === "running" && "bg-info",
-          status === "paused" && "bg-muted-foreground/60",
-        )}
-      />
+      {status === "needs_confirmation" ? (
+        <span
+          aria-hidden
+          className="absolute -right-0.5 -bottom-0.5 grid size-4 place-items-center rounded-full bg-warning text-3xs leading-none font-bold text-warning-foreground ring-2 ring-sidebar"
+        >
+          !
+        </span>
+      ) : status === "running" ? (
+        <span
+          aria-hidden
+          className="absolute -right-0.5 -bottom-0.5 size-3 rounded-full bg-info ring-2 ring-sidebar"
+        />
+      ) : status === "paused" ? (
+        <span
+          aria-hidden
+          className="absolute -right-0.5 -bottom-0.5 grid size-4 place-items-center rounded-full bg-muted text-muted-foreground ring-2 ring-sidebar"
+        >
+          <PauseIcon className="size-2.5" />
+        </span>
+      ) : unreadCount > 0 ? (
+        <span
+          aria-hidden
+          style={{ backgroundColor: accent }}
+          className="absolute -right-1 -bottom-1 grid h-4 min-w-4 place-items-center rounded-full px-1 text-3xs leading-none font-bold text-white tabular-nums ring-2 ring-sidebar"
+        >
+          {unreadCount > 99 ? "99+" : unreadCount}
+        </span>
+      ) : null}
     </span>
   );
 }
