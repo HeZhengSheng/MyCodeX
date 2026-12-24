@@ -10,6 +10,7 @@ export interface ComposerContextActions {
   openFile: (fileId: string) => void;
   openMention: (path: string) => void;
   openPullRequest: (event: MouseEvent<HTMLElement>, url: string) => void;
+  openTools?: (() => void) | undefined;
 }
 
 export const ComposerContextActionsContext = createContext<ComposerContextActions>({

@@ -183,6 +183,14 @@ describe("splitPromptIntoComposerSegments", () => {
     ]);
   });
 
+  it("splits @mcp: tokens followed by whitespace into mcp segments", () => {
+    expect(splitPromptIntoComposerSegments("Use @mcp:finefr-designer please")).toEqual([
+      { type: "text", text: "Use " },
+      { type: "mcp", name: "finefr-designer", source: "@mcp:finefr-designer" },
+      { type: "text", text: " please" },
+    ]);
+  });
+
   it("keeps context references at their prompt positions", () => {
     expect(
       splitPromptIntoComposerSegments(`Inspect ${terminalReference} @AGENTS.md please`),

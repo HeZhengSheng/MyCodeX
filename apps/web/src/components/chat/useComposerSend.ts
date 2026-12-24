@@ -144,6 +144,7 @@ import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   threadContextsOutsideEnvironment,
 } from "@t3tools/shared/composerContextReferences";
+import { collectMcpMentions } from "@t3tools/shared/composerInlineTokens";
 import {
   draftFanoutSelectionsAtom,
   draftSendState,
@@ -1181,10 +1182,8 @@ export function useComposerSend(input: ComposerSendInput) {
             priorToolOverrides,
             toolProviderId,
           );
-    for (const [, name] of (messageTextForSend ?? "").matchAll(
-      /(?:^|\s)@mcp:([a-z][a-z0-9_-]{0,47})(?=$|[\s.,!?])/g,
-    )) {
-      if (name !== undefined && effectiveTools?.mcpServers[name]?.enabled === false) {
+    for (const { name } of collectMcpMentions(messageTextForSend ?? "")) {
+      if (effectiveTools?.mcpServers[name]?.enabled === false) {
         toolOverrides =
           toolOverrides?.providers?.[toolProviderId]?.mcpServers?.[name] === false
             ? {

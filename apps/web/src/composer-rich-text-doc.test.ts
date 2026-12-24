@@ -75,6 +75,10 @@ const schema = getSchemaByResolvedExtensions(
       model: { default: "" },
       source: { default: "" },
     }),
+    stubAtom("composer-mcp", {
+      name: { default: "" },
+      source: { default: "" },
+    }),
     stubAtom("composer-citation", {
       citation: { default: null },
       source: { default: "" },
@@ -199,6 +203,10 @@ const plainSchema = getSchemaByResolvedExtensions(
     stubAtom("composer-model", {
       instanceId: { default: "" },
       model: { default: "" },
+      source: { default: "" },
+    }),
+    stubAtom("composer-mcp", {
+      name: { default: "" },
       source: { default: "" },
     }),
     stubAtom("composer-citation", {
@@ -997,6 +1005,68 @@ describe("model mention chips", () => {
     expect(serializeEditorDoc(loaded).value).toBe(value);
     const removed = replace(loaded);
     expect(modelAttrs(removed)).toEqual([]);
+    expect(serializeEditorDoc(removed).value).toBe(value);
+  });
+});
+
+describe("mcp mention chips", () => {
+  const skillLabelFor = (name: string) => ({ label: name, description: null });
+  const isFinefrMcp = (name: string) => name === "finefr-designer";
+  const nodeTypes = (doc: ProseMirrorNode) => {
+    const types: string[] = [];
+    doc.descendants((node) => {
+      if (node.type.name.startsWith("composer-")) types.push(node.type.name);
+    });
+    return types;
+  };
+  const mcpAttrs = (doc: ProseMirrorNode) => {
+    const attrs: unknown[] = [];
+    doc.descendants((node) => {
+      if (node.type.name === "composer-mcp") attrs.push(node.attrs);
+    });
+    return attrs;
+  };
+  const replace = (doc: ProseMirrorNode, isKnownMcp?: typeof isFinefrMcp) => {
+    const transaction = EditorState.create({ doc }).tr;
+    for (const { from, to, node } of skillChipReplacements(
+      doc,
+      skillLabelFor,
+      undefined,
+      isKnownMcp,
+    )) {
+      transaction.replaceWith(from, to, node);
+    }
+    return transaction.doc;
+  };
+  const chip = { name: "finefr-designer", source: "@mcp:finefr-designer" };
+
+  it.each([
+    ["Use @mcp:finefr-designer now", [chip]],
+    ["Use @mcp:unknown-server now", []],
+    ["Use @mcp:finefr-designer", []],
+  ])(
+    "chips only a known MCP server followed by whitespace without falling back to file mention: %s",
+    (value, expected) => {
+      const doc = ProseMirrorNode.fromJSON(
+        schema,
+        buildDocJson(value, skillLabelFor, { isKnownMcp: isFinefrMcp }),
+      );
+      doc.check();
+      expect(mcpAttrs(doc)).toEqual(expected);
+      expect(nodeTypes(doc)).not.toContain("composer-mention");
+      expect(serializeEditorDoc(doc).value).toBe(value);
+    },
+  );
+
+  it("reconciles MCP chips when servers load or change", () => {
+    const value = "Use @mcp:finefr-designer now";
+    const text = ProseMirrorNode.fromJSON(schema, buildDocJson(value, skillLabelFor));
+    expect(mcpAttrs(text)).toEqual([]);
+    const loaded = replace(text, isFinefrMcp);
+    expect(mcpAttrs(loaded)).toEqual([chip]);
+    expect(serializeEditorDoc(loaded).value).toBe(value);
+    const removed = replace(loaded);
+    expect(mcpAttrs(removed)).toEqual([]);
     expect(serializeEditorDoc(removed).value).toBe(value);
   });
 });

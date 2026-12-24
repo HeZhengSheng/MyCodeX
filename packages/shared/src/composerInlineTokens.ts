@@ -21,6 +21,13 @@ export type ComposerInlineToken =
       readonly source: string;
       readonly start: number;
       readonly end: number;
+    }
+  | {
+      readonly type: "mcp";
+      readonly value: string;
+      readonly source: string;
+      readonly start: number;
+      readonly end: number;
     };
 
 export interface CollectComposerInlineTokensOptions {
@@ -46,6 +53,33 @@ const WINDOWS_DRIVE_PATH_REGEX = /^[A-Za-z]:[\\/]/;
 const SCOPED_PACKAGE_REFERENCE_REGEX =
   /^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._-]*(?:\/[^\s@"]+)*$/;
 const DECORATOR_CALL_REFERENCE_REGEX = /^[\p{ID_Start}_$][\p{ID_Continue}.$\u200c\u200d]*\(/u;
+const MCP_MENTION_NAME_REGEX = /^mcp:([a-z][a-z0-9_-]{0,47})$/;
+const MCP_MENTION_SOURCE = /(^|\s)@mcp:([a-z][a-z0-9_-]{0,47})/.source;
+const MCP_MENTION_PATTERN = new RegExp(`${MCP_MENTION_SOURCE}(?=$|[\\s.,!?])`, "g");
+
+export function collectMcpMentions(text: string): ReadonlyArray<{
+  readonly name: string;
+  readonly source: string;
+  readonly start: number;
+  readonly end: number;
+}> {
+  if (!text.includes("@mcp:")) return [];
+  const occurrences: Array<{
+    readonly name: string;
+    readonly source: string;
+    readonly start: number;
+    readonly end: number;
+  }> = [];
+  for (const match of text.matchAll(MCP_MENTION_PATTERN)) {
+    const prefix = match[1] ?? "";
+    const name = match[2];
+    if (!name) continue;
+    const start = match.index + prefix.length;
+    const end = match.index + match[0].length;
+    occurrences.push({ name, source: text.slice(start, end), start, end });
+  }
+  return occurrences;
+}
 
 function collectMentionTokens(text: string): ComposerInlineToken[] {
   const matches: ComposerInlineToken[] = [];
@@ -98,6 +132,19 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
     }
     const start = (match.index ?? 0) + prefix.length;
     const end = start + fullMatch.length - prefix.length;
+    if (quotedPath === undefined && path.startsWith("mcp:")) {
+      const mcpMatch = MCP_MENTION_NAME_REGEX.exec(path);
+      if (mcpMatch?.[1]) {
+        matches.push({
+          type: "mcp",
+          value: mcpMatch[1],
+          source: text.slice(start, end),
+          start,
+          end,
+        });
+      }
+      continue;
+    }
     matches.push({
       type: "mention",
       value: path,

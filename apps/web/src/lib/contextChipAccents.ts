@@ -14,6 +14,7 @@ export const CONTEXT_CHIP_ACCENTS = {
   "pr-closed": "oklch(0.62 0.16 16)",
   skill: "oklch(0.62 0.16 322)",
   model: "oklch(0.62 0.13 105)",
+  mcp: "oklch(0.62 0.13 195)",
   thread: "oklch(0.62 0.12 190)",
   environment: "oklch(0.62 0.11 145)",
   citation: "oklch(0.62 0.16 259)",

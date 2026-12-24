@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   collectComposerInlineTokens as collectWithoutMath,
+  collectMcpMentions,
   type CollectComposerInlineTokensOptions,
   composerFileLinksToPlainText,
   composerMathRanges,
@@ -374,5 +375,46 @@ describe("composerFileLinksToPlainText", () => {
     expect(composerFileLinksToPlainText("See [WIP and [app.ts](src/app.ts) please")).toBe(
       "See [WIP and app.ts please",
     );
+  });
+});
+
+describe("MCP mentions", () => {
+  it("parses @mcp: tokens as mcp instead of file mentions while keeping quoted paths", () => {
+    expect(collectComposerInlineTokens("Use @mcp:finefr-designer please")).toEqual([
+      {
+        type: "mcp",
+        value: "finefr-designer",
+        source: "@mcp:finefr-designer",
+        start: 4,
+        end: 24,
+      },
+    ]);
+    expect(collectComposerInlineTokens("Skip @mcp:InvalidName please")).toEqual([]);
+    expect(collectComposerInlineTokens('Inspect @"mcp:finefr-designer" please')).toEqual([
+      {
+        type: "mention",
+        value: "mcp:finefr-designer",
+        source: '@"mcp:finefr-designer"',
+        start: 8,
+        end: 30,
+      },
+    ]);
+  });
+
+  it("collects @mcp: mentions at end of text or before sentence punctuation", () => {
+    expect(collectMcpMentions("Check @mcp:finefr-designer, then @mcp:fdl_query.")).toEqual([
+      {
+        name: "finefr-designer",
+        source: "@mcp:finefr-designer",
+        start: 6,
+        end: 26,
+      },
+      {
+        name: "fdl_query",
+        source: "@mcp:fdl_query",
+        start: 33,
+        end: 47,
+      },
+    ]);
   });
 });

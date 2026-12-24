@@ -11,6 +11,7 @@ import {
   MonitorIcon,
   MousePointerClickIcon,
   QuoteIcon,
+  ServerIcon,
   TerminalIcon,
 } from "lucide-react";
 import type { ReactElement } from "react";
@@ -25,6 +26,7 @@ import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { ContextChipShell } from "../contextChipParts";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { SkillChipIcon } from "./SkillInlineText";
+import type { McpMentionCandidate } from "./matchChatMentions";
 
 type Theme = "light" | "dark";
 
@@ -61,6 +63,7 @@ function resolvedContextRecord(
 export function CollapsedComposerPromptPreview(props: {
   prompt: string;
   skills: ReadonlyArray<ServerProviderSkill>;
+  mcpServers?: ReadonlyArray<McpMentionCandidate>;
   contextRecords: ComposerDraftContextRecords;
   theme: Theme;
 }) {
@@ -74,6 +77,17 @@ export function CollapsedComposerPromptPreview(props: {
       // The editor's model chip is a popover trigger, which cannot nest in the row's button.
       case "model":
         return segment.source;
+      case "mcp": {
+        const known = props.mcpServers?.some((candidate) => candidate.name === segment.name);
+        return known ? (
+          <ContextChip key={key} kind="mcp">
+            <ServerIcon aria-hidden="true" />
+            <ContextChipLabel>{segment.name}</ContextChipLabel>
+          </ContextChip>
+        ) : (
+          segment.source
+        );
+      }
       case "citation":
         return (
           <ContextChip key={key} kind="citation">

@@ -3854,6 +3854,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     <CollapsedComposerPromptPreview
                       prompt={prompt}
                       skills={enabledProviderSkills}
+                      mcpServers={mcpServers}
                       contextRecords={composerContextRecords}
                       theme={resolvedTheme}
                     />
@@ -4002,7 +4003,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onPreviewFileIdChange={setPreviewFileId}
                   />
                 ) : null}
-                <ComposerContextActionsContext value={composerContextActions}>
+                <ComposerContextActionsContext
+                  value={{
+                    ...composerContextActions,
+                    openTools: toolsAvailable ? () => setToolsOpen(true) : undefined,
+                  }}
+                >
                   <ComposerPromptEditor
                     draftKey={composerDraftTargetKey}
                     // Switching threads lands focus here, so the label names the thread.
@@ -4030,6 +4036,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     buildContextClipboardFragment={buildContextClipboardFragmentStable}
                     importContextFragment={importContextFragmentStable}
                     skills={enabledProviderSkills}
+                    mcpServers={mcpServers}
                     className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}
                     onChange={onPromptChangeStable}
                     onCommandKeyDown={onComposerCommandKeyStable}

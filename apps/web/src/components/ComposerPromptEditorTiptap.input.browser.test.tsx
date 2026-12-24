@@ -23,7 +23,7 @@ import { redoDepth, undoDepth } from "@tiptap/pm/history";
 import { NodeSelection } from "@tiptap/pm/state";
 import { createElement, createRef, useEffect, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, fakeTimers, render } from "../../test/render";
@@ -36,6 +36,7 @@ import {
   type ComposerPromptEditorHandle,
   type ComposerPromptEditorProps,
 } from "./ComposerPromptEditorTiptap";
+import { ComposerContextActionsContext } from "./composerContextActions";
 
 vi.mock(import("../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
@@ -1621,4 +1622,50 @@ it("lets a one-line placeholder's button take clicks and passes the rest to the 
   await vi.waitFor(() => expect(editor.view.hasFocus()).toBe(true));
   await userEvent.click(screen.getByRole("button", { name: "Tab" }));
   expect(onClick).toHaveBeenCalledOnce();
+});
+
+it("renders @mcp: as an MCP chip with a popover instead of opening a file mention", async () => {
+  const openMention = vi.fn();
+  const openTools = vi.fn();
+  await using screen = await render(
+    <ComposerContextActionsContext
+      value={{
+        environmentId: EnvironmentId.make("env-1"),
+        expandImage: () => {},
+        expandVideo: () => {},
+        openFile: () => {},
+        openMention,
+        openPullRequest: () => {},
+        openTools,
+      }}
+    >
+      <ComposerPromptEditor
+        editorRef={createRef<ComposerPromptEditorHandle>()}
+        value="Use @mcp:finefr-designer "
+        cursor={"Use @mcp:finefr-designer ".length}
+        richTextEnabled
+        contextRecords={new Map()}
+        skills={[]}
+        mcpServers={[
+          { name: "finefr-designer", enabled: false, description: "FineReport designer tools" },
+        ]}
+        disabled={false}
+        placeholder=""
+        onChange={() => {}}
+        onPaste={() => {}}
+      />
+    </ComposerContextActionsContext>,
+  );
+  const editor = editorIn(screen.container);
+  expect(editor.state.doc.nodeAt(5)?.type.name).toBe("composer-mcp");
+
+  const chip = screen.getByRole("button", { name: /MCP server finefr-designer/ });
+  expect(chip).toHaveTextContent("finefr-designer");
+  await userEvent.click(chip);
+
+  expect(openMention).not.toHaveBeenCalled();
+  await expect.element(page.getByText("FineReport designer tools")).toBeVisible();
+  await expect.element(page.getByText("Enable on send")).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Manage tools" }));
+  expect(openTools).toHaveBeenCalledOnce();
 });
