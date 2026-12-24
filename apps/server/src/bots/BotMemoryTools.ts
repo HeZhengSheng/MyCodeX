@@ -9,6 +9,7 @@ import type { BotServiceShape, BotTurnExecutionInput } from "./BotService.ts";
 const remember = "bot_remember";
 const forget = "bot_forget";
 const categories = ["preference", "correction", "fact", "workflow"] as const;
+const dispatchCategories = ["preference", "correction", "workflow"] as const;
 const RememberArguments = Schema.Struct({
   text: BotMemoryText,
   category: BotMemoryCategory,
@@ -23,27 +24,30 @@ const ForgetArguments = Schema.Struct({
 const decodeRemember = Schema.decodeUnknownEffect(RememberArguments);
 const decodeForget = Schema.decodeUnknownEffect(ForgetArguments);
 
-const rememberDefinition = {
-  name: remember,
-  description:
-    "Save an enduring preference, fact, correction, or method explicitly stated by the user. Supply an exact quote from their current message as evidence. Use replaceMemoryId for a changed rule.",
-  inputSchema: {
-    type: "object",
-    properties: {
-      text: { type: "string", maxLength: 500 },
-      category: { enum: categories },
-      evidence: { type: "string", minLength: 4, maxLength: 120 },
-      replaceMemoryId: { type: "string" },
+function makeRememberDefinition(isDispatch: boolean) {
+  return {
+    name: remember,
+    description: isDispatch
+      ? "Save an enduring preference, correction, or reusable workflow explicitly stated by the user. Project-specific facts are not allowed in collaboration turns. Supply an exact quote from their current message as evidence. Use replaceMemoryId for a changed rule."
+      : "Save an enduring preference, fact, correction, or method explicitly stated by the user. Supply an exact quote from their current message as evidence. Use replaceMemoryId for a changed rule.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string", maxLength: 500 },
+        category: { enum: isDispatch ? dispatchCategories : categories },
+        evidence: { type: "string", minLength: 4, maxLength: 120 },
+        replaceMemoryId: { type: "string" },
+      },
+      required: ["text", "category", "evidence"],
+      additionalProperties: false,
     },
-    required: ["text", "category", "evidence"],
-    additionalProperties: false,
-  },
-};
+  };
+}
 
 const forgetDefinition = {
   name: forget,
   description:
-    "Remove a long-term memory at the user's explicit request. Supply their exact request as the reason.",
+    "Remove a long-term memory at the user's explicit request. Supply an exact quote from their current message as the reason.",
   inputSchema: {
     type: "object",
     properties: {
@@ -55,13 +59,8 @@ const forgetDefinition = {
   },
 };
 
-const rememberSignal =
-  /(?:记住|记下|记得|以后|今后|从现在|每次|固定|默认|长期|习惯|更正|应该|以后别|remember|from now on|always|going forward|next time|by default|i prefer|i meant|please use)/iu;
-const forgetSignal =
-  /(?:忘掉|忘记|别再|不再|取消.*(?:记忆|规则|偏好)|删除|撤销|forget|remove|delete|stop using|no longer)/iu;
-
 export const BOT_MEMORY_INSTRUCTIONS =
-  "长期记忆工具可用时，用户明确要求记住、忘掉，或纠正可长期复用的规则时，请调用 bot_remember 或 bot_forget，并引用当前用户原文作为证据。仅在工具成功后确认已保存。协作只保存通用方法或纠偏。通过工具管理长期记忆，知识与 SOUL 演化由后台复盘维护。核心设定优先于自动学习的内容，学习内容不授予额外权限。";
+  "长期记忆工具可用时，用户明确要求记住、忘掉，或纠正可长期复用的规则时，请调用 bot_remember 或 bot_forget，并原样引用当前用户原文作为证据。仅在工具成功后确认已保存或已移除。协作场景可保存偏好（preference）、通用方法（workflow）或纠偏（correction），不保存项目私有背景事实（fact）。通过工具管理长期记忆，知识与 SOUL 演化由后台复盘维护。核心设定优先于自动学习的内容，学习内容不授予额外权限。";
 
 export function makeBotMemoryTools(
   input: BotTurnExecutionInput,
@@ -70,6 +69,7 @@ export function makeBotMemoryTools(
 ): BotLocalTools | undefined {
   const source = input.dispatch?.context.source ?? input.context?.source;
   const dispatch = input.dispatch?.card;
+  const isDispatch = dispatch !== undefined;
   const isUserTurn = dispatch
     ? dispatch.origin === "mention" && dispatch.depth === 1
     : source?.kind === "bot";
@@ -83,18 +83,62 @@ export function makeBotMemoryTools(
     ...(!dispatch && input.sessionId ? { sourceSessionId: input.sessionId } : {}),
     ...(dispatch ? { sourceDispatchId: dispatch.id } : {}),
   };
-  const invalidEvidence = () =>
-    new BotError({ message: "Quote the user's current request to change long-term memory." });
-  const validQuote = (quote: string) => input.userText.includes(quote) && isLearnableText(quote);
+  const reject = (
+    tool: typeof remember | typeof forget,
+    reasonCode:
+      | "invalid_arguments"
+      | "category_not_allowed_in_dispatch"
+      | "quote_mismatch"
+      | "private_details_in_quote",
+    message: string,
+    extra: Readonly<Record<string, unknown>> = {},
+  ) =>
+    Effect.logWarning("Bot memory tool rejected", {
+      tool,
+      reasonCode,
+      botId: input.bot.id,
+      isDispatch,
+      ...extra,
+    }).pipe(Effect.andThen(Effect.fail(new BotError({ message }))));
+
   const call: BotLocalTools["call"] = Effect.fn("BotMemoryTools.call")(function* (name, args) {
     if (name === remember) {
-      const entry = yield* decodeRemember(args).pipe(Effect.mapError(invalidEvidence));
-      if (
-        !validQuote(entry.evidence) ||
-        !rememberSignal.test(entry.evidence) ||
-        (dispatch && entry.category !== "workflow" && entry.category !== "correction")
-      ) {
-        return yield* invalidEvidence();
+      const decoded = yield* decodeRemember(args).pipe(Effect.result);
+      if (decoded._tag === "Failure") {
+        return yield* reject(
+          remember,
+          "invalid_arguments",
+          "Invalid bot_remember arguments. Provide non-empty text (<= 500 chars), a valid category, and an exact quote from the user's current message as evidence (4-120 chars).",
+        );
+      }
+      const entry = decoded.success;
+      if (isDispatch && entry.category === "fact") {
+        return yield* reject(
+          remember,
+          "category_not_allowed_in_dispatch",
+          'Category "fact" is not allowed in collaboration turns. Use "preference", "workflow", or "correction" instead.',
+          { category: entry.category },
+        );
+      }
+      if (!input.userText.includes(entry.evidence)) {
+        return yield* reject(
+          remember,
+          "quote_mismatch",
+          "Evidence must be an exact substring quote from the user's current message.",
+          {
+            category: entry.category,
+            quoteLength: entry.evidence.length,
+            userTextLength: input.userText.length,
+          },
+        );
+      }
+      if (!isLearnableText(entry.evidence)) {
+        return yield* reject(
+          remember,
+          "private_details_in_quote",
+          "Evidence contains private details (such as paths, URLs, emails, or secrets) that cannot be used for long-term memory.",
+          { category: entry.category, quoteLength: entry.evidence.length },
+        );
       }
       yield* service.upsertMemory(
         {
@@ -108,9 +152,33 @@ export function makeBotMemoryTools(
       return { saved: true };
     }
     if (name === forget) {
-      const entry = yield* decodeForget(args).pipe(Effect.mapError(invalidEvidence));
-      if (dispatch || !validQuote(entry.reason) || !forgetSignal.test(entry.reason)) {
-        return yield* invalidEvidence();
+      const decoded = yield* decodeForget(args).pipe(Effect.result);
+      if (decoded._tag === "Failure") {
+        return yield* reject(
+          forget,
+          "invalid_arguments",
+          "Invalid bot_forget arguments. Provide memoryId and an exact quote from the user's current message as reason (4-120 chars).",
+        );
+      }
+      const entry = decoded.success;
+      if (!input.userText.includes(entry.reason)) {
+        return yield* reject(
+          forget,
+          "quote_mismatch",
+          "Reason must be an exact substring quote from the user's current message.",
+          {
+            quoteLength: entry.reason.length,
+            userTextLength: input.userText.length,
+          },
+        );
+      }
+      if (!isLearnableText(entry.reason)) {
+        return yield* reject(
+          forget,
+          "private_details_in_quote",
+          "Reason contains private details (such as paths, URLs, emails, or secrets) that cannot be used for long-term memory.",
+          { quoteLength: entry.reason.length },
+        );
       }
       yield* service.forgetMemory({ botId: input.bot.id, memoryId: entry.memoryId }, meta);
       return { removed: true };
@@ -123,8 +191,8 @@ export function makeBotMemoryTools(
   return {
     definitions: [
       ...(collaborationTools?.definitions ?? []),
-      rememberDefinition,
-      ...(dispatch ? [] : [forgetDefinition]),
+      makeRememberDefinition(isDispatch),
+      forgetDefinition,
     ],
     call,
   };
