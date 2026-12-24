@@ -1,15 +1,19 @@
 import type { BotRecord } from "@t3tools/contracts";
 import { BotIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
+import { botAccentRingStyle, resolveBotAccentColor } from "./botTheme";
 
 export type BotAvatarIdentity = Pick<BotRecord, "name" | "avatar"> & {
   avatarColor?: string | undefined;
 };
 
 const avatarSizes = {
-  default: "size-8 rounded-lg text-xs",
+  default: "size-8 rounded-xl text-xs",
   compact: "size-5 rounded-md text-2xs",
   inline: "size-[1em] rounded-[3px]",
+  md: "size-9 rounded-xl text-sm",
+  lg: "size-12 rounded-2xl text-base",
+  xl: "size-14 rounded-2xl text-lg",
 } as const;
 
 const mascotAssets = import.meta.glob("./bot-mascots/*.svg", {
@@ -33,31 +37,46 @@ export function BotAvatar({
   avatar,
   avatarColor,
   size = "default",
-}: Partial<BotAvatarIdentity> & { size?: keyof typeof avatarSizes }) {
+  status = null,
+  accentRing = false,
+  className,
+}: Partial<BotAvatarIdentity> & {
+  size?: keyof typeof avatarSizes;
+  status?: "running" | "needs_confirmation" | "paused" | null;
+  accentRing?: boolean;
+  className?: string;
+}) {
   const mascot = avatar?.startsWith("mascot:") ? avatar.slice(7) : null;
   const mascotUrl = mascot ? mascotAssets[`./bot-mascots/${mascot}.svg`] : undefined;
   const imageUrl =
     typeof mascotUrl === "string" ? mascotUrl : isCustomBotAvatar(avatar) ? avatar : undefined;
   const initial = Array.from(name.trim())[0]?.toLocaleUpperCase();
-  return (
+  const accent = resolveBotAccentColor(avatarColor);
+
+  const avatarNode = (
     <span
       aria-hidden
       className={cn(
-        "grid shrink-0 place-items-center overflow-hidden bg-sidebar-row-selected leading-none font-semibold text-sidebar-foreground select-none",
+        "grid shrink-0 place-items-center overflow-hidden bg-sidebar-row-selected leading-none font-semibold text-sidebar-foreground select-none transition-transform duration-150",
         avatarSizes[size],
+        status === "running" && "animate-pulse",
+        className,
       )}
-      style={
-        typeof imageUrl !== "string" && avatarColor
-          ? { backgroundColor: avatarColor, color: "white" }
-          : undefined
-      }
+      style={{
+        ...(typeof imageUrl !== "string"
+          ? { backgroundColor: accent, color: "white" }
+          : {
+              backgroundColor: `color-mix(in srgb, ${accent} 16%, var(--muted))`,
+            }),
+        ...(accentRing ? botAccentRingStyle(accent) : undefined),
+      }}
     >
       {typeof imageUrl === "string" ? (
         <img
           src={imageUrl}
           alt=""
-          width={32}
-          height={32}
+          width={56}
+          height={56}
           className="size-full object-cover"
           draggable={false}
         />
@@ -66,6 +85,25 @@ export function BotAvatar({
       ) : (
         <BotIcon className={size === "default" ? "size-4" : "size-3.5"} />
       )}
+    </span>
+  );
+
+  if (!status) {
+    return avatarNode;
+  }
+
+  return (
+    <span className="relative inline-flex shrink-0">
+      {avatarNode}
+      <span
+        aria-hidden
+        className={cn(
+          "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-sidebar",
+          status === "needs_confirmation" && "bg-warning",
+          status === "running" && "bg-info",
+          status === "paused" && "bg-muted-foreground/60",
+        )}
+      />
     </span>
   );
 }

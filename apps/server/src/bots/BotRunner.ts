@@ -248,8 +248,9 @@ function buildPersonaResponseInstruction(botName: string): string {
 }
 
 function buildWorkspaceContextBlock(bot: BotRecord, wsCtx: BotWorkspaceContext): string[] {
+  const roleSuffix = bot.roleTitle ? `（岗位头衔：${bot.roleTitle}）` : "";
   return [
-    `你是数字员工「${bot.name}」，运行在 MX Code 纯本地工作区（${bot.workspaceDir}，不绑定任何 Git 仓库）。`,
+    `你是数字员工「${bot.name}」${roleSuffix}，运行在 MX Code 纯本地工作区（${bot.workspaceDir}，不绑定任何 Git 仓库）。`,
     "",
     "## 角色身份、人格与职责（SOUL.md）",
     cleanSoulText(wsCtx.soul),

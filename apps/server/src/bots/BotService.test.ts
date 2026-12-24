@@ -32,6 +32,7 @@ it.effect("creates a non-git bot workspace with the supplied instructions and to
       const bots = yield* BotService;
       const created = yield* bots.upsert({
         name: "数据平台运维 Bot",
+        roleTitle: "数据平台运维",
         soul: "协助团队审批 FineBI 角色与巡检 FDL 告警。",
         primaryModel: "claude-sonnet",
         avatar: "mascot:E1",
@@ -39,6 +40,7 @@ it.effect("creates a non-git bot workspace with the supplied instructions and to
       });
 
       assert.strictEqual(created.bot.name, "数据平台运维 Bot");
+      assert.strictEqual(created.bot.roleTitle, "数据平台运维");
       assert.strictEqual(created.bot.paused, false);
       assert.isTrue(yield* fs.exists(path.join(created.bot.workspaceDir, "SOUL.md")));
       assert.isTrue(yield* fs.exists(path.join(created.bot.workspaceDir, "knowledge")));
@@ -55,6 +57,23 @@ it.effect("creates a non-git bot workspace with the supplied instructions and to
       const paused = yield* bots.setPaused({ id: created.bot.id, paused: true });
       assert.strictEqual(paused.bot.paused, true);
       assert.strictEqual(paused.bot.avatar, "mascot:E1");
+      const updatedNoRole = yield* bots.upsert({
+        id: created.bot.id,
+        name: "数据平台运维 Bot",
+        soul: created.bot.soul,
+        primaryModel: created.bot.primaryModel,
+        fallbackModel: created.bot.fallbackModel,
+      });
+      assert.strictEqual(updatedNoRole.bot.roleTitle, "数据平台运维");
+      const clearedRole = yield* bots.upsert({
+        id: created.bot.id,
+        name: "数据平台运维 Bot",
+        roleTitle: null,
+        soul: created.bot.soul,
+        primaryModel: created.bot.primaryModel,
+        fallbackModel: created.bot.fallbackModel,
+      });
+      assert.isUndefined(clearedRole.bot.roleTitle);
 
       const second = yield* bots.upsert({
         name: "Second",

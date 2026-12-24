@@ -26,6 +26,7 @@ export function BotPromptEditor(props: {
   readonly onPaste?: ComponentProps<typeof ComposerPromptEditorTiptap>["onPaste"];
   readonly disabled: boolean;
   readonly embedded?: boolean;
+  readonly capsule?: boolean;
 }) {
   const gt = useGT();
   const editor = useRef<ComposerPromptEditorHandle>(null);
@@ -102,7 +103,11 @@ export function BotPromptEditor(props: {
             selected ? composerSuggestionOptionId(listId, selected.id) : undefined
           }
           className={
-            props.embedded ? "min-h-11 px-3.5 pt-3 pb-1.5 text-sm" : "min-h-14 px-3 py-2 text-sm"
+            props.capsule
+              ? "min-h-9 px-1.5 py-1.5 text-sm"
+              : props.embedded
+                ? "min-h-11 px-3.5 pt-3 pb-1.5 text-sm"
+                : "min-h-14 px-3 py-2 text-sm"
           }
           onChange={(value, collapsed, expanded) => {
             props.onChange(value);

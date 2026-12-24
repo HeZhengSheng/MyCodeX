@@ -1,0 +1,300 @@
+import type { BotDispatchRequest, BotRecord } from "@t3tools/contracts";
+import { msg } from "gt-react";
+import { useSyncExternalStore } from "react";
+
+import { m } from "../../i18n/messages";
+
+export interface BotSidebarGroup {
+  readonly id: string;
+  readonly name: string;
+  readonly botIds: readonly string[];
+}
+
+export interface BotSidebarPrefs {
+  readonly pinnedIds: readonly string[];
+  readonly groups: readonly BotSidebarGroup[];
+  readonly collapsedGroupIds: readonly string[];
+  readonly lastReadAtByBotId: Readonly<Record<string, string>>;
+  readonly unreadFlagIds: readonly string[];
+  readonly filterMode: "all" | "unread";
+  readonly baselineIso: string;
+}
+
+const STORAGE_KEY = "mxcode:bot-sidebar-prefs:v1";
+
+const DEFAULT_PREFS: BotSidebarPrefs = {
+  pinnedIds: [],
+  groups: [],
+  collapsedGroupIds: [],
+  lastReadAtByBotId: {},
+  unreadFlagIds: [],
+  filterMode: "all",
+  baselineIso: new Date().toISOString(),
+};
+
+let cachedRaw: string | null = null;
+let cachedSnapshot: BotSidebarPrefs = DEFAULT_PREFS;
+const listeners = new Set<() => void>();
+
+function getStorage(): Storage | null {
+  try {
+    return typeof globalThis.localStorage !== "undefined" ? globalThis.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizePrefs(parsed: unknown): BotSidebarPrefs {
+  if (!parsed || typeof parsed !== "object") return DEFAULT_PREFS;
+  const obj = parsed as Record<string, unknown>;
+  const pinnedIds = Array.isArray(obj.pinnedIds)
+    ? obj.pinnedIds.filter((v): v is string => typeof v === "string")
+    : [];
+  const fallbackGroupName = m(msg("未命名分组"));
+  const groups: BotSidebarGroup[] = Array.isArray(obj.groups)
+    ? obj.groups
+        .filter((g): g is Record<string, unknown> => Boolean(g && typeof g === "object"))
+        .map((g) => ({
+          id: typeof g.id === "string" ? g.id : `grp_${Math.random().toString(36).slice(2, 8)}`,
+          name: typeof g.name === "string" && g.name.trim() ? g.name.trim() : fallbackGroupName,
+          botIds: Array.isArray(g.botIds)
+            ? g.botIds.filter((v): v is string => typeof v === "string")
+            : [],
+        }))
+    : [];
+  const collapsedGroupIds = Array.isArray(obj.collapsedGroupIds)
+    ? obj.collapsedGroupIds.filter((v): v is string => typeof v === "string")
+    : [];
+  const lastReadAtByBotId: Record<string, string> = {};
+  if (obj.lastReadAtByBotId && typeof obj.lastReadAtByBotId === "object") {
+    for (const [key, val] of Object.entries(obj.lastReadAtByBotId)) {
+      if (typeof val === "string") lastReadAtByBotId[key] = val;
+    }
+  }
+  const unreadFlagIds = Array.isArray(obj.unreadFlagIds)
+    ? obj.unreadFlagIds.filter((v): v is string => typeof v === "string")
+    : [];
+  const filterMode = obj.filterMode === "unread" ? "unread" : "all";
+  const baselineIso =
+    typeof obj.baselineIso === "string" ? obj.baselineIso : DEFAULT_PREFS.baselineIso;
+
+  return {
+    pinnedIds,
+    groups,
+    collapsedGroupIds,
+    lastReadAtByBotId,
+    unreadFlagIds,
+    filterMode,
+    baselineIso,
+  };
+}
+
+function readPrefs(): BotSidebarPrefs {
+  const storage = getStorage();
+  if (!storage) return cachedSnapshot;
+  try {
+    const raw = storage.getItem(STORAGE_KEY);
+    if (!raw) {
+      const fresh: BotSidebarPrefs = {
+        ...DEFAULT_PREFS,
+        baselineIso: new Date().toISOString(),
+      };
+      const serialized = JSON.stringify(fresh);
+      storage.setItem(STORAGE_KEY, serialized);
+      cachedRaw = serialized;
+      cachedSnapshot = fresh;
+      return cachedSnapshot;
+    }
+    if (raw === cachedRaw) return cachedSnapshot;
+    cachedRaw = raw;
+    cachedSnapshot = normalizePrefs(JSON.parse(raw));
+    return cachedSnapshot;
+  } catch {
+    return cachedSnapshot;
+  }
+}
+
+function writePrefs(updater: (prev: BotSidebarPrefs) => BotSidebarPrefs) {
+  const prev = readPrefs();
+  const next = updater(prev);
+  cachedSnapshot = next;
+  const storage = getStorage();
+  if (storage) {
+    try {
+      const serialized = JSON.stringify(next);
+      cachedRaw = serialized;
+      storage.setItem(STORAGE_KEY, serialized);
+    } catch {
+      // Ignore storage quota / privacy mode errors
+    }
+  }
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === STORAGE_KEY) {
+      cachedRaw = null;
+      listener();
+    }
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("storage", onStorage);
+  }
+  return () => {
+    listeners.delete(listener);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("storage", onStorage);
+    }
+  };
+}
+
+export function useBotSidebarPrefs(): BotSidebarPrefs {
+  return useSyncExternalStore(subscribe, readPrefs, () => DEFAULT_PREFS);
+}
+
+export function setBotSidebarFilterMode(filterMode: "all" | "unread") {
+  writePrefs((prev) => (prev.filterMode === filterMode ? prev : { ...prev, filterMode }));
+}
+
+export function toggleBotPinned(botId: string) {
+  writePrefs((prev) => {
+    const exists = prev.pinnedIds.includes(botId);
+    return {
+      ...prev,
+      pinnedIds: exists ? prev.pinnedIds.filter((id) => id !== botId) : [botId, ...prev.pinnedIds],
+    };
+  });
+}
+
+export function createBotSidebarGroup(name: string, initialBotId?: string) {
+  const trimmed = name.trim();
+  if (!trimmed) return;
+  const id = `grp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  writePrefs((prev) => ({
+    ...prev,
+    groups: [
+      ...prev.groups.map((group) =>
+        initialBotId
+          ? { ...group, botIds: group.botIds.filter((idItem) => idItem !== initialBotId) }
+          : group,
+      ),
+      {
+        id,
+        name: trimmed,
+        botIds: initialBotId ? [initialBotId] : [],
+      },
+    ],
+  }));
+}
+
+export function deleteBotSidebarGroup(groupId: string) {
+  writePrefs((prev) => ({
+    ...prev,
+    groups: prev.groups.filter((group) => group.id !== groupId),
+    collapsedGroupIds: prev.collapsedGroupIds.filter((id) => id !== groupId),
+  }));
+}
+
+export function toggleBotGroupCollapsed(groupId: string) {
+  writePrefs((prev) => {
+    const collapsed = prev.collapsedGroupIds.includes(groupId);
+    return {
+      ...prev,
+      collapsedGroupIds: collapsed
+        ? prev.collapsedGroupIds.filter((id) => id !== groupId)
+        : [...prev.collapsedGroupIds, groupId],
+    };
+  });
+}
+
+export function assignBotToSidebarGroup(botId: string, groupId: string | null) {
+  writePrefs((prev) => ({
+    ...prev,
+    groups: prev.groups.map((group) => {
+      const filtered = group.botIds.filter((id) => id !== botId);
+      if (groupId && group.id === groupId) {
+        return { ...group, botIds: [...filtered, botId] };
+      }
+      return { ...group, botIds: filtered };
+    }),
+  }));
+}
+
+export function markBotRead(botId: string, timestamp?: string) {
+  const readAt = timestamp ?? new Date().toISOString();
+  writePrefs((prev) => {
+    const current = prev.lastReadAtByBotId[botId];
+    const hasFlag = prev.unreadFlagIds.includes(botId);
+    if (!hasFlag && current && current >= readAt) return prev;
+    return {
+      ...prev,
+      unreadFlagIds: prev.unreadFlagIds.filter((id) => id !== botId),
+      lastReadAtByBotId: {
+        ...prev.lastReadAtByBotId,
+        [botId]: current && current > readAt ? current : readAt,
+      },
+    };
+  });
+}
+
+export function toggleBotUnreadFlag(botId: string, unread: boolean) {
+  writePrefs((prev) => {
+    const exists = prev.unreadFlagIds.includes(botId);
+    if (unread && exists) return prev;
+    if (!unread && !exists) return prev;
+    return {
+      ...prev,
+      unreadFlagIds: unread
+        ? [...prev.unreadFlagIds, botId]
+        : prev.unreadFlagIds.filter((id) => id !== botId),
+    };
+  });
+}
+
+export function getBotUnreadCount(
+  bot: BotRecord,
+  dispatches: readonly BotDispatchRequest[],
+  prefs: BotSidebarPrefs,
+): number {
+  const cutoff = prefs.lastReadAtByBotId[bot.id] ?? prefs.baselineIso;
+  const sessions = bot.sessions ?? [];
+  let count = 0;
+
+  for (const session of sessions) {
+    if (session.archivedAt) continue;
+    for (const msgEntry of session.messages) {
+      if (
+        msgEntry.role === "bot" &&
+        msgEntry.dispatchId === undefined &&
+        msgEntry.createdAt > cutoff
+      ) {
+        count += 1;
+      }
+    }
+  }
+  if (sessions.length === 0) {
+    for (const msgEntry of bot.messages) {
+      if (
+        msgEntry.role === "bot" &&
+        msgEntry.dispatchId === undefined &&
+        msgEntry.createdAt > cutoff
+      ) {
+        count += 1;
+      }
+    }
+  }
+  for (const dispatch of dispatches) {
+    const ts = dispatch.updatedAt ?? dispatch.createdAt;
+    if (dispatch.status === "completed" && ts > cutoff) {
+      count += 1;
+    }
+  }
+  if (count === 0 && prefs.unreadFlagIds.includes(bot.id)) {
+    return 1;
+  }
+  return count;
+}

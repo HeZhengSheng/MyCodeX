@@ -100,7 +100,13 @@ export function BotDispatchCard({
     setBusy(false);
   };
   return (
-    <section className="rounded-lg border bg-card px-3 py-2 text-sm">
+    <section
+      className={
+        awaitingAction
+          ? "rounded-2xl bg-warning/10 px-3.5 py-2.5 text-sm transition-colors"
+          : "rounded-2xl bg-muted/55 px-3.5 py-2.5 text-sm transition-colors"
+      }
+    >
       <div className="flex items-center gap-2">
         <BotAvatar {...target} size="compact" />
         <span className="min-w-0 flex-1 truncate font-medium">
@@ -114,7 +120,18 @@ export function BotDispatchCard({
             </T>
           )}
         </span>
-        <span className="shrink-0 text-xs text-muted-foreground" role="status">
+        <span
+          className={
+            card.status === "needs_confirmation"
+              ? "shrink-0 rounded-full bg-warning/15 px-2 py-0.5 text-2xs font-medium text-warning"
+              : card.status === "running"
+                ? "shrink-0 rounded-full bg-info/15 px-2 py-0.5 text-2xs font-medium text-info"
+                : card.status === "completed"
+                  ? "shrink-0 rounded-full bg-success/15 px-2 py-0.5 text-2xs font-medium text-success"
+                  : "shrink-0 rounded-full bg-muted px-2 py-0.5 text-2xs text-muted-foreground"
+          }
+          role="status"
+        >
           {label}
         </span>
         {target && !showConversation && (
@@ -122,7 +139,7 @@ export function BotDispatchCard({
             to="/bots/$botId"
             params={{ botId: card.botId }}
             search={{ environmentId }}
-            className="shrink-0 text-xs underline"
+            className="shrink-0 text-xs text-muted-foreground underline hover:text-foreground"
           >
             <T>打开 Bot</T>
           </Link>

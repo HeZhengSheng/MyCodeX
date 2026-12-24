@@ -652,10 +652,12 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         const {
           fallbackModel: _previousFallback,
           reflectionModel: previousReflectionModel,
+          roleTitle: previousRoleTitle,
           ...preserved
         } = existing ?? {};
         const reflectionModel =
           input.reflectionModel === undefined ? previousReflectionModel : input.reflectionModel;
+        const roleTitle = input.roleTitle === undefined ? previousRoleTitle : input.roleTitle;
         const bot: StoredBotRecord = {
           ...preserved,
           growthStartedAt: existing?.growthStartedAt ?? now,
@@ -665,6 +667,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           id,
           mentionToken: existing?.mentionToken ?? (yield* newMentionToken),
           name: input.name,
+          ...(roleTitle ? { roleTitle } : {}),
           avatarColor: input.avatarColor ?? existing?.avatarColor ?? DEFAULT_AVATAR_COLOR,
           ...(avatar === undefined ? {} : { avatar }),
           soul: input.soul,

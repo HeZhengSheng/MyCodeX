@@ -1,9 +1,11 @@
 import {
-  type BotSessionId,
+  DEFAULT_SERVER_SETTINGS,
   type BotId,
   type BotMemoryId,
-  type BotUpsertMemoryInput,
   type BotSession,
+  type BotSessionId,
+  type BotUpsertInput,
+  type BotUpsertMemoryInput,
   type ChatFileAttachment,
   type EnvironmentId,
   getProviderAttachmentLimitError,
@@ -17,30 +19,34 @@ import {
 } from "@t3tools/client-runtime/state/attachments";
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import * as Schema from "effect/Schema";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
+  ArrowUpIcon,
   BotIcon,
-  CheckIcon,
-  MessageSquarePlusIcon,
-  PanelLeftIcon,
+  ChevronDownIcon,
+  CpuIcon,
+  ExternalLinkIcon,
+  MessageSquareIcon,
+  MessagesSquareIcon,
   PanelRightIcon,
   PaperclipIcon,
   PauseIcon,
   PencilIcon,
   PlayIcon,
-  SendHorizontalIcon,
+  PlusIcon,
   Settings2Icon,
   Trash2Icon,
   XIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { cn } from "~/lib/utils";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
+import { requestConfirmDialog } from "../../confirmDialog";
 import { isElectron } from "../../env";
-import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
 import {
   awaitAttachmentUploads,
@@ -54,10 +60,16 @@ import {
   prepareImageForAttachment,
 } from "../../lib/imageCompression";
 import { randomUUID } from "../../lib/utils";
+import { getCustomModelOptionsByInstance } from "../../modelSelection";
+import { providerInstanceEntriesFor } from "../../providerInstances";
 import { assetEnvironment } from "../../state/assets";
-import { useEnvironment, usePrimaryEnvironmentId } from "../../state/environments";
 import { useProjects } from "../../state/entities";
-import { serverEnvironment } from "../../state/server";
+import {
+  useEnvironment,
+  useEnvironmentProviders,
+  usePrimaryEnvironmentId,
+} from "../../state/environments";
+import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { readPreparedConnection } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
@@ -73,13 +85,24 @@ import {
 } from "../chat/composerAttachmentFiles";
 import { ExpandedImageDialog } from "../chat/ExpandedImageDialog";
 import { expandedImageKey, type ExpandedImagePreview } from "../chat/ExpandedImagePreview";
-import { BotEditorDialog, formatBotModelDisplay } from "../settings/BotEditorDialog";
+import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import { decodeModelRef, encodeModelRef, formatBotModelDisplay } from "../settings/BotEditorDialog";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarInset } from "../ui/sidebar";
+import { Spinner } from "../ui/spinner";
 
 import { BotAvatar } from "./BotAvatar";
 import {
@@ -88,11 +111,11 @@ import {
   BotMessageAttachments,
   type BotFilePreviewTarget,
   type BotPreparingImage,
-  formatBotAttachmentPreviewText,
 } from "./BotChatAttachments";
 import { BotDetailsDrawer } from "./BotDetailsDrawer";
-import { BotGrowthNotice } from "./BotGrowthPanel";
 import { BotDispatchCard, BotDispatchCards } from "./BotDispatchCards";
+import { BotGrowthNotice } from "./BotGrowthPanel";
+import { BotPromptEditor } from "./BotPromptEditor";
 import {
   botCollaborationLabels,
   botConversationArchived,
@@ -101,13 +124,30 @@ import {
   botDirectSessions,
   type BotConversation,
 } from "./botConversations";
-import { BotPromptEditor } from "./BotPromptEditor";
 import { botMentionsAsText, selectedBotMentions, useBotDirectory } from "./botMentions";
+import { markBotRead } from "./botSidebarPrefs";
+import { resolveBotStarterPrompts } from "./botTemplates";
+import {
+  botAccentSoftSurfaceStyle,
+  botUserBubbleStyle,
+  buildBotUpsertInput,
+  resolveBotAccentColor,
+} from "./botTheme";
 
-function formatMessageTime(iso: string): string {
+const TIME_DIVIDER_GAP_MS = 15 * 60 * 1000;
+const BUBBLE_GROUP_GAP_MS = 5 * 60 * 1000;
+
+function formatDayTimeDivider(iso: string, todayLabel: string, yesterdayLabel: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfTarget = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.round((startOfToday - startOfTarget) / (24 * 60 * 60 * 1000));
+  const time = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (diffDays === 0) return `${todayLabel} ${time}`;
+  if (diffDays === 1) return `${yesterdayLabel} ${time}`;
+  return `${date.toLocaleDateString([], { month: "numeric", day: "numeric" })} ${time}`;
 }
 
 function formatSessionTime(iso: string): string {
@@ -122,6 +162,12 @@ function formatSessionTime(iso: string): string {
     return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   }
   return date.toLocaleDateString([], { month: "numeric", day: "numeric" });
+}
+
+function formatMessageTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
 function focusRenameInput(input: HTMLInputElement | null) {
@@ -147,11 +193,13 @@ export function BotWorkspacePanel({
   environmentId,
   sessionId,
   collaborationId,
+  initialInspectorOpen = false,
 }: {
   readonly botId: BotId;
   readonly environmentId?: EnvironmentId | undefined;
   readonly sessionId?: BotSessionId | undefined;
   readonly collaborationId?: string | undefined;
+  readonly initialInspectorOpen?: boolean;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -162,8 +210,19 @@ export function BotWorkspacePanel({
   const activeEnvironment = useEnvironment(primaryEnvironmentId);
   const { bots, dispatches } = useBotDirectory(primaryEnvironmentId);
   const projects = useProjects();
+  const providers =
+    useEnvironmentProviders().get(primaryEnvironmentId ?? ("" as EnvironmentId)) ??
+    EMPTY_SERVER_PROVIDERS;
+  const settings = useAtomValue(
+    serverEnvironment.settingsValueAtom(primaryEnvironmentId ?? ("" as EnvironmentId)),
+  );
+  const unifiedSettings = useEnvironmentSettings(primaryEnvironmentId ?? ("" as EnvironmentId));
+
   const canArchive = useAtomValue(
     serverEnvironment.setBotConversationArchived.permissionAtom(primaryEnvironmentId),
+  );
+  const canUpdateGrowth = useAtomValue(
+    serverEnvironment.upsertBotMemory.permissionAtom(primaryEnvironmentId),
   );
 
   const sendMessage = useAtomCommand(serverEnvironment.sendBotMessage);
@@ -176,29 +235,28 @@ export function BotWorkspacePanel({
   const readEvolution = useAtomCommand(serverEnvironment.getBotEvolutionEvent);
   const revertEvolution = useAtomCommand(serverEnvironment.revertBotEvolution);
   const reflect = useAtomCommand(serverEnvironment.triggerBotReflection);
-  const canUpdateGrowth = useAtomValue(
-    serverEnvironment.upsertBotMemory.permissionAtom(primaryEnvironmentId),
-  );
   const addKnowledge = useAtomCommand(serverEnvironment.addBotKnowledge);
   const setPaused = useAtomCommand(serverEnvironment.setBotPaused);
+  const upsertBot = useAtomCommand(serverEnvironment.upsertBot);
+  const clearEvolvedSoul = useAtomCommand(serverEnvironment.clearBotEvolvedSoul);
+  const deleteBot = useAtomCommand(serverEnvironment.deleteBot);
   const createAttachmentAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
     reportFailure: false,
     refresh: true,
   });
 
-  const [sessionsOpen, setSessionsOpen] = useLocalStorage(
-    "bot-sessions-sidebar-open",
-    true,
-    Schema.Boolean,
-  );
-  const [filter, setFilter] = useState<"all" | BotConversation["kind"]>("all");
   const [renamingSessionId, setRenamingSessionId] = useState<BotSessionId | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [sessionBusy, setSessionBusy] = useState(false);
 
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(initialInspectorOpen);
+  const [prevInitialInspector, setPrevInitialInspector] = useState(initialInspectorOpen);
+  if (initialInspectorOpen !== prevInitialInspector) {
+    setPrevInitialInspector(initialInspectorOpen);
+    if (initialInspectorOpen) setDrawerOpen(true);
+  }
+
   const [requestedGrowthId, setRequestedGrowthId] = useState<string>();
-  const [editorOpen, setEditorOpen] = useState(false);
   const [composerText, setComposerText] = useState("");
   const [stagedImages, setStagedImages] = useState<ReadonlyArray<ComposerImageAttachment>>([]);
   const [preparingImages, setPreparingImages] = useState<ReadonlyArray<BotPreparingImage>>([]);
@@ -208,6 +266,7 @@ export function BotWorkspacePanel({
   const [previewFile, setPreviewFile] = useState<BotFilePreviewTarget | null>(null);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [modelUpdatedWhileRunning, setModelUpdatedWhileRunning] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dragDepthRef = useRef(0);
@@ -232,26 +291,47 @@ export function BotWorkspacePanel({
   );
 
   const bot = bots.find((b) => b.id === botId);
-  const defaultSessionTitle = gt("默认对话");
+  const botDispatches = dispatches?.filter((dispatch) => dispatch.botId === botId) ?? [];
+  const defaultSessionTitle = gt("主对话");
   const sessions = bot ? botDirectSessions(bot, defaultSessionTitle) : [];
-  const conversations = botConversationList(
-    sessions,
-    dispatches?.filter((dispatch) => dispatch.botId === botId) ?? [],
-  );
+  const conversations = botConversationList(sessions, botDispatches);
   const activeConversations = conversations.filter((entry) => !botConversationArchived(entry));
   const archivedConversations = conversations.filter(botConversationArchived);
+
+  // Keep Main Chat first on the left (oldest created direct session) and side threads chronologically after it.
+  const activeDirectSessions = sessions
+    .filter((session) => !session.archivedAt)
+    .toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  const mainSessionId = activeDirectSessions[0]?.id;
+
+  const activeCollaborations = activeConversations.filter(
+    (entry): entry is Extract<BotConversation, { kind: "collaboration" }> =>
+      entry.kind === "collaboration",
+  );
+
   const selectedConversation =
     conversations.find((entry) =>
       collaborationId
         ? entry.kind === "collaboration" && entry.id === collaborationId
         : entry.kind === "direct" && entry.id === sessionId,
     ) ??
-    activeConversations.find((entry) => entry.kind === "direct") ??
+    (mainSessionId
+      ? activeConversations.find((entry) => entry.kind === "direct" && entry.id === mainSessionId)
+      : undefined) ??
     activeConversations[0];
+
   const activeSession =
     selectedConversation?.kind === "direct" ? selectedConversation.session : undefined;
   const collaboration =
     selectedConversation?.kind === "collaboration" ? selectedConversation : undefined;
+
+  const latestActivityAt = conversations[0]?.updatedAt ?? bot?.updatedAt;
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- mark active bot conversation read when opened or receiving live messages while focused
+  useEffect(() => {
+    if (!bot || !latestActivityAt) return;
+    markBotRead(bot.id, latestActivityAt);
+  }, [bot, latestActivityAt]);
+
   const projectNames = new Map(
     projects
       .filter((project) => project.environmentId === primaryEnvironmentId)
@@ -313,6 +393,26 @@ export function BotWorkspacePanel({
       </SidebarInset>
     );
   }
+
+  const effectiveServerSettings = settings ?? DEFAULT_SERVER_SETTINGS;
+  const modelEntries = providerInstanceEntriesFor(providers, effectiveServerSettings, null);
+  const currentPrimaryRef = decodeModelRef(bot.primaryModel, modelEntries);
+  const primaryModelOptions = getCustomModelOptionsByInstance(
+    unifiedSettings,
+    providers,
+    currentPrimaryRef.instanceId,
+    currentPrimaryRef.model,
+  );
+
+  const needsConfirmation = botDispatches.some((entry) => entry.status === "needs_confirmation");
+  const isRunningDispatch = botDispatches.some((entry) => entry.status === "running");
+  const botStatus = needsConfirmation
+    ? "needs_confirmation"
+    : sending || isRunningDispatch
+      ? "running"
+      : bot.paused
+        ? "paused"
+        : null;
 
   const syncStagedImages = (
     updater: (
@@ -596,7 +696,6 @@ export function BotWorkspacePanel({
       input: { botId: bot.id },
     });
     if (result._tag === "Success") {
-      if (filter === "collaboration") setFilter("all");
       selectConversation({ sessionId: result.value.sessionId });
       setRenamingSessionId(null);
     }
@@ -623,42 +722,51 @@ export function BotWorkspacePanel({
     setSessionBusy(false);
   };
 
-  const handleDeleteSession = async (sessionId: BotSessionId) => {
+  const handleDeleteSession = async (targetSessionId: BotSessionId) => {
     if (sessionBusy) return;
     setSessionBusy(true);
     setSendError(null);
     const result = await deleteSession({
       environmentId: primaryEnvironmentId,
-      input: { botId: bot.id, sessionId },
+      input: { botId: bot.id, sessionId: targetSessionId },
     });
     if (result._tag === "Success") {
-      if (activeSession?.id === sessionId) {
+      if (activeSession?.id === targetSessionId) {
         selectConversation(
           botConversationSearch(
-            activeConversations.find((entry) => entry.kind !== "direct" || entry.id !== sessionId),
+            activeConversations.find(
+              (entry) => entry.kind !== "direct" || entry.id !== targetSessionId,
+            ),
           ),
         );
       }
-      if (renamingSessionId === sessionId) {
+      if (renamingSessionId === targetSessionId) {
         setRenamingSessionId(null);
       }
     }
     setSessionBusy(false);
   };
 
-  const handleSend = async () => {
+  const sendTextPayload = async (overrideText?: string) => {
     if (!activeSession || !canCompose) return;
-    const text = botMentionsAsText(composerText).trim();
-    const imagesSnapshot = stagedRef.current.images;
-    const filesSnapshot = stagedRef.current.files;
+    const rawSource = overrideText ?? composerText;
+    const text = botMentionsAsText(rawSource).trim();
+    const usingOverride = overrideText !== undefined;
+    const imagesSnapshot = usingOverride ? [] : stagedRef.current.images;
+    const filesSnapshot = usingOverride ? [] : stagedRef.current.files;
     const allStaged: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment> = [
       ...imagesSnapshot,
       ...filesSnapshot,
     ];
-    if ((!text && allStaged.length === 0) || sending || bot.paused || preparingImages.length > 0) {
+    if (
+      (!text && allStaged.length === 0) ||
+      sending ||
+      bot.paused ||
+      (!usingOverride && preparingImages.length > 0)
+    ) {
       return;
     }
-    const mentions = selectedBotMentions(composerText, bots);
+    const mentions = usingOverride ? [] : selectedBotMentions(rawSource, bots);
     if (mentions.length > 8) {
       setSendError(gt("一条消息最多可提及 8 个 Bot。"));
       return;
@@ -695,22 +803,44 @@ export function BotWorkspacePanel({
       },
     });
     if (result._tag === "Success") {
-      setComposerText("");
-      const sentImageIds = new Set(imagesSnapshot.map((item) => item.id));
-      const sentFileIds = new Set(filesSnapshot.map((item) => item.id));
-      for (const image of imagesSnapshot) {
-        URL.revokeObjectURL(image.previewUrl);
-        releaseAttachmentUpload(image.id);
+      if (!usingOverride) {
+        setComposerText("");
+        const sentImageIds = new Set(imagesSnapshot.map((item) => item.id));
+        const sentFileIds = new Set(filesSnapshot.map((item) => item.id));
+        for (const image of imagesSnapshot) {
+          URL.revokeObjectURL(image.previewUrl);
+          releaseAttachmentUpload(image.id);
+        }
+        for (const file of filesSnapshot) {
+          releaseAttachmentUpload(file.id);
+        }
+        syncStagedImages((prev) => prev.filter((item) => !sentImageIds.has(item.id)));
+        syncStagedFiles((prev) => prev.filter((item) => !sentFileIds.has(item.id)));
       }
-      for (const file of filesSnapshot) {
-        releaseAttachmentUpload(file.id);
-      }
-      syncStagedImages((prev) => prev.filter((item) => !sentImageIds.has(item.id)));
-      syncStagedFiles((prev) => prev.filter((item) => !sentFileIds.has(item.id)));
     } else {
       setSendError(gt("发送失败，请检查连接后重试。"));
     }
     setSending(false);
+    setModelUpdatedWhileRunning(false);
+  };
+
+  const handleSend = () => sendTextPayload();
+
+  const handleUpdateBot = async (input: BotUpsertInput): Promise<boolean> => {
+    const result = await upsertBot({ environmentId: primaryEnvironmentId, input });
+    return result._tag === "Success";
+  };
+
+  const handleInlinePrimaryModelChange = async (
+    instanceId: Parameters<typeof encodeModelRef>[0],
+    model: string,
+  ) => {
+    const nextRef = encodeModelRef(instanceId, model);
+    if (!nextRef || nextRef === bot.primaryModel) return;
+    if (sending || isRunningDispatch) {
+      setModelUpdatedWhileRunning(true);
+    }
+    await handleUpdateBot(buildBotUpsertInput(bot, { primaryModel: nextRef }));
   };
 
   const handleUndoMem = async (memoryId: BotMemoryId) => {
@@ -748,6 +878,31 @@ export function BotWorkspacePanel({
     });
     return result._tag === "Success" ? result.value.changed : null;
   };
+  const handleClearEvolvedSoul = async () => {
+    const result = await clearEvolvedSoul({
+      environmentId: primaryEnvironmentId,
+      input: { botId: bot.id },
+    });
+    return result._tag === "Success";
+  };
+  const handleDeleteBot = async () => {
+    const confirmed = await requestConfirmDialog(
+      gt("确定要删除 Bot「{name}」吗？其独立工作区与记忆文件也将一并移除。", {
+        name: bot.name,
+      }),
+      { variant: "destructive" },
+    );
+    if (confirmed === false) return;
+    const res = await deleteBot({
+      environmentId: primaryEnvironmentId,
+      input: { id: bot.id },
+    });
+    if (res._tag === "Success") {
+      setDrawerOpen(false);
+      void navigate({ to: "/" });
+    }
+  };
+
   const growthNotices = (key: string, kind: "message" | "dispatch") =>
     (bot.evolutionEvents ?? [])
       .filter((event) =>
@@ -781,241 +936,398 @@ export function BotWorkspacePanel({
 
   const visibleMessages =
     activeSession?.messages.filter((msg) => msg.dispatchId === undefined) ?? [];
+  const hasUserMessages = visibleMessages.some((msg) => msg.role === "user");
+  const starterPrompts = resolveBotStarterPrompts(bot);
   const detailCount = bot.knowledgeFiles.length + bot.memories.length;
   const hasAttachments = stagedImages.length > 0 || stagedFiles.length > 0;
+  const isCapsuleExpanded =
+    hasAttachments || composerText.includes("\n") || composerText.length > 60;
   const canSend =
     canCompose &&
     (composerText.trim().length > 0 || hasAttachments) &&
     !sending &&
     !bot.paused &&
     preparingImages.length === 0;
-
-  const matchesFilter = (entry: BotConversation) => filter === "all" || entry.kind === filter;
-  const filteredActive = activeConversations.filter(matchesFilter);
-  const filteredArchived = archivedConversations.filter(matchesFilter);
-
-  const renderConversation = (entry: BotConversation) => {
-    const isActive = entry === selectedConversation;
-    const archived = botConversationArchived(entry);
-    const archiveLabel = archived ? gt("取消归档") : gt("归档对话");
-    const archiveButton = canArchive && (
-      <Button
-        size="icon-xs"
-        variant="ghost"
-        aria-label={archiveLabel}
-        disabled={sessionBusy || (entry.kind === "direct" ? sending : entry.busy)}
-        onClick={() => void handleArchiveConversation(entry)}
-      >
-        {archived ? <ArchiveRestoreIcon /> : <ArchiveIcon />}
-      </Button>
-    );
-    if (entry.kind === "collaboration") {
-      const { sourceName, title } = botCollaborationLabels(
-        entry,
-        bots,
-        projectNames,
-        collaborationFallback,
-      );
-      return (
-        <li
-          key={entry.id}
-          className={
-            "group flex items-center gap-1 rounded-lg border px-2.5 py-2 " +
-            (isActive
-              ? "border-border bg-background shadow-2xs"
-              : "border-transparent hover:bg-secondary/60")
-          }
-        >
-          <button
-            type="button"
-            aria-current={isActive ? "page" : undefined}
-            className="min-w-0 flex-1 text-left"
-            onClick={() => selectConversation(botConversationSearch(entry))}
-          >
-            <span className="flex items-center justify-between gap-1.5">
-              <span className="truncate text-xs font-medium text-foreground">{title}</span>
-              <span className="shrink-0 text-2xs text-muted-foreground">
-                {formatSessionTime(entry.updatedAt)}
-              </span>
-            </span>
-            <span className="block truncate text-2xs text-muted-foreground">{sourceName}</span>
-          </button>
-          <div className="flex shrink-0 items-center gap-0.5 pointer-fine:opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
-            {archiveButton}
-          </div>
-        </li>
-      );
-    }
-    const { session } = entry;
-    const isRenaming = renamingSessionId === session.id;
-    const lastMessage = session.messages
-      .filter(
-        (m) =>
-          m.dispatchId === undefined &&
-          (m.text.trim().length > 0 || (m.attachments?.length ?? 0) > 0),
-      )
-      .at(-1);
-    const lastPreview = lastMessage?.text.trim()
-      ? lastMessage.text.replace(/\s+/g, " ")
-      : formatBotAttachmentPreviewText(lastMessage?.attachments, gt);
-    return (
-      <li key={session.id}>
-        <div
-          className={`group flex flex-col gap-0.5 rounded-lg border px-2.5 py-2 transition-colors ${
-            isActive
-              ? "border-border bg-background shadow-2xs"
-              : "border-transparent hover:bg-secondary/60"
-          }`}
-        >
-          {isRenaming ? (
-            <div className="flex items-center gap-1">
-              <input
-                ref={focusRenameInput}
-                type="text"
-                value={renameDraft}
-                aria-label={gt("重命名对话")}
-                onChange={(event) => setRenameDraft(event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    void handleCommitRename();
-                  } else if (event.key === "Escape") {
-                    event.preventDefault();
-                    setRenamingSessionId(null);
-                  }
-                }}
-                onBlur={() => void handleCommitRename()}
-                className="min-w-0 flex-1 rounded border border-ring bg-background px-1.5 py-0.5 text-xs text-foreground outline-none"
-              />
-              <button
-                type="button"
-                aria-label={gt("保存名称")}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => void handleCommitRename()}
-                className="rounded p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
-              >
-                <CheckIcon className="size-3" />
-              </button>
-              <button
-                type="button"
-                aria-label={gt("取消重命名")}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => setRenamingSessionId(null)}
-                className="rounded p-0.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
-              >
-                <XIcon className="size-3" />
-              </button>
-            </div>
-          ) : (
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                aria-current={isActive ? "page" : undefined}
-                onClick={() => selectConversation(botConversationSearch(entry))}
-                className="min-w-0 flex-1 text-left"
-              >
-                <div className="flex items-center justify-between gap-1.5">
-                  <span className="truncate text-xs font-medium text-foreground">
-                    {session.title}
-                  </span>
-                  <span className="shrink-0 text-2xs text-muted-foreground">
-                    {formatSessionTime(session.updatedAt)}
-                  </span>
-                </div>
-                <p className="mt-0.5 truncate text-2xs text-muted-foreground">
-                  {lastPreview ?? gt("暂无消息")}
-                </p>
-              </button>
-              <div className="flex shrink-0 items-center gap-0.5 pointer-fine:opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
-                {archiveButton}
-                {!archived && (
-                  <button
-                    type="button"
-                    aria-label={gt("重命名对话")}
-                    onClick={() => handleStartRename(session)}
-                    className="rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground"
-                  >
-                    <PencilIcon className="size-3" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  aria-label={gt("删除对话")}
-                  disabled={sessionBusy || sending}
-                  onClick={() => void handleDeleteSession(session.id)}
-                  className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                >
-                  <Trash2Icon className="size-3" />
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      </li>
-    );
-  };
+  const accentColor = resolveBotAccentColor(bot.avatarColor);
+  const todayLabel = gt("今天");
+  const yesterdayLabel = gt("昨天");
 
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+      {/* Unified IM-style Top Bar: Clickable Identity + Thread Tabs + Inline Model Picker + Inspector Toggle */}
       <WorkspacePageHeader
         electron={isElectron}
-        className="justify-between border-b border-border/70 bg-background"
+        className="justify-between gap-2 border-b border-border/70 bg-background/95 backdrop-blur-xs"
       >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <BotAvatar name={bot.name} avatar={bot.avatar} avatarColor={bot.avatarColor} />
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="truncate text-sm leading-tight font-semibold text-foreground">
-                {bot.name}
-              </h1>
-              <Badge variant={bot.paused ? "secondary" : "success"} size="sm">
-                {bot.paused ? <T>已暂停</T> : <T>运行中</T>}
-              </Badge>
-            </div>
-            <div className="flex items-center gap-1.5 truncate text-2xs leading-tight text-muted-foreground">
-              <span className="truncate">
-                <T>
-                  模型：<Var>{formatBotModelDisplay(bot.primaryModel)}</Var>
-                </T>
-              </span>
-              {bot.fallbackModel ? (
-                <span className="truncate">
-                  <T>
-                    · 兜底：<Var>{formatBotModelDisplay(bot.fallbackModel)}</Var>
-                  </T>
+        <div className="flex min-w-0 flex-1 items-center gap-2 [-webkit-app-region:no-drag]">
+          <SharedTooltipTrigger
+            render={
+              <button
+                type="button"
+                onClick={() => setDrawerOpen((prev) => !prev)}
+                className="flex min-w-0 shrink-0 cursor-pointer items-center gap-2 rounded-xl px-1.5 py-1 text-left transition-colors hover:bg-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              />
+            }
+            label={<T>点击打开配置与详情</T>}
+          >
+            <BotAvatar
+              name={bot.name}
+              avatar={bot.avatar}
+              avatarColor={bot.avatarColor}
+              size="default"
+              status={botStatus}
+              accentRing
+            />
+            <div className="min-w-0 max-w-44">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-sm leading-tight font-semibold text-foreground">
+                  {bot.name}
                 </span>
-              ) : null}
+                {bot.roleTitle ? (
+                  <span className="hidden shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-3xs leading-none font-medium text-muted-foreground sm:inline-block">
+                    {bot.roleTitle}
+                  </span>
+                ) : null}
+              </div>
+              <div className="truncate text-2xs leading-tight text-muted-foreground">
+                {bot.paused ? (
+                  <span className="text-muted-foreground">{gt("已暂停")}</span>
+                ) : needsConfirmation ? (
+                  <span className="text-warning">{gt("等待你确认协作")}</span>
+                ) : sending || isRunningDispatch ? (
+                  <span className="text-info">{gt("正在思考执行…")}</span>
+                ) : (
+                  <span>{gt("在线 · 点击编辑人设")}</span>
+                )}
+              </div>
             </div>
+          </SharedTooltipTrigger>
+
+          <span aria-hidden className="mx-0.5 hidden h-5 w-px shrink-0 bg-border/70 sm:block" />
+
+          {/* Thread Tabs Strip */}
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-0.5">
+            {activeDirectSessions.map((session, index) => {
+              const isMain = session.id === mainSessionId;
+              const isSelected = activeSession?.id === session.id;
+              const isRenaming = renamingSessionId === session.id;
+              const label =
+                isMain && (session.title === "默认对话" || session.title === "新对话")
+                  ? gt("主对话")
+                  : session.title;
+
+              if (isRenaming) {
+                return (
+                  <div
+                    key={session.id}
+                    className="flex shrink-0 items-center gap-1 rounded-lg border border-ring bg-background px-1.5 py-0.5"
+                  >
+                    <input
+                      ref={focusRenameInput}
+                      type="text"
+                      value={renameDraft}
+                      aria-label={gt("重命名对话")}
+                      onChange={(event) => setRenameDraft(event.currentTarget.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          void handleCommitRename();
+                        } else if (event.key === "Escape") {
+                          event.preventDefault();
+                          setRenamingSessionId(null);
+                        }
+                      }}
+                      onBlur={() => void handleCommitRename()}
+                      className="w-28 bg-transparent text-xs text-foreground outline-none"
+                    />
+                  </div>
+                );
+              }
+
+              return (
+                <div
+                  key={session.id}
+                  className={cn(
+                    "group/tab flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs transition-colors",
+                    isSelected
+                      ? "bg-muted font-medium text-foreground shadow-2xs"
+                      : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+                  )}
+                >
+                  <button
+                    type="button"
+                    aria-current={isSelected ? "page" : undefined}
+                    onClick={() => selectConversation({ sessionId: session.id })}
+                    onDoubleClick={() => handleStartRename(session)}
+                    className="max-w-36 truncate text-left focus-visible:outline-none"
+                  >
+                    {label}
+                  </button>
+                  {!isMain && canArchive ? (
+                    <button
+                      type="button"
+                      aria-label={gt("归档 {title}", { title: session.title })}
+                      disabled={sessionBusy || sending}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void handleArchiveConversation({
+                          kind: "direct",
+                          session,
+                          id: session.id,
+                          updatedAt: session.updatedAt,
+                        });
+                      }}
+                      className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-background/80 hover:text-foreground group-hover/tab:opacity-100"
+                    >
+                      <XIcon className="size-3" />
+                    </button>
+                  ) : null}
+                  {index === 0 && activeSession?.compactedSummary ? (
+                    <ArchiveIcon
+                      aria-label={gt("已压缩早期上下文")}
+                      className="size-3 shrink-0 text-muted-foreground"
+                    />
+                  ) : null}
+                </div>
+              );
+            })}
+
+            {collaboration ? (
+              <div className="flex shrink-0 items-center gap-1.5 rounded-lg bg-info/12 px-2.5 py-1 text-xs font-medium text-info">
+                <MessagesSquareIcon className="size-3 shrink-0" />
+                <span className="max-w-36 truncate">
+                  {collaborationLabels?.title ?? gt("协作会话")}
+                </span>
+              </div>
+            ) : null}
+
+            {activeSession?.archivedAt ? (
+              <div className="flex shrink-0 items-center gap-1 rounded-lg bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
+                <ArchiveIcon className="size-3 shrink-0" />
+                <span className="max-w-32 truncate">{activeSession.title}</span>
+              </div>
+            ) : null}
+
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  disabled={sessionBusy}
+                  aria-label={gt("新开支线对话")}
+                  onClick={() => void handleCreateSession()}
+                  className="shrink-0"
+                />
+              }
+              label={<T>新开支线对话</T>}
+            >
+              <PlusIcon className="size-3.5" />
+            </SharedTooltipTrigger>
+
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={gt("全部对话、协作与归档")}
+                    className="shrink-0"
+                  />
+                }
+              >
+                <ChevronDownIcon className="size-3.5" />
+              </MenuTrigger>
+              <MenuPopup align="start" className="w-72">
+                <MenuGroup>
+                  <MenuGroupLabel>{gt("进行中的对话")}</MenuGroupLabel>
+                  {activeDirectSessions.map((session) => {
+                    const isMain = session.id === mainSessionId;
+                    const isSelected = activeSession?.id === session.id;
+                    return (
+                      <MenuItem
+                        key={session.id}
+                        onClick={() => selectConversation({ sessionId: session.id })}
+                        className="justify-between"
+                      >
+                        <span className="flex min-w-0 flex-1 items-center gap-2">
+                          <MessageSquareIcon className="size-3.5 shrink-0" />
+                          <span className={cn("truncate", isSelected && "font-semibold")}>
+                            {isMain && (session.title === "默认对话" || session.title === "新对话")
+                              ? gt("主对话")
+                              : session.title}
+                          </span>
+                        </span>
+                        <span className="ms-2 flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            aria-label={gt("重命名对话")}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              handleStartRename(session);
+                            }}
+                            className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                          >
+                            <PencilIcon className="size-3" />
+                          </button>
+                          {!isMain ? (
+                            <button
+                              type="button"
+                              aria-label={gt("删除对话")}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                void handleDeleteSession(session.id);
+                              }}
+                              className="rounded p-0.5 text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
+                            >
+                              <Trash2Icon className="size-3" />
+                            </button>
+                          ) : null}
+                        </span>
+                      </MenuItem>
+                    );
+                  })}
+                </MenuGroup>
+
+                {activeCollaborations.length > 0 ? (
+                  <>
+                    <MenuSeparator />
+                    <MenuGroup>
+                      <MenuGroupLabel>{gt("协作记录（只读）")}</MenuGroupLabel>
+                      {activeCollaborations.map((entry) => {
+                        const labels = botCollaborationLabels(
+                          entry,
+                          bots,
+                          projectNames,
+                          collaborationFallback,
+                        );
+                        return (
+                          <MenuItem
+                            key={entry.id}
+                            onClick={() => selectConversation(botConversationSearch(entry))}
+                          >
+                            <MessagesSquareIcon className="size-3.5 shrink-0" />
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate">{labels.title}</span>
+                              <span className="block truncate text-2xs text-muted-foreground">
+                                {labels.sourceName} · {formatSessionTime(entry.updatedAt)}
+                              </span>
+                            </span>
+                          </MenuItem>
+                        );
+                      })}
+                    </MenuGroup>
+                  </>
+                ) : null}
+
+                {archivedConversations.length > 0 ? (
+                  <>
+                    <MenuSeparator />
+                    <MenuGroup>
+                      <MenuGroupLabel>
+                        {gt("已归档 ({count})", { count: archivedConversations.length })}
+                      </MenuGroupLabel>
+                      {archivedConversations.map((entry) => {
+                        const title =
+                          entry.kind === "direct"
+                            ? entry.session.title
+                            : botCollaborationLabels(
+                                entry,
+                                bots,
+                                projectNames,
+                                collaborationFallback,
+                              ).title;
+                        return (
+                          <MenuItem
+                            key={entry.id}
+                            onClick={() => selectConversation(botConversationSearch(entry))}
+                            className="justify-between"
+                          >
+                            <span className="flex min-w-0 flex-1 items-center gap-2">
+                              <ArchiveIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                              <span className="truncate">{title}</span>
+                            </span>
+                            {canArchive ? (
+                              <button
+                                type="button"
+                                aria-label={gt("恢复归档")}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void handleArchiveConversation(entry);
+                                }}
+                                className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                              >
+                                <ArchiveRestoreIcon className="size-3" />
+                              </button>
+                            ) : null}
+                          </MenuItem>
+                        );
+                      })}
+                    </MenuGroup>
+                  </>
+                ) : null}
+              </MenuPopup>
+            </Menu>
           </div>
         </div>
 
+        {/* Right Controls: Inline Model Picker + Pause + Inspector */}
         <div className="flex shrink-0 items-center gap-1.5 [-webkit-app-region:no-drag]">
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={() =>
-              void setPaused({
-                environmentId: primaryEnvironmentId,
-                input: { id: bot.id, paused: !bot.paused },
-              })
+          {modelEntries.length > 0 ? (
+            <div className="hidden items-center gap-1.5 md:flex">
+              <ProviderModelPicker
+                environmentId={primaryEnvironmentId}
+                activeInstanceId={currentPrimaryRef.instanceId}
+                model={currentPrimaryRef.model}
+                lockedProvider={null}
+                instanceEntries={modelEntries}
+                modelOptionsByInstance={primaryModelOptions}
+                size="xs"
+                popupAlign="end"
+                triggerClassName="h-7 rounded-lg border border-border/70 bg-muted/40 px-2 text-xs hover:bg-muted"
+                onInstanceModelChange={(instanceId, model) =>
+                  void handleInlinePrimaryModelChange(instanceId, model)
+                }
+              />
+              {modelUpdatedWhileRunning ? (
+                <Badge variant="info" size="sm">
+                  <T>下轮生效</T>
+                </Badge>
+              ) : null}
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              className="hidden items-center gap-1 rounded-lg border border-border/70 bg-muted/40 px-2 py-1 text-2xs text-muted-foreground hover:text-foreground md:inline-flex"
+            >
+              <CpuIcon className="size-3" />
+              <span className="max-w-28 truncate">{formatBotModelDisplay(bot.primaryModel)}</span>
+            </button>
+          )}
+
+          <SharedTooltipTrigger
+            render={
+              <Button
+                size="xs"
+                variant="ghost"
+                aria-label={bot.paused ? gt("恢复 Bot") : gt("暂停 Bot")}
+                onClick={() =>
+                  void setPaused({
+                    environmentId: primaryEnvironmentId,
+                    input: { id: bot.id, paused: !bot.paused },
+                  })
+                }
+              />
             }
+            label={bot.paused ? <T>恢复运行</T> : <T>暂停 Bot</T>}
           >
             {bot.paused ? (
-              <>
-                <PlayIcon className="size-3" />
-                <T>恢复</T>
-              </>
+              <PlayIcon className="size-3.5 text-success" />
             ) : (
-              <>
-                <PauseIcon className="size-3" />
-                <T>暂停</T>
-              </>
+              <PauseIcon className="size-3.5" />
             )}
-          </Button>
-          <Button size="xs" variant="ghost" onClick={() => setEditorOpen(true)}>
-            <Settings2Icon className="size-3.5" />
-            <T>配置</T>
-          </Button>
+          </SharedTooltipTrigger>
+
           <Button
             size="xs"
             variant={drawerOpen ? "secondary" : "outline"}
@@ -1023,7 +1335,9 @@ export function BotWorkspacePanel({
             onClick={() => setDrawerOpen((prev) => !prev)}
           >
             <PanelRightIcon className="size-3.5" />
-            <T>详情</T>
+            <span className="hidden sm:inline">
+              <T>配置与详情</T>
+            </span>
             {detailCount > 0 ? (
               <Badge variant="secondary" size="sm" className="ml-0.5">
                 <span className="tabular-nums">{detailCount}</span>
@@ -1033,337 +1347,421 @@ export function BotWorkspacePanel({
         </div>
       </WorkspacePageHeader>
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        {sessionsOpen ? (
-          <aside
-            aria-label={gt("Bot 对话列表")}
-            className="flex w-56 shrink-0 flex-col border-r border-border/70 bg-card/40 sm:w-60"
-          >
-            <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                <span>
-                  <T>对话</T>
-                </span>
-                <Badge variant="secondary" size="sm">
-                  <span className="tabular-nums">{activeConversations.length}</span>
-                </Badge>
-              </div>
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={sessionBusy}
-                onClick={() => void handleCreateSession()}
-              >
-                <MessageSquarePlusIcon className="size-3" />
-                <T>新建</T>
-              </Button>
+      {/* Main Full-Width Chat Area (No Secondary Sidebar) */}
+      <div
+        className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+        onDragEnter={(event) => {
+          if (!canCompose || !Array.from(event.dataTransfer.types).includes("Files")) return;
+          event.preventDefault();
+          dragDepthRef.current += 1;
+          setIsDraggingFiles(true);
+        }}
+        onDragOver={(event) => {
+          if (!canCompose || !Array.from(event.dataTransfer.types).includes("Files")) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+        }}
+        onDragLeave={(event) => {
+          if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+          event.preventDefault();
+          dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+          if (dragDepthRef.current === 0) setIsDraggingFiles(false);
+        }}
+        onDrop={(event) => {
+          const droppedFiles = Array.from(event.dataTransfer.files ?? []);
+          dragDepthRef.current = 0;
+          setIsDraggingFiles(false);
+          if (!canCompose || droppedFiles.length === 0) return;
+          event.preventDefault();
+          void handleAddFiles(droppedFiles);
+        }}
+      >
+        {isDraggingFiles ? (
+          <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary/50 bg-background/85 backdrop-blur-xs">
+            <div className="flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-sm font-medium text-foreground shadow-sm">
+              <PaperclipIcon className="size-4 text-primary" />
+              <T>松开即可添加图片或文件附件</T>
             </div>
-
-            <div className="flex items-center gap-0.5 px-2 pt-2">
-              <Button
-                size="xs"
-                variant={filter === "all" ? "secondary" : "ghost"}
-                aria-pressed={filter === "all"}
-                onClick={() => setFilter("all")}
-              >
-                <T>全部</T>
-              </Button>
-              <Button
-                size="xs"
-                variant={filter === "direct" ? "secondary" : "ghost"}
-                aria-pressed={filter === "direct"}
-                onClick={() => setFilter("direct")}
-              >
-                <T>直接</T>
-              </Button>
-              <Button
-                size="xs"
-                variant={filter === "collaboration" ? "secondary" : "ghost"}
-                aria-pressed={filter === "collaboration"}
-                onClick={() => setFilter("collaboration")}
-              >
-                <T>协作</T>
-              </Button>
-            </div>
-            <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
-              {filteredActive.map(renderConversation)}
-            </ul>
-            {filteredArchived.length > 0 && (
-              <details className="shrink-0 border-t border-border/60 px-2 py-1">
-                <summary className="cursor-pointer rounded px-1 py-1 text-xs text-muted-foreground">
-                  {gt("已归档 ({count})", { count: filteredArchived.length })}
-                </summary>
-                <ul className="max-h-52 space-y-1 overflow-y-auto">
-                  {filteredArchived.map(renderConversation)}
-                </ul>
-              </details>
-            )}
-          </aside>
+          </div>
         ) : null}
 
-        <div
-          className="relative flex min-w-0 flex-1 flex-col overflow-hidden"
-          onDragEnter={(event) => {
-            if (!canCompose || !Array.from(event.dataTransfer.types).includes("Files")) return;
-            event.preventDefault();
-            dragDepthRef.current += 1;
-            setIsDraggingFiles(true);
-          }}
-          onDragOver={(event) => {
-            if (!canCompose || !Array.from(event.dataTransfer.types).includes("Files")) return;
-            event.preventDefault();
-            event.dataTransfer.dropEffect = "copy";
-          }}
-          onDragLeave={(event) => {
-            if (!Array.from(event.dataTransfer.types).includes("Files")) return;
-            event.preventDefault();
-            dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-            if (dragDepthRef.current === 0) setIsDraggingFiles(false);
-          }}
-          onDrop={(event) => {
-            const droppedFiles = Array.from(event.dataTransfer.files ?? []);
-            dragDepthRef.current = 0;
-            setIsDraggingFiles(false);
-            if (!canCompose || droppedFiles.length === 0) return;
-            event.preventDefault();
-            void handleAddFiles(droppedFiles);
-          }}
-        >
-          {isDraggingFiles ? (
-            <div className="pointer-events-none absolute inset-3 z-20 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary/50 bg-background/85 backdrop-blur-xs">
-              <div className="flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-sm font-medium text-foreground shadow-sm">
-                <PaperclipIcon className="size-4 text-primary" />
-                <T>松开即可添加图片或文件附件</T>
-              </div>
-            </div>
-          ) : null}
-
-          <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3 sm:px-4">
-            <div className="flex min-w-0 items-center gap-2">
-              <Button
-                size="xs"
-                variant="ghost"
-                aria-expanded={sessionsOpen}
-                aria-label={sessionsOpen ? gt("收起对话列表") : gt("展开对话列表")}
-                onClick={() => setSessionsOpen((prev) => !prev)}
-              >
-                <PanelLeftIcon className="size-3.5" />
-              </Button>
-              <span className="truncate text-xs font-medium text-foreground">
-                {activeSession?.title ?? collaborationLabels?.title ?? gt("对话")}
-              </span>
-              {activeSession?.compactedSummary ? (
-                <Badge variant="secondary" size="sm">
-                  <T>已压缩早期上下文</T>
-                </Badge>
+        {collaboration && source ? (
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/50 bg-muted/30 px-4 py-1.5 text-xs text-muted-foreground sm:px-6">
+            <span className="truncate">
+              <T>
+                只读协作会话 · 来自 <Var>{collaborationLabels?.sourceName}</Var>
+              </T>
+            </span>
+            <div className="flex shrink-0 items-center gap-3">
+              {source.kind === "project" ? (
+                <Link
+                  to="/$environmentId/$threadId"
+                  params={{ environmentId: primaryEnvironmentId, threadId: source.threadId }}
+                  className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+                >
+                  <T>前往原会话</T>
+                  <ExternalLinkIcon className="size-3" />
+                </Link>
+              ) : (
+                <Link
+                  to="/bots/$botId"
+                  params={{ botId: source.botId }}
+                  search={{
+                    environmentId: primaryEnvironmentId,
+                    ...(source.sessionId ? { sessionId: source.sessionId } : {}),
+                  }}
+                  className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+                >
+                  <T>前往原会话</T>
+                  <ExternalLinkIcon className="size-3" />
+                </Link>
+              )}
+              {mainSessionId ? (
+                <button
+                  type="button"
+                  onClick={() => selectConversation({ sessionId: mainSessionId })}
+                  className="cursor-pointer font-medium text-primary hover:underline"
+                >
+                  <T>返回主对话</T>
+                </button>
               ) : null}
             </div>
-            {source?.kind === "project" ? (
-              <Link
-                to="/$environmentId/$threadId"
-                params={{ environmentId: primaryEnvironmentId, threadId: source.threadId }}
-                className="shrink-0 text-xs underline"
-              >
-                <T>前往原会话</T>
-              </Link>
-            ) : source?.kind === "bot" ? (
-              <Link
-                to="/bots/$botId"
-                params={{ botId: source.botId }}
-                search={{
-                  environmentId: primaryEnvironmentId,
-                  ...(source.sessionId ? { sessionId: source.sessionId } : {}),
-                }}
-                className="shrink-0 text-xs underline"
-              >
-                <T>前往原会话</T>
-              </Link>
-            ) : !sessionsOpen ? (
+          </div>
+        ) : null}
+
+        <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
+          <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2.5">
+            {collaboration ? (
+              collaboration.dispatches.map((card) => (
+                <div key={card.id} className="space-y-2 py-2">
+                  <div className="text-center text-2xs text-muted-foreground">
+                    {collaborationLabels?.sourceName} · {formatSessionTime(card.createdAt)}
+                  </div>
+                  {card.attachments?.length ? (
+                    <BotMessageAttachments
+                      attachments={card.attachments}
+                      environmentId={primaryEnvironmentId}
+                      resolvedTheme={resolvedTheme}
+                      onExpandImage={setExpandedPreview}
+                      onPreviewFile={setPreviewFile}
+                      onDownloadFile={(file) => void handleDownloadFile(file)}
+                    />
+                  ) : null}
+                  <div className="flex justify-end">
+                    <p
+                      style={botUserBubbleStyle(bot.avatarColor)}
+                      className="max-w-[85%] rounded-3xl rounded-br-md border px-4 py-2.5 text-sm whitespace-pre-wrap wrap-break-word text-foreground"
+                    >
+                      {card.request ?? card.summary}
+                    </p>
+                  </div>
+                  <BotDispatchCard
+                    card={card}
+                    target={bot}
+                    environmentId={primaryEnvironmentId}
+                    showConversation
+                  />
+                  {growthNotices(card.id, "dispatch")}
+                </div>
+              ))
+            ) : !activeSession ? (
+              <div className="flex flex-col items-center justify-center gap-3 py-14">
+                <p className="text-sm text-muted-foreground">
+                  <T>暂无活跃对话</T>
+                </p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={sessionBusy}
+                  onClick={() => void handleCreateSession()}
+                >
+                  <PlusIcon className="size-3.5" />
+                  <T>新建对话</T>
+                </Button>
+              </div>
+            ) : visibleMessages.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-12 text-center">
+                <BotAvatar
+                  name={bot.name}
+                  avatar={bot.avatar}
+                  avatarColor={bot.avatarColor}
+                  size="xl"
+                  accentRing
+                />
+                <div className="mt-4 flex items-center gap-2">
+                  <h2 className="text-base font-semibold text-foreground">{bot.name}</h2>
+                  {bot.roleTitle ? (
+                    <span
+                      style={botAccentSoftSurfaceStyle(bot.avatarColor)}
+                      className="rounded-full border px-2 py-0.5 text-2xs font-medium"
+                    >
+                      {bot.roleTitle}
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-1.5 max-w-md text-xs leading-relaxed text-muted-foreground">
+                  {bot.soul.trim() ||
+                    gt(
+                      "新对话已就绪，上下文独立于其他对话及外部协作，已自动加载角色职责与知识库。",
+                    )}
+                </p>
+                {canCompose && !bot.paused ? (
+                  <div className="mt-5 flex max-w-xl flex-wrap justify-center gap-2">
+                    {starterPrompts.map((prompt) => {
+                      const promptText = messages(prompt);
+                      return (
+                        <button
+                          key={prompt}
+                          type="button"
+                          disabled={sending}
+                          onClick={() => void sendTextPayload(promptText)}
+                          className="cursor-pointer rounded-2xl border border-border/80 bg-card px-3.5 py-2 text-left text-xs text-foreground shadow-2xs transition-colors hover:border-primary/40 hover:bg-muted/60 disabled:opacity-50"
+                        >
+                          {promptText}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <>
+                {visibleMessages.map((msg, idx) => {
+                  const prev = visibleMessages[idx - 1];
+                  const next = visibleMessages[idx + 1];
+                  const msgTs = Date.parse(msg.createdAt);
+                  const prevTs = prev ? Date.parse(prev.createdAt) : NaN;
+                  const nextTs = next ? Date.parse(next.createdAt) : NaN;
+
+                  const showDivider =
+                    !prev ||
+                    Number.isNaN(msgTs) ||
+                    Number.isNaN(prevTs) ||
+                    msgTs - prevTs > TIME_DIVIDER_GAP_MS ||
+                    new Date(msg.createdAt).toDateString() !==
+                      new Date(prev.createdAt).toDateString();
+
+                  const samePrev =
+                    Boolean(prev) &&
+                    !showDivider &&
+                    prev!.role === msg.role &&
+                    prev!.sender === msg.sender &&
+                    !Number.isNaN(msgTs) &&
+                    !Number.isNaN(prevTs) &&
+                    msgTs - prevTs <= BUBBLE_GROUP_GAP_MS;
+
+                  const sameNext =
+                    Boolean(next) &&
+                    next!.role === msg.role &&
+                    next!.sender === msg.sender &&
+                    !Number.isNaN(msgTs) &&
+                    !Number.isNaN(nextTs) &&
+                    nextTs - msgTs <= BUBBLE_GROUP_GAP_MS &&
+                    new Date(msg.createdAt).toDateString() ===
+                      new Date(next!.createdAt).toDateString();
+
+                  const isUser = msg.role === "user";
+                  const msgAttachments = msg.attachments ?? [];
+
+                  return (
+                    <div key={msg.id} className={cn(!samePrev && idx > 0 && "mt-2")}>
+                      {showDivider ? (
+                        <div className="my-3 flex justify-center">
+                          <span className="rounded-full bg-muted/70 px-2.5 py-0.5 text-2xs text-muted-foreground">
+                            {formatDayTimeDivider(msg.createdAt, todayLabel, yesterdayLabel)}
+                          </span>
+                        </div>
+                      ) : null}
+
+                      <div
+                        className={cn(
+                          "group/msg flex flex-col gap-1",
+                          isUser ? "items-end" : "items-start",
+                        )}
+                      >
+                        {!isUser && !samePrev ? (
+                          <div className="flex items-center gap-2 px-1 text-2xs text-muted-foreground">
+                            <BotAvatar {...bot} size="compact" />
+                            <span className="font-medium text-foreground/85">{msg.sender}</span>
+                            {bot.roleTitle ? (
+                              <span className="text-3xs text-muted-foreground/80">
+                                {bot.roleTitle}
+                              </span>
+                            ) : null}
+                            <span className="opacity-0 transition-opacity group-hover/msg:opacity-100">
+                              {formatMessageTime(msg.createdAt)}
+                            </span>
+                          </div>
+                        ) : null}
+
+                        {isUser ? (
+                          <>
+                            {msgAttachments.length > 0 ? (
+                              <BotMessageAttachments
+                                attachments={msgAttachments}
+                                environmentId={primaryEnvironmentId}
+                                resolvedTheme={resolvedTheme}
+                                alignEnd
+                                onExpandImage={setExpandedPreview}
+                                onPreviewFile={setPreviewFile}
+                                onDownloadFile={(file) => void handleDownloadFile(file)}
+                              />
+                            ) : null}
+                            {msg.text.trim().length > 0 ? (
+                              <div
+                                style={botUserBubbleStyle(bot.avatarColor)}
+                                className={cn(
+                                  "max-w-[min(82%,42rem)] rounded-3xl border px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-foreground",
+                                  samePrev && "rounded-tr-md",
+                                  sameNext && "rounded-br-md",
+                                )}
+                              >
+                                {msg.text}
+                              </div>
+                            ) : null}
+                            <BotDispatchCards
+                              environmentId={primaryEnvironmentId}
+                              sourceKind="bot"
+                              messageId={msg.id}
+                              sourceId={bot.id}
+                              sessionId={activeSession.id}
+                            />
+                          </>
+                        ) : (
+                          <>
+                            {msgAttachments.length > 0 ? (
+                              <BotMessageAttachments
+                                attachments={msgAttachments}
+                                environmentId={primaryEnvironmentId}
+                                resolvedTheme={resolvedTheme}
+                                onExpandImage={setExpandedPreview}
+                                onPreviewFile={setPreviewFile}
+                                onDownloadFile={(file) => void handleDownloadFile(file)}
+                              />
+                            ) : null}
+                            {msg.text.trim().length > 0 ? (
+                              <div
+                                className={cn(
+                                  "max-w-[min(92%,48rem)] rounded-3xl bg-card/90 px-4 py-2.5 text-sm leading-relaxed text-foreground shadow-2xs ring-1 ring-border/45 dark:bg-muted/45",
+                                  samePrev && "rounded-tl-md",
+                                  sameNext && "rounded-bl-md",
+                                )}
+                              >
+                                <ChatMarkdown
+                                  text={msg.text}
+                                  cwd={bot.workspaceDir}
+                                  environmentId={primaryEnvironmentId}
+                                />
+                              </div>
+                            ) : null}
+                            {growthNotices(msg.id, "message")}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {!hasUserMessages && canCompose && !bot.paused ? (
+                  <div className="mt-4 flex flex-wrap gap-2 pl-1">
+                    {starterPrompts.map((prompt) => {
+                      const promptText = messages(prompt);
+                      return (
+                        <button
+                          key={prompt}
+                          type="button"
+                          disabled={sending}
+                          onClick={() => void sendTextPayload(promptText)}
+                          className="cursor-pointer rounded-2xl border border-border/80 bg-card/80 px-3 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:bg-muted/60 hover:text-foreground disabled:opacity-50"
+                        >
+                          {promptText}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : null}
+              </>
+            )}
+          </div>
+        </div>
+
+        {activeSession?.archivedAt && selectedConversation ? (
+          <div className="flex shrink-0 items-center justify-center gap-2 border-t px-4 py-2 text-xs text-muted-foreground">
+            <span>
+              <T>已归档</T>
+            </span>
+            {canArchive ? (
               <Button
                 size="xs"
                 variant="outline"
                 disabled={sessionBusy}
-                onClick={() => void handleCreateSession()}
+                onClick={() => void handleArchiveConversation(selectedConversation)}
               >
-                <MessageSquarePlusIcon className="size-3" />
-                <T>新建对话</T>
+                <T>取消归档</T>
               </Button>
             ) : null}
           </div>
+        ) : null}
 
-          <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-6">
-            <div className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-5">
-              {collaboration ? (
-                collaboration.dispatches.map((card) => (
-                  <div key={card.id} className="space-y-2">
-                    <div className="text-2xs text-muted-foreground">
-                      {collaborationLabels?.sourceName} · {formatSessionTime(card.createdAt)}
-                    </div>
-                    {card.attachments?.length ? (
-                      <BotMessageAttachments
-                        attachments={card.attachments}
-                        environmentId={primaryEnvironmentId}
-                        resolvedTheme={resolvedTheme}
-                        onExpandImage={setExpandedPreview}
-                        onPreviewFile={setPreviewFile}
-                        onDownloadFile={(file) => void handleDownloadFile(file)}
-                      />
-                    ) : null}
-                    <p className="rounded-lg border bg-card px-3 py-2 text-sm whitespace-pre-wrap wrap-break-word">
-                      {card.request ?? card.summary}
-                    </p>
-                    <BotDispatchCard
-                      card={card}
-                      target={bot}
+        {/* Floating Pill Capsule Composer */}
+        {canCompose ? (
+          <div className="shrink-0 px-4 pt-1.5 pb-3.5 sm:px-6">
+            <div className="mx-auto w-full max-w-(--chat-content-max-width)">
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                aria-label={gt("选择图片或文件附件")}
+                className="hidden"
+                onChange={(event) => {
+                  const files = Array.from(event.currentTarget.files ?? []);
+                  event.currentTarget.value = "";
+                  void handleAddFiles(files);
+                }}
+              />
+              <div
+                className={cn(
+                  "border border-border/80 bg-card shadow-composer transition-all focus-within:border-ring/50 dark:shadow-none",
+                  isCapsuleExpanded ? "rounded-2xl p-2" : "rounded-3xl px-2 py-1.5",
+                )}
+              >
+                {hasAttachments || preparingImages.length > 0 ? (
+                  <div className="mb-1">
+                    <BotComposerAttachmentStrip
+                      images={stagedImages}
+                      preparingImages={preparingImages}
+                      files={stagedFiles}
                       environmentId={primaryEnvironmentId}
-                      showConversation
+                      resolvedTheme={resolvedTheme}
+                      disabled={sending || bot.paused}
+                      onExpandImage={setExpandedPreview}
+                      onPreviewFile={setPreviewFile}
+                      onRemoveImage={handleRemoveStagedImage}
+                      onRemoveFile={handleRemoveStagedFile}
                     />
-                    {growthNotices(card.id, "dispatch")}
                   </div>
-                ))
-              ) : !activeSession ? (
-                <div className="flex flex-col items-center justify-center gap-3 py-14">
-                  <p className="text-sm text-muted-foreground">
-                    <T>暂无活跃对话</T>
-                  </p>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={sessionBusy}
-                    onClick={() => void handleCreateSession()}
-                  >
-                    <MessageSquarePlusIcon />
-                    <T>新建对话</T>
-                  </Button>
-                </div>
-              ) : visibleMessages.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-14 text-center">
-                  <BotAvatar name={bot.name} avatar={bot.avatar} avatarColor={bot.avatarColor} />
-                  <p className="mt-3 text-sm font-medium text-foreground">{bot.name}</p>
-                  <p className="mt-1 max-w-md text-xs text-muted-foreground">
-                    <T>
-                      新对话已就绪，上下文独立于其他对话及外部协作，已自动加载角色职责与知识库。
-                    </T>
-                  </p>
-                </div>
-              ) : (
-                visibleMessages.map((msg) => {
-                  const isUser = msg.role === "user";
-                  const msgAttachments = msg.attachments ?? [];
-                  return (
-                    <div
-                      key={msg.id}
-                      className={`flex flex-col gap-1.5 ${isUser ? "items-end" : "items-start"}`}
-                    >
-                      <div className="flex items-center gap-2 px-0.5 text-2xs text-muted-foreground">
-                        {msg.role === "bot" && <BotAvatar {...bot} size="compact" />}
-                        <span className="font-medium text-foreground/80">{msg.sender}</span>
-                        <span>{formatMessageTime(msg.createdAt)}</span>
-                      </div>
-                      {isUser ? (
-                        <>
-                          {msgAttachments.length > 0 ? (
-                            <BotMessageAttachments
-                              attachments={msgAttachments}
-                              environmentId={primaryEnvironmentId}
-                              resolvedTheme={resolvedTheme}
-                              alignEnd
-                              onExpandImage={setExpandedPreview}
-                              onPreviewFile={setPreviewFile}
-                              onDownloadFile={(file) => void handleDownloadFile(file)}
-                            />
-                          ) : null}
-                          {msg.text.trim().length > 0 ? (
-                            <div className="max-w-[85%] rounded-2xl rounded-br-sm border border-primary/20 bg-primary/8 px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap text-foreground">
-                              {msg.text}
-                            </div>
-                          ) : null}
-                          <BotDispatchCards
-                            environmentId={primaryEnvironmentId}
-                            sourceKind="bot"
-                            messageId={msg.id}
-                            sourceId={bot.id}
-                            sessionId={activeSession.id}
-                          />
-                        </>
-                      ) : (
-                        <>
-                          {msgAttachments.length > 0 ? (
-                            <BotMessageAttachments
-                              attachments={msgAttachments}
-                              environmentId={primaryEnvironmentId}
-                              resolvedTheme={resolvedTheme}
-                              onExpandImage={setExpandedPreview}
-                              onPreviewFile={setPreviewFile}
-                              onDownloadFile={(file) => void handleDownloadFile(file)}
-                            />
-                          ) : null}
-                          {msg.text.trim().length > 0 ? (
-                            <div className="w-full text-sm leading-relaxed text-foreground">
-                              <ChatMarkdown
-                                text={msg.text}
-                                cwd={bot.workspaceDir}
-                                environmentId={primaryEnvironmentId}
-                              />
-                            </div>
-                          ) : null}
-                          {growthNotices(msg.id, "message")}
-                        </>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
+                ) : null}
 
-          {activeSession?.archivedAt && selectedConversation && (
-            <div className="flex shrink-0 items-center justify-center gap-2 border-t px-4 py-2 text-xs text-muted-foreground">
-              <span>
-                <T>已归档</T>
-              </span>
-              {canArchive && (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={sessionBusy}
-                  onClick={() => void handleArchiveConversation(selectedConversation)}
-                >
-                  <T>取消归档</T>
-                </Button>
-              )}
-            </div>
-          )}
-          {canCompose && (
-            <div className="shrink-0 px-4 pt-2 pb-4 sm:px-6">
-              <div className="mx-auto w-full max-w-(--chat-content-max-width)">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  aria-label={gt("选择图片或文件附件")}
-                  className="hidden"
-                  onChange={(event) => {
-                    const files = Array.from(event.currentTarget.files ?? []);
-                    event.currentTarget.value = "";
-                    void handleAddFiles(files);
-                  }}
-                />
-                <div className="rounded-2xl border border-border/80 bg-card shadow-composer transition-colors focus-within:border-ring/50 dark:shadow-none">
-                  <BotComposerAttachmentStrip
-                    images={stagedImages}
-                    preparingImages={preparingImages}
-                    files={stagedFiles}
-                    environmentId={primaryEnvironmentId}
-                    resolvedTheme={resolvedTheme}
-                    disabled={sending || bot.paused}
-                    onExpandImage={setExpandedPreview}
-                    onPreviewFile={setPreviewFile}
-                    onRemoveImage={handleRemoveStagedImage}
-                    onRemoveFile={handleRemoveStagedFile}
-                  />
+                <div className="flex items-end gap-1.5">
+                  <SharedTooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        disabled={sending || bot.paused}
+                        aria-label={gt("添加文件或图片")}
+                        onPointerDown={(event) => event.preventDefault()}
+                        onClick={() => fileInputRef.current?.click()}
+                        className="mb-0.5 grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                      />
+                    }
+                    label={<T>添加文件或图片</T>}
+                  >
+                    <PlusIcon className="size-4" />
+                  </SharedTooltipTrigger>
+
                   <BotPromptEditor
                     embedded
+                    capsule
                     botId={bot.id}
                     bots={bots}
                     value={composerText}
@@ -1372,49 +1770,56 @@ export function BotWorkspacePanel({
                     onPaste={handlePaste}
                     disabled={sending || bot.paused}
                   />
-                  <div className="flex items-center justify-between gap-2 px-3 pt-1 pb-2.5">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <SharedTooltipTrigger
-                        render={
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-xs"
-                            disabled={sending || bot.paused}
-                            aria-label={gt("添加文件或图片")}
-                            onPointerDown={(event) => event.preventDefault()}
-                            onClick={() => fileInputRef.current?.click()}
-                          />
+
+                  <SharedTooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-label={sending ? gt("执行中…") : gt("发送")}
+                        disabled={!canSend}
+                        onClick={() => void handleSend()}
+                        style={
+                          canSend ? { backgroundColor: accentColor, color: "white" } : undefined
                         }
-                        label={<T>添加文件或图片</T>}
-                      >
-                        <PaperclipIcon className="size-3.5" />
-                      </SharedTooltipTrigger>
-                      <span className="truncate text-2xs text-muted-foreground">
-                        {bot.paused ? (
-                          <T>已暂停，恢复后可继续对话</T>
-                        ) : (
-                          <T>支持图片与文件 · 使用 @ 提及 Bot · Enter 发送</T>
+                        className={cn(
+                          "mb-0.5 grid size-8 shrink-0 cursor-pointer place-items-center rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-not-allowed",
+                          canSend
+                            ? "shadow-xs hover:brightness-110 active:scale-95"
+                            : "bg-muted text-muted-foreground/60",
                         )}
-                      </span>
-                    </div>
-                    <Button size="xs" onClick={() => void handleSend()} disabled={!canSend}>
-                      <SendHorizontalIcon className="size-3.5" />
-                      {sending ? <T>执行中…</T> : <T>发送</T>}
-                    </Button>
-                  </div>
+                      />
+                    }
+                    label={sending ? <T>执行中…</T> : <T>发送</T>}
+                  >
+                    {sending ? <Spinner size="sm" /> : <ArrowUpIcon className="size-4" />}
+                  </SharedTooltipTrigger>
                 </div>
               </div>
+
+              <div className="mt-1.5 flex items-center justify-between px-3 text-2xs text-muted-foreground/80">
+                <span className="truncate">
+                  {bot.paused ? (
+                    <T>已暂停，恢复后可继续对话</T>
+                  ) : (
+                    <T>支持粘贴或拖拽附件 · @ 提及 Bot 协同 · Enter 发送</T>
+                  )}
+                </span>
+                {sendError ? (
+                  <span role="alert" className="shrink-0 font-medium text-destructive">
+                    {sendError}
+                  </span>
+                ) : null}
+              </div>
             </div>
-          )}
-          {sendError && (
-            <p role="alert" className="px-4 pb-2 text-xs text-destructive">
-              {sendError}
-            </p>
-          )}
-        </div>
+          </div>
+        ) : sendError ? (
+          <p role="alert" className="px-4 pb-2 text-xs text-destructive">
+            {sendError}
+          </p>
+        ) : null}
       </div>
 
+      {/* Unified Drill-Down Resizable Inspector */}
       <BotDetailsDrawer
         key={bot.id + (requestedGrowthId ?? "")}
         open={drawerOpen}
@@ -1425,6 +1830,7 @@ export function BotWorkspacePanel({
         bot={bot}
         bots={bots}
         dispatches={dispatches ?? []}
+        environmentId={primaryEnvironmentId}
         onAddKnowledge={handleAddKnowledge}
         onUndoMemory={handleUndoMem}
         requestedGrowthId={requestedGrowthId}
@@ -1432,15 +1838,16 @@ export function BotWorkspacePanel({
         onReflect={canUpdateGrowth ? handleReflect : undefined}
         onReadEvolution={handleReadEvolution}
         onRevertEvolution={canUpdateGrowth ? handleRevertEvolution : undefined}
+        onUpdateBot={handleUpdateBot}
+        onTogglePaused={async (paused) => {
+          await setPaused({
+            environmentId: primaryEnvironmentId,
+            input: { id: bot.id, paused },
+          });
+        }}
+        onClearEvolvedSoul={handleClearEvolvedSoul}
+        onDeleteBot={handleDeleteBot}
       />
-
-      {editorOpen ? (
-        <BotEditorDialog
-          environmentId={primaryEnvironmentId}
-          initial={bot}
-          onClose={() => setEditorOpen(false)}
-        />
-      ) : null}
 
       {expandedPreview ? (
         <ExpandedImageDialog

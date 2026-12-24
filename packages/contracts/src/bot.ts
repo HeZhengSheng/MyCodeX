@@ -233,6 +233,7 @@ export const BotRecord = Schema.Struct({
   id: BotId,
   mentionToken: Schema.optional(BotMentionReference.fields.token),
   name: TrimmedNonEmptyString,
+  roleTitle: Schema.optional(TrimmedNonEmptyString),
   avatarColor: TrimmedNonEmptyString,
   avatar: Schema.optional(BotAvatarValue),
   soul: Schema.String,
@@ -266,6 +267,7 @@ export type BotListResult = typeof BotListResult.Type;
 export const BotUpsertInput = Schema.Struct({
   id: Schema.optional(BotId),
   name: TrimmedNonEmptyString,
+  roleTitle: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   avatarColor: Schema.optional(TrimmedNonEmptyString),
   avatar: Schema.optional(BotAvatarValue),
   soul: Schema.String,

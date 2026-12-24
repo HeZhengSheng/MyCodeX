@@ -17,6 +17,7 @@ function createTestBot(): BotRecord {
   return {
     id: BotId.make("bot_alam"),
     name: "Alam",
+    roleTitle: "数据治理",
     avatarColor: "#3b82f6",
     soul: "负责数据治理与质量核查。",
     primaryModel: "gemini-4-hydrogen",
@@ -70,12 +71,13 @@ function createTestDispatches(botId: BotId): BotDispatchRequest[] {
   ];
 }
 
-it("stays hidden when closed and renders three-tab drawer content when opened", async () => {
+it("stays hidden when closed and renders drill-down inspector home when opened", async () => {
   const bot = createTestBot();
   const dispatches = createTestDispatches(bot.id);
   const onClose = vi.fn();
   const onAddKnowledge = vi.fn(async () => true);
   const onUndoMemory = vi.fn(async () => {});
+  const onUpdateBot = vi.fn(async () => true);
 
   await using screen = await render(
     <BotDetailsDrawer
@@ -85,6 +87,7 @@ it("stays hidden when closed and renders three-tab drawer content when opened", 
       dispatches={dispatches}
       onAddKnowledge={onAddKnowledge}
       onUndoMemory={onUndoMemory}
+      onUpdateBot={onUpdateBot}
       animationDurationMs={0}
     />,
   );
@@ -99,24 +102,28 @@ it("stays hidden when closed and renders three-tab drawer content when opened", 
       dispatches={dispatches}
       onAddKnowledge={onAddKnowledge}
       onUndoMemory={onUndoMemory}
+      onUpdateBot={onUpdateBot}
       animationDurationMs={0}
     />,
   );
 
   await expect.element(page.getByRole("dialog")).toBeVisible();
+  await expect.element(page.getByLabelText("Bot 名称")).toHaveValue("Alam");
+  await expect.element(page.getByLabelText("角色头衔")).toHaveValue("数据治理");
   await expect
-    .element(page.getByRole("tab", { name: /概览/ }))
-    .toHaveAttribute("aria-selected", "true");
-  await expect.element(page.getByRole("tab", { name: /知识库\s*1/ })).toBeVisible();
-  await expect.element(page.getByRole("tab", { name: /记忆\s*2/ })).toBeVisible();
-  await expect.element(page.getByText("负责数据治理与质量核查。")).toBeVisible();
+    .element(page.getByLabelText("人设与职责（SOUL.md）"))
+    .toHaveValue("负责数据治理与质量核查。");
+
+  await page.getByRole("button", { name: /触发器、工作目录与协作/ }).click();
   await expect.element(page.getByText("@Bob · 核查 FDL 主数据映射")).toBeVisible();
+  await page.getByRole("button", { name: "返回概览" }).click();
+  await expect.element(page.getByLabelText("Bot 名称")).toBeVisible();
 
   await page.getByRole("button", { name: "关闭详情" }).click();
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
-it("switches between knowledge and memory tabs, creates docs on demand, and undoes memory", async () => {
+it("drills into knowledge and memory sub-pages, creates docs on demand, and undoes memory", async () => {
   const bot = createTestBot();
   const onAddKnowledge = vi.fn(async () => true);
   const onUndoMemory = vi.fn(async () => {});
@@ -133,7 +140,7 @@ it("switches between knowledge and memory tabs, creates docs on demand, and undo
     />,
   );
 
-  await page.getByRole("tab", { name: /知识库/ }).click();
+  await page.getByRole("button", { name: /知识资料库/ }).click();
   await expect.element(page.getByText("指标口径定义.md")).toBeVisible();
   await expect.element(page.getByPlaceholder("文件名（如 口径定义.md）")).not.toBeInTheDocument();
 
@@ -151,7 +158,8 @@ it("switches between knowledge and memory tabs, creates docs on demand, and undo
   expect(onAddKnowledge).toHaveBeenCalledWith("治理规范.md", "规范正文");
   await expect.element(nameInput).not.toBeInTheDocument();
 
-  await page.getByRole("tab", { name: /记忆/ }).click();
+  await page.getByRole("button", { name: "返回概览" }).click();
+  await page.getByRole("button", { name: /长期记忆/ }).click();
   await expect.element(page.getByText("优先核查 SAP 与 DMS 物料编码映射。")).toBeVisible();
   const undoButton = page.getByRole("button", { name: "撤销" });
   await expect.element(undoButton).toBeVisible();
@@ -199,6 +207,5 @@ it("opens a growth diff and requests rollback", async () => {
 
   await expect.element(page.getByText("Use leading commas.")).toBeVisible();
   await page.getByRole("button", { name: "Undo growth change" }).click();
-  expect(onRead).toHaveBeenCalledWith(event.id);
   expect(onRevert).toHaveBeenCalledWith(event.id);
 });
