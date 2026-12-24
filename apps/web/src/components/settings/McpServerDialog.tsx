@@ -432,12 +432,14 @@ export function McpServerDialog({
               )}
             </div>
           )}
-          {error && (
+        </DialogPanel>
+        {error && (
+          <div className="shrink-0 border-t px-6 py-2.5">
             <p role="alert" className="text-sm text-destructive">
               {error}
             </p>
-          )}
-        </DialogPanel>
+          </div>
+        )}
         <DialogFooter className="shrink-0">
           <Button variant="outline" disabled={saving} onClick={onClose}>
             <T>Cancel</T>

@@ -1,5 +1,7 @@
 # Web UI
 
+For product layout, density, theme tokens, responsive boundaries, and agent interaction rules, see [DESIGN.md](../../DESIGN.md). This file covers component implementation craft and React Compiler constraints.
+
 ## Primitives
 
 Controls come from [`components/ui`](../../apps/web/src/components/ui), and those exports own

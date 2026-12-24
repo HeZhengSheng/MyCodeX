@@ -1,3 +1,4 @@
+import type { ConnectionTarget } from "@t3tools/client-runtime/connection";
 import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
@@ -16,15 +17,34 @@ import {
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, Var } from "gt-react";
-import { CheckIcon, CopyIcon, PlusIcon, RefreshCwIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  BookOpenIcon,
+  CheckIcon,
+  CopyIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  SearchIcon,
+  ServerIcon,
+} from "lucide-react";
 import { useState } from "react";
 import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "../ui/empty";
 import { Input } from "../ui/input";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
+import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -43,12 +63,20 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
+import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
 import { namedClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { cn } from "../../lib/utils";
 import { useEnvironmentQuery, formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
+import { SettingsGroup } from "./SettingsGroup";
+import {
+  SettingResetButton,
+  SettingsPageContainer,
+  SettingsRow,
+  SettingsSection,
+} from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { McpServerDialog, type McpEditorEntry } from "./McpServerDialog";
 import { useSearchableSetting } from "./settingsSearch";
@@ -57,9 +85,23 @@ import {
   ImportManagedSkillButton,
   ManagedSkillEditor,
   type ManageAgentTools,
+  type ScopedManageAgentResult,
+  type ScopedManageAgentTools,
 } from "./ManagedSkillEditor";
 
 type ToolKind = "mcpServers" | "skills";
+type PendingSwitch =
+  | { readonly kind: "select"; readonly name: string }
+  | { readonly kind: "tab"; readonly tab: ToolKind }
+  | { readonly kind: "search"; readonly value: string }
+  | { readonly kind: "back" }
+  | { readonly kind: "createSkill" };
+
+function isLocalDesktopTarget(target: ConnectionTarget | undefined): boolean {
+  if (typeof window === "undefined" || window.desktopBridge === undefined) return false;
+  if (target === undefined) return false;
+  return target._tag === "PrimaryConnectionTarget" || isDesktopLocalConnectionTarget(target);
+}
 type ProviderState = {
   readonly id: ProviderInstanceId;
   readonly settingsEnabled: boolean;
@@ -94,6 +136,7 @@ export function ToolsSettingsPanel() {
     <EnvironmentTools
       key={JSON.stringify([environment.environmentId, projectId])}
       environmentId={environment.environmentId}
+      environmentTarget={environment.entry?.target}
       projectId={projectId}
     />
   );
@@ -101,18 +144,24 @@ export function ToolsSettingsPanel() {
 
 function EnvironmentTools({
   environmentId,
+  environmentTarget,
   projectId,
 }: {
   environmentId: EnvironmentId;
+  environmentTarget: ConnectionTarget | undefined;
   projectId: ProjectId | undefined;
 }) {
   const gt = useGT();
   const setting = useSearchableSetting();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canEditServers = canManageProviders && canWriteSettings;
+  const canOpenSkillFolder =
+    isLocalDesktopTarget(environmentTarget) &&
+    (serverConfig?.availableEditors.includes("file-manager") ?? false);
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const runManagement = useAtomCommand(serverEnvironment.manageTools, { reportFailure: false });
   const { copyToClipboard, isCopied } = useCopyToClipboard<void>({
@@ -121,6 +170,10 @@ function EnvironmentTools({
   const [tab, setTab] = useState<ToolKind>("mcpServers");
   const [search, setSearch] = useState("");
   const [selected, select] = useState<string | null>(null);
+  const [mobileView, setMobileView] = useState<"list" | "detail">("list");
+  const [skillDirty, setSkillDirty] = useState(false);
+  const [editorResetVersion, setEditorResetVersion] = useState(0);
+  const [pendingSwitch, setPendingSwitch] = useState<PendingSwitch | null>(null);
   const [dialog, setDialog] = useState<{ name?: McpServerName } | null>(null);
   const [createSkill, setCreateSkill] = useState(false);
   const [scan, setScan] = useState<ReadonlyArray<LocalAgentTool> | null>(null);
@@ -157,23 +210,65 @@ function EnvironmentTools({
     return Object.hasOwn(rules?.[kind] ?? {}, kind === "skills" ? name.toLowerCase() : name);
   };
 
-  async function save(patch: ServerSettingsPatch) {
+  function applySwitch(action: PendingSwitch) {
+    if (skillDirty) {
+      setEditorResetVersion((version) => version + 1);
+    }
+    setSkillDirty(false);
+    if (action.kind === "select") {
+      select(action.name);
+      setMobileView("detail");
+      return;
+    }
+    if (action.kind === "tab") {
+      setTab(action.tab);
+      select(null);
+      setSearch("");
+      setMobileView("list");
+      return;
+    }
+    if (action.kind === "search") {
+      setSearch(action.value);
+      return;
+    }
+    if (action.kind === "createSkill") {
+      setCreateSkill(true);
+      return;
+    }
+    setMobileView("list");
+  }
+
+  function requestSwitch(action: PendingSwitch) {
+    if (action.kind === "select" && action.name === active) {
+      setMobileView("detail");
+      return;
+    }
+    if (action.kind === "tab" && action.tab === tab) return;
+    if (skillDirty) {
+      setPendingSwitch(action);
+      return;
+    }
+    applySwitch(action);
+  }
+
+  async function save(patch: ServerSettingsPatch, options?: { readonly reportError?: boolean }) {
     setBusy(true);
-    setError("");
+    if (options?.reportError !== false) setError("");
     const result = await update({ environmentId, input: { patch } });
     setBusy(false);
     if (result._tag === "Success") return true;
-    setError(
-      result._tag === "Failure"
-        ? formatEnvironmentQueryError(result.cause)
-        : gt("Changes could not be saved."),
-    );
+    if (options?.reportError !== false) {
+      setError(
+        result._tag === "Failure"
+          ? formatEnvironmentQueryError(result.cause)
+          : gt("Changes could not be saved."),
+      );
+    }
     return false;
   }
 
-  async function manage(input: AgentToolsManageInput) {
+  async function manageScoped(input: AgentToolsManageInput): Promise<ScopedManageAgentResult> {
     setBusy(true);
-    setError("");
     const result = await runManagement({ environmentId, input });
     setBusy(false);
     if (result._tag === "Success") {
@@ -185,14 +280,28 @@ function EnvironmentTools({
       ) {
         toolsQuery.refresh();
       }
-      return result.value;
+      return { ok: true, value: result.value };
     }
-    setError(
-      result._tag === "Failure"
-        ? formatEnvironmentQueryError(result.cause)
-        : gt("Changes could not be saved."),
-    );
+    return {
+      ok: false,
+      error:
+        result._tag === "Failure"
+          ? formatEnvironmentQueryError(result.cause)
+          : gt("Changes could not be saved."),
+    };
+  }
+
+  async function manage(input: AgentToolsManageInput) {
+    setError("");
+    const result = await manageScoped(input);
+    if (result.ok) return result.value;
+    setError(result.error);
     return null;
+  }
+
+  async function scanLocalConfiguration() {
+    const result = await manage({ operation: "scan" });
+    if (result) setScan(result.entries ?? []);
   }
 
   async function testServer(name: string) {
@@ -235,22 +344,28 @@ function EnvironmentTools({
     });
   }
 
-  async function saveServers(changes: Record<McpServerName, McpServerProjectOverride | null>) {
+  async function saveServers(
+    changes: Record<McpServerName, McpServerProjectOverride | null>,
+    options?: { readonly reportError?: boolean },
+  ) {
     const saved =
       projectId !== undefined
-        ? await save({ agentTools: { project: { id: projectId, mcpServers: changes } } })
-        : await save({
-            mcpServers: Object.fromEntries(
-              Object.entries(changes).flatMap<readonly [string, McpServerConfig | null]>(
-                ([name, entry]) =>
-                  entry === null
-                    ? [[name, null] as const]
-                    : entry.transport
-                      ? [[name, { enabled: entry.enabled, transport: entry.transport }] as const]
-                      : [],
+        ? await save({ agentTools: { project: { id: projectId, mcpServers: changes } } }, options)
+        : await save(
+            {
+              mcpServers: Object.fromEntries(
+                Object.entries(changes).flatMap<readonly [string, McpServerConfig | null]>(
+                  ([name, entry]) =>
+                    entry === null
+                      ? [[name, null] as const]
+                      : entry.transport
+                        ? [[name, { enabled: entry.enabled, transport: entry.transport }] as const]
+                        : [],
+                ),
               ),
-            ),
-          });
+            },
+            options,
+          );
     if (saved) clearTestStates(Object.keys(changes));
     return saved;
   }
@@ -307,10 +422,13 @@ function EnvironmentTools({
     projectId !== undefined &&
     !project?.overrides.mcpServers?.[editing]?.transport;
   const saveEntry = (entry: McpEditorEntry) =>
-    saveServers({
-      ...(editing && editing !== entry.name ? { [editing]: null } : {}),
-      [entry.name]: entry.config,
-    });
+    saveServers(
+      {
+        ...(editing && editing !== entry.name ? { [editing]: null } : {}),
+        [entry.name]: entry.config,
+      },
+      { reportError: false },
+    );
 
   if (!settings || !project)
     return (
@@ -323,6 +441,7 @@ function EnvironmentTools({
   const activeServer = active === undefined ? undefined : servers[active];
   const activeOverride = active === undefined ? undefined : project.overrides.mcpServers?.[active];
   const activeGlobal = active === undefined ? undefined : settings.mcpServers[active];
+  const isEmpty = visibleNames.length === 0;
   const activeSummary =
     activeServer === undefined
       ? ""
@@ -330,11 +449,50 @@ function EnvironmentTools({
 
   return (
     <SettingsPageContainer width="expanded">
-      <SettingsSection {...setting("agent-tools")} variant="plain">
+      <SettingsSection
+        {...setting("agent-tools")}
+        variant="plain"
+        headerAction={
+          <Button
+            size="xs"
+            variant="outline"
+            disabled={!canManageProviders || busy}
+            onClick={() => void scanLocalConfiguration()}
+          >
+            <RefreshCwIcon />
+            <T>Scan local configuration</T>
+          </Button>
+        }
+      >
         <div className="space-y-4">
-          <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border bg-card p-4">
-            <div className="flex min-w-0 flex-1 items-start gap-3">
-              <div className="pt-0.5">
+          <SettingsGroup>
+            <SettingsRow
+              title={
+                <span className="flex flex-wrap items-center gap-2">
+                  <span>
+                    <T>Ignore external local settings</T>
+                  </span>
+                  {ignoreExternal && (
+                    <Badge variant="warning" size="sm">
+                      <T>Isolated · New session</T>
+                    </Badge>
+                  )}
+                </span>
+              }
+              description={
+                ignoreExternal ? (
+                  <T>
+                    Applies to Codex and Antigravity when a new session starts. External MCP
+                    servers, local skills and plugins are skipped.
+                  </T>
+                ) : (
+                  <T>
+                    Combines with existing local Codex and Antigravity configs by default. Turn on
+                    to isolate sessions to MX Code tools only.
+                  </T>
+                )
+              }
+              control={
                 <Switch
                   aria-label={gt("Ignore external local settings")}
                   checked={ignoreExternal}
@@ -343,122 +501,60 @@ function EnvironmentTools({
                     void save({ agentTools: { ...projectPatch, ignoreExternal: checked } })
                   }
                 />
-              </div>
-              <div className="min-w-0 space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
+              }
+              resetAction={
+                projectId !== undefined &&
+                project.overrides.ignoreExternalAgentTools !== undefined ? (
+                  <SettingResetButton
+                    ariaLabel={gt("Restore inheritance")}
+                    tooltip={gt("Restore inheritance")}
                     disabled={!canEditServers || busy}
-                    className="cursor-pointer text-left text-sm font-medium disabled:cursor-not-allowed"
                     onClick={() =>
-                      void save({
-                        agentTools: { ...projectPatch, ignoreExternal: !ignoreExternal },
-                      })
+                      void save({ agentTools: { ...projectPatch, ignoreExternal: null } })
                     }
-                  >
-                    <T>Ignore external local settings</T>
-                  </button>
-                  {ignoreExternal && (
-                    <Badge variant="warning" size="sm">
-                      <T>Isolated · New session</T>
-                    </Badge>
-                  )}
-                  {projectId !== undefined &&
-                    project.overrides.ignoreExternalAgentTools !== undefined && (
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        disabled={!canEditServers || busy}
-                        onClick={() =>
-                          void save({ agentTools: { ...projectPatch, ignoreExternal: null } })
-                        }
-                      >
-                        <T>Restore inheritance</T>
-                      </Button>
-                    )}
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  {ignoreExternal ? (
-                    <T>
-                      Applies to Codex and Antigravity when a new session starts. External MCP
-                      servers, local skills and plugins are skipped.
-                    </T>
-                  ) : (
-                    <T>
-                      Combines with existing local Codex and Antigravity configs by default. Turn on
-                      to isolate sessions to MX Code tools only.
-                    </T>
-                  )}
-                </p>
-              </div>
-            </div>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!canManageProviders || busy}
-              onClick={async () => {
-                const result = await manage({ operation: "scan" });
-                if (result) setScan(result.entries ?? []);
-              }}
-            >
-              <RefreshCwIcon />
-              <T>Scan local configuration</T>
-            </Button>
-          </div>
+                  />
+                ) : undefined
+              }
+            />
+          </SettingsGroup>
           {(error || toolsQuery.error) && (
             <Alert variant="error">
               <AlertDescription>{error || toolsQuery.error}</AlertDescription>
             </Alert>
           )}
-          <div className="grid min-h-96 gap-0 overflow-hidden rounded-lg border bg-card lg:grid-cols-[minmax(16.5rem,18rem)_minmax(0,1fr)]">
-            <aside className="flex flex-col border-b lg:border-r lg:border-b-0">
-              <div className="space-y-3 border-b p-3">
-                <div
-                  role="tablist"
+          <div className="grid min-h-96 gap-0 overflow-hidden rounded-xl border border-border/60 bg-card/40 shadow-xs/5 lg:grid-cols-[minmax(16.5rem,18rem)_minmax(0,1fr)]">
+            <aside
+              className={cn(
+                "flex flex-col border-b border-border/60 lg:border-r lg:border-b-0",
+                mobileView === "detail" && !isEmpty && "hidden lg:flex",
+              )}
+            >
+              <div className="space-y-3 border-b border-border/60 p-3">
+                <ToggleGroup
                   aria-label={gt("Tool category")}
-                  className="grid grid-cols-2 gap-1 rounded-md bg-muted p-1"
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={tab === "mcpServers"}
-                    className={
-                      tab === "mcpServers"
-                        ? "flex cursor-pointer items-center justify-center gap-1.5 rounded-sm bg-card px-2 py-1 text-xs font-semibold text-foreground shadow-xs"
-                        : "flex cursor-pointer items-center justify-center gap-1.5 rounded-sm px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+                  className="w-full"
+                  variant="segmented"
+                  value={[tab]}
+                  onValueChange={(next) => {
+                    const value = next[0];
+                    if (value === "mcpServers" || value === "skills") {
+                      requestSwitch({ kind: "tab", tab: value });
                     }
-                    onClick={() => {
-                      setTab("mcpServers");
-                      select(null);
-                      setSearch("");
-                    }}
-                  >
+                  }}
+                >
+                  <ToggleGroupItem className="flex-1" value="mcpServers">
                     <T>MCP servers</T>
                     <span className="text-2xs font-normal text-muted-foreground tabular-nums">
                       {names.length}
                     </span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={tab === "skills"}
-                    className={
-                      tab === "skills"
-                        ? "flex cursor-pointer items-center justify-center gap-1.5 rounded-sm bg-card px-2 py-1 text-xs font-semibold text-foreground shadow-xs"
-                        : "flex cursor-pointer items-center justify-center gap-1.5 rounded-sm px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-                    }
-                    onClick={() => {
-                      setTab("skills");
-                      select(null);
-                      setSearch("");
-                    }}
-                  >
+                  </ToggleGroupItem>
+                  <ToggleGroupItem className="flex-1" value="skills">
                     <T>Skills</T>
                     <span className="text-2xs font-normal text-muted-foreground tabular-nums">
                       {allSkills.length}
                     </span>
-                  </button>
-                </div>
+                  </ToggleGroupItem>
+                </ToggleGroup>
                 <div className="flex items-center gap-1.5">
                   <div className="min-w-0 flex-1">
                     <Input
@@ -466,7 +562,22 @@ function EnvironmentTools({
                       aria-label={gt("Search tools")}
                       placeholder={gt("Search tools")}
                       value={search}
-                      onChange={(event) => setSearch(event.target.value)}
+                      onChange={(event) => {
+                        const nextSearch = event.target.value;
+                        const nextTerm = nextSearch.trim().toLowerCase();
+                        if (
+                          tab === "skills" &&
+                          skillDirty &&
+                          activeSkill &&
+                          !(activeSkill.name + " " + (activeSkill.description ?? ""))
+                            .toLowerCase()
+                            .includes(nextTerm)
+                        ) {
+                          setPendingSwitch({ kind: "search", value: nextSearch });
+                          return;
+                        }
+                        setSearch(nextSearch);
+                      }}
                     />
                   </div>
                   {tab === "mcpServers" ? (
@@ -485,10 +596,7 @@ function EnvironmentTools({
                         size="sm"
                         aria-label={gt("New skill")}
                         disabled={!canManageProviders || busy}
-                        onClick={() => {
-                          setError("");
-                          setCreateSkill(true);
-                        }}
+                        onClick={() => requestSwitch({ kind: "createSkill" })}
                       >
                         <PlusIcon />
                         <T>New</T>
@@ -497,8 +605,10 @@ function EnvironmentTools({
                         compact
                         manage={manage}
                         imported={(name) => {
+                          setSkillDirty(false);
                           select(name);
                           setSearch("");
+                          setMobileView("detail");
                         }}
                         error={setError}
                         disabled={!canManageProviders || busy}
@@ -507,7 +617,9 @@ function EnvironmentTools({
                   )}
                 </div>
               </div>
-              <div className="max-h-[34rem] divide-y overflow-auto">
+              <div
+                className={cn("max-h-[34rem] divide-y overflow-auto", isEmpty && "hidden lg:block")}
+              >
                 {visibleNames.map((name) => {
                   const skill = skillMatches.find((entry) => entry.name === name);
                   const server = toolsQuery.data?.mcpServers.find((entry) => entry.name === name);
@@ -539,17 +651,15 @@ function EnvironmentTools({
                       defaultDisabled={defaultDisabled}
                       providerStates={providerStates ?? []}
                       overrideCount={overrideCount}
-                      isOverridden={(id) => isProviderOverridden(tab, name, id)}
-                      labelFor={labelFor}
                       {...(skill ? { managed: skill.managed === true } : {})}
                       {...(testStatus ? { testStatus } : {})}
-                      onSelect={() => select(name)}
+                      onSelect={() => requestSwitch({ kind: "select", name })}
                       onToggleDefault={(enabled) => toggleDefault(tab, name, enabled)}
                     />
                   );
                 })}
-                {visibleNames.length === 0 && (
-                  <p className="p-4 text-center text-sm text-muted-foreground">
+                {isEmpty && (
+                  <p className="p-4 text-center text-xs text-muted-foreground">
                     {tab === "mcpServers" ? (
                       <T>No MCP servers found.</T>
                     ) : toolsQuery.isPending ? (
@@ -561,7 +671,136 @@ function EnvironmentTools({
                 )}
               </div>
             </aside>
-            <div className="space-y-5 p-4 sm:p-5">
+            <div
+              className={cn(
+                "min-w-0 space-y-5 p-4 sm:p-5",
+                mobileView === "list" && !isEmpty && "hidden lg:block",
+              )}
+            >
+              {!isEmpty && active && (
+                <div className="flex items-center gap-2 border-b border-border/60 pb-3 lg:hidden">
+                  <Button size="xs" variant="ghost" onClick={() => requestSwitch({ kind: "back" })}>
+                    <ArrowLeftIcon />
+                    <T>Back to list</T>
+                  </Button>
+                  <span className="min-w-0 truncate text-xs font-medium text-muted-foreground">
+                    {active}
+                  </span>
+                </div>
+              )}
+              {isEmpty && (
+                <Empty size="compact">
+                  {tab === "skills" && toolsQuery.isPending ? (
+                    <>
+                      <Spinner size="sm" />
+                      <EmptyHeader>
+                        <EmptyTitle>
+                          <T>Loading skills…</T>
+                        </EmptyTitle>
+                      </EmptyHeader>
+                    </>
+                  ) : term !== "" ? (
+                    <>
+                      <EmptyMedia variant="icon">
+                        <SearchIcon />
+                      </EmptyMedia>
+                      <EmptyHeader>
+                        <EmptyTitle>
+                          {tab === "mcpServers" ? (
+                            <T>No matching MCP servers</T>
+                          ) : (
+                            <T>No matching skills</T>
+                          )}
+                        </EmptyTitle>
+                        <EmptyDescription>
+                          <T>Try a different keyword or clear the search filter.</T>
+                        </EmptyDescription>
+                      </EmptyHeader>
+                      <EmptyContent>
+                        <Button size="sm" variant="outline" onClick={() => setSearch("")}>
+                          <T>Clear search</T>
+                        </Button>
+                      </EmptyContent>
+                    </>
+                  ) : tab === "mcpServers" ? (
+                    <>
+                      <EmptyMedia variant="icon">
+                        <ServerIcon />
+                      </EmptyMedia>
+                      <EmptyHeader>
+                        <EmptyTitle>
+                          <T>No MCP servers configured</T>
+                        </EmptyTitle>
+                        <EmptyDescription>
+                          <T>
+                            Add an MCP server manually or scan existing local configurations to
+                            import one.
+                          </T>
+                        </EmptyDescription>
+                      </EmptyHeader>
+                      <EmptyContent>
+                        <div className="flex flex-wrap items-center justify-center gap-2">
+                          <Button
+                            size="sm"
+                            disabled={!canEditServers || busy}
+                            onClick={() => setDialog({})}
+                          >
+                            <PlusIcon />
+                            <T>Add MCP server</T>
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={!canManageProviders || busy}
+                            onClick={() => void scanLocalConfiguration()}
+                          >
+                            <RefreshCwIcon />
+                            <T>Scan local configuration</T>
+                          </Button>
+                        </div>
+                      </EmptyContent>
+                    </>
+                  ) : (
+                    <>
+                      <EmptyMedia variant="icon">
+                        <BookOpenIcon />
+                      </EmptyMedia>
+                      <EmptyHeader>
+                        <EmptyTitle>
+                          <T>No skills configured</T>
+                        </EmptyTitle>
+                        <EmptyDescription>
+                          <T>
+                            Create a managed skill or scan local configurations to bring existing
+                            skills into MX Code.
+                          </T>
+                        </EmptyDescription>
+                      </EmptyHeader>
+                      <EmptyContent>
+                        <div className="flex flex-wrap items-center justify-center gap-2">
+                          <Button
+                            size="sm"
+                            disabled={!canManageProviders || busy}
+                            onClick={() => setCreateSkill(true)}
+                          >
+                            <PlusIcon />
+                            <T>New skill</T>
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={!canManageProviders || busy}
+                            onClick={() => void scanLocalConfiguration()}
+                          >
+                            <RefreshCwIcon />
+                            <T>Scan local configuration</T>
+                          </Button>
+                        </div>
+                      </EmptyContent>
+                    </>
+                  )}
+                </Empty>
+              )}
               {tab === "mcpServers" && active && activeServer && (
                 <>
                   <div className="space-y-3">
@@ -679,14 +918,18 @@ function EnvironmentTools({
                     </div>
                     {activeSkill.managed && (
                       <div className="flex flex-wrap gap-1">
-                        <Button
-                          size="xs"
-                          variant="outline"
-                          disabled={!canManageProviders || busy}
-                          onClick={() => void manage({ operation: "open", name: activeSkill.name })}
-                        >
-                          <T>Open skill folder</T>
-                        </Button>
+                        {canOpenSkillFolder && (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            disabled={!canManageProviders || busy}
+                            onClick={() =>
+                              void manage({ operation: "open", name: activeSkill.name })
+                            }
+                          >
+                            <T>Open skill folder</T>
+                          </Button>
+                        )}
                         <Button
                           size="xs"
                           variant="ghost-destructive"
@@ -720,11 +963,12 @@ function EnvironmentTools({
                   {activeSkill.managed ? (
                     canManageProviders && (
                       <ManagedSkillContent
-                        key={activeSkill.name}
+                        key={`${activeSkill.name}:${editorResetVersion}`}
                         environmentId={environmentId}
                         name={activeSkill.name}
                         busy={busy}
                         manage={manage}
+                        onDirtyChange={setSkillDirty}
                       />
                     )
                   ) : (
@@ -758,13 +1002,14 @@ function EnvironmentTools({
       {createSkill && (
         <CreateManagedSkillDialog
           busy={busy}
-          error={error}
-          manage={manage}
+          manage={manageScoped}
           close={() => setCreateSkill(false)}
           created={(name) => {
             setCreateSkill(false);
+            setSkillDirty(false);
             select(name);
             setSearch("");
+            setMobileView("detail");
           }}
         />
       )}
@@ -772,10 +1017,43 @@ function EnvironmentTools({
         <LocalToolsImportDialog
           entries={scan}
           busy={busy}
-          error={error}
           close={() => setScan(null)}
-          manage={manage}
+          manage={manageScoped}
         />
+      )}
+      {pendingSwitch !== null && (
+        <AlertDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setPendingSwitch(null);
+          }}
+        >
+          <AlertDialogPopup>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                <T>Discard unsaved changes?</T>
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                <T>You have unsaved edits to this skill. Switching now will discard them.</T>
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogClose render={<Button variant="outline" />}>
+                <T>Keep editing</T>
+              </AlertDialogClose>
+              <Button
+                variant="destructive"
+                onClick={() => {
+                  const action = pendingSwitch;
+                  setPendingSwitch(null);
+                  applySwitch(action);
+                }}
+              >
+                <T>Discard &amp; switch</T>
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogPopup>
+        </AlertDialog>
       )}
       {removing && (
         <AlertDialog
@@ -809,7 +1087,11 @@ function EnvironmentTools({
                     removing.kind === "mcpServers"
                       ? await saveServers({ [removing.name]: null })
                       : await manage({ operation: "delete", name: removing.name });
-                  if (removed) setRemoving(null);
+                  if (removed) {
+                    if (removing.kind === "skills") setSkillDirty(false);
+                    setMobileView("list");
+                    setRemoving(null);
+                  }
                 }}
               >
                 <T>Delete</T>
@@ -832,8 +1114,6 @@ function ToolListItem({
   overrideCount,
   managed,
   testStatus,
-  isOverridden,
-  labelFor,
   onSelect,
   onToggleDefault,
 }: {
@@ -846,8 +1126,6 @@ function ToolListItem({
   overrideCount: number;
   managed?: boolean;
   testStatus?: McpTestState["status"];
-  isOverridden: (id: ProviderInstanceId) => boolean;
-  labelFor: (id: ProviderInstanceId) => string;
   onSelect: () => void;
   onToggleDefault: (enabled: boolean) => void;
 }) {
@@ -914,34 +1192,11 @@ function ToolListItem({
       </div>
       <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
         {totalCount > 0 && (
-          <>
-            <span className="inline-flex items-center gap-1">
-              {providerStates.map(({ id, settingsEnabled }) => {
-                const custom = isOverridden(id);
-                return (
-                  <span
-                    key={id}
-                    aria-label={gt("{provider}: {state}", {
-                      provider: labelFor(id),
-                      state: settingsEnabled ? gt("Enabled") : gt("Disabled"),
-                    })}
-                    className={[
-                      "size-1.5 rounded-full",
-                      settingsEnabled ? "bg-primary" : "bg-muted-foreground/30",
-                      custom ? "ring-1 ring-warning ring-offset-1 ring-offset-card" : "",
-                    ]
-                      .filter(Boolean)
-                      .join(" ")}
-                  />
-                );
-              })}
-            </span>
-            <span className="tabular-nums">
-              <T>
-                <Var>{enabledCount}</Var>/<Var>{totalCount}</Var> agents
-              </T>
-            </span>
-          </>
+          <span className="tabular-nums">
+            <T>
+              <Var>{enabledCount}</Var>/<Var>{totalCount}</Var> agents
+            </T>
+          </span>
         )}
         {overrideCount > 0 && (
           <Badge variant="warning" size="sm">
@@ -1101,11 +1356,13 @@ function ManagedSkillContent({
   name,
   busy,
   manage,
+  onDirtyChange,
 }: {
   environmentId: EnvironmentId;
   name: string;
   busy: boolean;
   manage: ManageAgentTools;
+  onDirtyChange: (dirty: boolean) => void;
 }) {
   const query = useEnvironmentQuery(
     serverEnvironment.managedSkill({ environmentId, input: { name } }),
@@ -1130,6 +1387,7 @@ function ManagedSkillContent({
       busy={busy}
       writable
       manage={manage}
+      onDirtyChange={onDirtyChange}
     />
   );
 }
@@ -1265,17 +1523,16 @@ function McpConnectionCheck({
 function LocalToolsImportDialog({
   entries,
   busy,
-  error,
   close,
   manage,
 }: {
   entries: ReadonlyArray<LocalAgentTool>;
   busy: boolean;
-  error: string;
   close: () => void;
-  manage: ManageAgentTools;
+  manage: ScopedManageAgentTools;
 }) {
   const [selected, setSelected] = useState<Record<string, LocalAgentTool>>({});
+  const [error, setError] = useState("");
   return (
     <Dialog
       open
@@ -1293,11 +1550,6 @@ function LocalToolsImportDialog({
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
           {entries.length === 0 && (
             <p className="text-sm text-muted-foreground">
               <T>No local configuration found.</T>
@@ -1310,15 +1562,14 @@ function LocalToolsImportDialog({
               return (
                 <label
                   key={entry.source + ":" + key}
-                  className="flex items-center gap-3 py-2 text-sm"
+                  className="flex cursor-pointer items-center gap-3 py-2 text-sm"
                 >
-                  <input
-                    type="checkbox"
+                  <Checkbox
                     checked={selected[key]?.source === entry.source}
                     disabled={busy || entry.managed}
-                    onChange={(event) => {
+                    onCheckedChange={(checked) => {
                       const next = { ...selected };
-                      if (event.target.checked) next[key] = entry;
+                      if (checked) next[key] = entry;
                       else delete next[key];
                       setSelected(next);
                     }}
@@ -1340,6 +1591,13 @@ function LocalToolsImportDialog({
             })}
           </div>
         </DialogPanel>
+        {error && (
+          <div className="shrink-0 border-t px-6 py-2.5">
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          </div>
+        )}
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={close}>
             <T>Cancel</T>
@@ -1347,7 +1605,13 @@ function LocalToolsImportDialog({
           <Button
             disabled={busy || Object.keys(selected).length === 0}
             onClick={async () => {
-              if (await manage({ operation: "import", entries: Object.values(selected) })) close();
+              setError("");
+              const result = await manage({
+                operation: "import",
+                entries: Object.values(selected),
+              });
+              if (result.ok) close();
+              else setError(result.error);
             }}
           >
             <T>Import selected</T>

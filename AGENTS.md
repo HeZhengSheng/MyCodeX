@@ -141,6 +141,7 @@ MX Code 拥有 2 个核心应用端：**Web** 和**桌面端（Desktop）**。
 | 服务端更新与崩溃恢复               | [07_server-updates.md](docs/internals/07_server-updates.md)                                              |
 | 遥测与数据分析                     | [08_product-analytics.md](docs/internals/08_product-analytics.md)                                        |
 | 客户端连接与同步运行时             | [09_connection-runtime.md](docs/internals/09_connection-runtime.md)                                      |
+| 界面布局、密度、多端与交互规范     | [DESIGN.md](DESIGN.md)                                                                                   |
 | Web UI 原语、样式与 React Compiler | [10_web-ui.md](docs/internals/10_web-ui.md)                                                              |
 | 翻译与 UI 文案                     | [14_i18n.md](docs/internals/14_i18n.md)                                                                  |
 | 编写与审查测试                     | [15_testing.md](docs/internals/15_testing.md)                                                            |

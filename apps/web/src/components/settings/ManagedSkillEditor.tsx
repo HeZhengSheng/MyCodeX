@@ -21,6 +21,14 @@ export type ManageAgentTools = (
   input: AgentToolsManageInput,
 ) => Promise<AgentToolsManageResult | null>;
 
+export type ScopedManageAgentResult =
+  | { readonly ok: true; readonly value: AgentToolsManageResult }
+  | { readonly ok: false; readonly error: string };
+
+export type ScopedManageAgentTools = (
+  input: AgentToolsManageInput,
+) => Promise<ScopedManageAgentResult>;
+
 function readEncodedSkillFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -131,6 +139,7 @@ export function ManagedSkillEditor({
   busy,
   writable,
   manage,
+  onDirtyChange,
 }: {
   name: string;
   text: string;
@@ -138,10 +147,12 @@ export function ManagedSkillEditor({
   busy: boolean;
   writable: boolean;
   manage: ManageAgentTools;
+  onDirtyChange?: (dirty: boolean) => void;
 }) {
   const gt = useGT();
   const [saved, setSaved] = useState(text);
   const [draft, setDraft] = useState(text);
+  const isDirty = saved !== draft;
   return (
     <section className="space-y-3 border-t pt-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -149,21 +160,39 @@ export function ManagedSkillEditor({
           <h3 className="text-sm font-semibold">
             <T>Skill files</T>
           </h3>
-          {saved !== draft && (
+          {isDirty && (
             <Badge variant="warning" size="sm">
               <T>Unsaved changes</T>
             </Badge>
           )}
         </div>
-        <Button
-          size="xs"
-          disabled={!writable || busy || saved === draft}
-          onClick={async () => {
-            if (await manage({ operation: "save", name, text: draft })) setSaved(draft);
-          }}
-        >
-          <T>Save</T>
-        </Button>
+        <div className="flex items-center gap-1">
+          {isDirty && (
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={!writable || busy}
+              onClick={() => {
+                setDraft(saved);
+                onDirtyChange?.(false);
+              }}
+            >
+              <T>Discard changes</T>
+            </Button>
+          )}
+          <Button
+            size="xs"
+            disabled={!writable || busy || !isDirty}
+            onClick={async () => {
+              if (await manage({ operation: "save", name, text: draft })) {
+                setSaved(draft);
+                onDirtyChange?.(false);
+              }
+            }}
+          >
+            <T>Save</T>
+          </Button>
+        </div>
       </div>
       <div className="grid gap-3 sm:grid-cols-[minmax(7rem,1fr)_minmax(0,3fr)]">
         <ul className="max-h-72 space-y-1 overflow-auto text-xs text-muted-foreground">
@@ -184,7 +213,12 @@ export function ManagedSkillEditor({
           readOnly={!writable}
           spellCheck={false}
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            const next = event.target.value;
+            const nextDirty = saved !== next;
+            setDraft(next);
+            if (isDirty !== nextDirty) onDirtyChange?.(nextDirty);
+          }}
         />
       </div>
     </section>
@@ -196,17 +230,16 @@ export function CreateManagedSkillDialog({
   close,
   created,
   busy,
-  error,
 }: {
-  manage: ManageAgentTools;
+  manage: ScopedManageAgentTools;
   close: () => void;
   created: (name: string) => void;
   busy: boolean;
-  error: string;
 }) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [instructions, setInstructions] = useState("");
+  const [error, setError] = useState("");
   return (
     <Dialog
       open
@@ -226,6 +259,7 @@ export function CreateManagedSkillDialog({
         <form
           onSubmit={async (event) => {
             event.preventDefault();
+            setError("");
             const text = [
               "---",
               `name: ${name}`,
@@ -235,17 +269,17 @@ export function CreateManagedSkillDialog({
               instructions.trim(),
               "",
             ].join("\n");
-            if (await manage({ operation: "create", name, files: [{ path: "SKILL.md", text }] }))
-              created(name);
+            const result = await manage({
+              operation: "create",
+              name,
+              files: [{ path: "SKILL.md", text }],
+            });
+            if (result.ok) created(name);
+            else setError(result.error);
           }}
         >
           <DialogPanel>
             <div className="space-y-3">
-              {error && (
-                <p role="alert" className="text-sm text-destructive">
-                  {error}
-                </p>
-              )}
               <label className="block space-y-1.5 text-sm">
                 <span>
                   <T>Skill name</T>
@@ -280,6 +314,13 @@ export function CreateManagedSkillDialog({
               </label>
             </div>
           </DialogPanel>
+          {error && (
+            <div className="shrink-0 border-t px-6 py-2.5">
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            </div>
+          )}
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy} onClick={close}>
               <T>Cancel</T>

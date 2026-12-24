@@ -55,3 +55,18 @@ it("displays the MCP editor in Simplified Chinese", async () => {
     .toHaveTextContent("添加 MCP 服务");
   await expect.element(dialog.getByText("导入 JSON", { exact: true })).toBeVisible();
 });
+
+it("pins validation errors outside the scrollable dialog panel above the footer", async () => {
+  await using _screen = await render(
+    <McpServerDialog inherited={false} names={[]} onClose={() => {}} onSave={async () => false} />,
+  );
+  const dialog = page.getByRole("dialog");
+  await userEvent.click(dialog.getByRole("button", { name: "Save", exact: true }));
+  const alert = dialog.getByRole("alert");
+  await expect.element(alert).toBeVisible();
+  const alertElement = alert.element();
+  expect(alertElement.closest('[data-slot="dialog-panel"]')).toBeNull();
+  const footer = dialog.element().querySelector('[data-slot="dialog-footer"]');
+  expect(footer).not.toBeNull();
+  expect(alertElement.compareDocumentPosition(footer!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+});
