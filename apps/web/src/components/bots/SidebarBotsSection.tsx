@@ -315,8 +315,6 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
         groups={prefs.groups}
         currentGroupId={groupByBotId.get(bot.id) ?? null}
         onOpen={() => {
-          markBotRead(bot.id, latestAt);
-          if (isMobile) setOpenMobile(false);
           const targetSearch = resolveBotOpenConversationSearch(
             environmentId,
             bot,
@@ -324,6 +322,8 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
             conversations,
             prefs,
           );
+          markBotRead(bot.id, latestAt);
+          if (isMobile) setOpenMobile(false);
           void navigate({
             to: "/bots/$botId",
             params: { botId: bot.id },

@@ -1,4 +1,10 @@
-import type { BotDispatchRequest, BotRecord } from "@t3tools/contracts";
+import {
+  botCollaborationKey,
+  BotSessionId,
+  type BotChatMessage,
+  type BotDispatchRequest,
+  type BotRecord,
+} from "@t3tools/contracts";
 import { resolveBotActiveTarget } from "@t3tools/shared/botWorkStatus";
 import { msg } from "gt-react";
 import { useSyncExternalStore } from "react";
@@ -331,6 +337,83 @@ export function resolveBotLastConversationSearch(
   return matched ? botConversationSearch(matched) : {};
 }
 
+function parseTimestampMs(value: string | undefined): number {
+  if (!value) return 0;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function isAfterCutoff(timestamp: string | undefined, cutoff: string): boolean {
+  if (!timestamp) return false;
+  const tsMs = Date.parse(timestamp);
+  const cutoffMs = Date.parse(cutoff);
+  if (Number.isFinite(tsMs) && Number.isFinite(cutoffMs)) {
+    return tsMs > cutoffMs;
+  }
+  return timestamp > cutoff;
+}
+
+function isUnreadDirectMessage(message: BotChatMessage, cutoff: string): boolean {
+  if (message.role !== "bot" || message.dispatchId !== undefined) return false;
+  if (message.status === "running" || message.status === "interrupted") return false;
+  return isAfterCutoff(message.completedAt ?? message.createdAt, cutoff);
+}
+
+interface BotUnreadEntry {
+  readonly timestampMs: number;
+  readonly target: BotLastConversationRef;
+}
+
+function collectBotUnreadEntries(
+  bot: BotRecord,
+  dispatches: readonly BotDispatchRequest[],
+  prefs: BotSidebarPrefs,
+): BotUnreadEntry[] {
+  const cutoff = prefs.lastReadAtByBotId[bot.id] ?? prefs.baselineIso;
+  const entries: BotUnreadEntry[] = [];
+  const sessions = bot.sessions ?? [];
+
+  for (const session of sessions) {
+    if (session.archivedAt) continue;
+    for (const msgEntry of session.messages) {
+      if (!isUnreadDirectMessage(msgEntry, cutoff)) continue;
+      entries.push({
+        timestampMs: parseTimestampMs(msgEntry.completedAt ?? msgEntry.createdAt),
+        target: { kind: "direct", sessionId: session.id },
+      });
+    }
+  }
+  if (sessions.length === 0) {
+    const defaultSessionId = BotSessionId.make("sess_default_" + bot.id);
+    for (const msgEntry of bot.messages) {
+      if (!isUnreadDirectMessage(msgEntry, cutoff)) continue;
+      entries.push({
+        timestampMs: parseTimestampMs(msgEntry.completedAt ?? msgEntry.createdAt),
+        target: { kind: "direct", sessionId: defaultSessionId },
+      });
+    }
+  }
+
+  const latestDispatchByCollab = new Map<string, BotDispatchRequest>();
+  for (const dispatch of dispatches) {
+    latestDispatchByCollab.set(botCollaborationKey(dispatch.source), dispatch);
+  }
+  for (const dispatch of dispatches) {
+    const collaborationId = botCollaborationKey(dispatch.source);
+    if (dispatch.archivedAt || latestDispatchByCollab.get(collaborationId)?.archivedAt) continue;
+    if (dispatch.status !== "completed" && dispatch.status !== "failed") continue;
+    const ts = dispatch.updatedAt ?? dispatch.createdAt;
+    if (!isAfterCutoff(ts, cutoff)) continue;
+    entries.push({
+      timestampMs: parseTimestampMs(ts),
+      target: { kind: "collaboration", collaborationId },
+    });
+  }
+
+  entries.sort((a, b) => b.timestampMs - a.timestampMs);
+  return entries;
+}
+
 export function resolveBotOpenConversationSearch(
   environmentId: string,
   bot: BotRecord,
@@ -338,13 +421,22 @@ export function resolveBotOpenConversationSearch(
   conversations: readonly BotConversation[],
   prefs: BotSidebarPrefs,
 ): ReturnType<typeof botConversationSearch> {
+  const isAvailable = (target: BotLastConversationRef) =>
+    matchActiveConversation(conversations, target) !== undefined;
   const activeTarget = resolveBotActiveTarget({
     bot,
     dispatches,
-    isAvailable: (target) => matchActiveConversation(conversations, target) !== undefined,
+    isAvailable,
   });
   if (activeTarget) {
     const matched = matchActiveConversation(conversations, activeTarget);
+    if (matched) return botConversationSearch(matched);
+  }
+  const unreadTarget = collectBotUnreadEntries(bot, dispatches, prefs).find((entry) =>
+    isAvailable(entry.target),
+  )?.target;
+  if (unreadTarget) {
+    const matched = matchActiveConversation(conversations, unreadTarget);
     if (matched) return botConversationSearch(matched);
   }
   return resolveBotLastConversationSearch(environmentId, bot.id, conversations, prefs);
@@ -369,39 +461,7 @@ export function getBotUnreadCount(
   dispatches: readonly BotDispatchRequest[],
   prefs: BotSidebarPrefs,
 ): number {
-  const cutoff = prefs.lastReadAtByBotId[bot.id] ?? prefs.baselineIso;
-  const sessions = bot.sessions ?? [];
-  let count = 0;
-
-  for (const session of sessions) {
-    if (session.archivedAt) continue;
-    for (const msgEntry of session.messages) {
-      if (
-        msgEntry.role === "bot" &&
-        msgEntry.dispatchId === undefined &&
-        msgEntry.createdAt > cutoff
-      ) {
-        count += 1;
-      }
-    }
-  }
-  if (sessions.length === 0) {
-    for (const msgEntry of bot.messages) {
-      if (
-        msgEntry.role === "bot" &&
-        msgEntry.dispatchId === undefined &&
-        msgEntry.createdAt > cutoff
-      ) {
-        count += 1;
-      }
-    }
-  }
-  for (const dispatch of dispatches) {
-    const ts = dispatch.updatedAt ?? dispatch.createdAt;
-    if (dispatch.status === "completed" && ts > cutoff) {
-      count += 1;
-    }
-  }
+  const count = collectBotUnreadEntries(bot, dispatches, prefs).length;
   if (count === 0 && prefs.unreadFlagIds.includes(bot.id)) {
     return 1;
   }

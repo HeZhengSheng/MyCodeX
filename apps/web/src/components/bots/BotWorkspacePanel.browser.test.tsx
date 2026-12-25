@@ -29,7 +29,8 @@ import { SidebarProvider } from "../ui/sidebar";
 const mockDirectory = vi.fn<
   () => {
     readonly bots: ReadonlyArray<BotRecord>;
-    readonly dispatches: ReadonlyArray<BotDispatchRequest>;
+    readonly dispatches?: ReadonlyArray<BotDispatchRequest>;
+    readonly loaded?: boolean;
   }
 >();
 
@@ -1964,4 +1965,101 @@ it("refreshes welcome greeting and starter prompts immediately when switching bo
   expect(translatorChips).toHaveLength(3);
   expect(translatorChips.join("\n")).toContain("翻译");
   expect(translatorChips.join("\n")).not.toMatch(/SQL|FDL|未读置顶/iu);
+});
+
+it("does not overwrite remembered collaboration conversation while directory or dispatches are still loading", async () => {
+  using _scope = createProfileScope();
+  const storageKey = "mxcode:bot-sidebar-prefs:v1";
+  const collabSource: BotDispatchRequest["source"] = {
+    kind: "project",
+    projectId: ProjectId.make("proj_mem"),
+    threadId: ThreadId.make("thread_mem"),
+    messageId: "msg_mem" as never,
+  };
+  const collabId = JSON.stringify(["project", "proj_mem", "thread_mem"]);
+  const memoryKey = `${ENV_ID}:${BOT_ID}`;
+  const now = IsoDateTime.make("2026-12-25T10:00:00.000Z");
+  const initialPrefs = {
+    pinnedIds: [],
+    groups: [],
+    collapsedGroupIds: [],
+    lastReadAtByBotId: {},
+    lastConversationByKey: {
+      [memoryKey]: { kind: "collaboration", collaborationId: collabId },
+    },
+    unreadFlagIds: [],
+    filterMode: "all",
+    baselineIso: now,
+  };
+  globalThis.localStorage.setItem(storageKey, JSON.stringify(initialPrefs));
+
+  const readRemembered = () =>
+    JSON.parse(globalThis.localStorage.getItem(storageKey) ?? "{}").lastConversationByKey?.[
+      memoryKey
+    ];
+
+  // Phase 1: directory is still loading (loaded: false) even though bots has main session.
+  mockDirectory.mockReturnValue({
+    bots: [makeBot([])],
+    dispatches: [],
+    loaded: false,
+  });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} collaborationId={collabId} />
+    </SidebarProvider>,
+  );
+
+  expect(readRemembered()).toEqual({ kind: "collaboration", collaborationId: collabId });
+
+  // Phase 2: directory loaded, but dispatches are omitted/undefined.
+  mockDirectory.mockReturnValue({
+    bots: [makeBot([])],
+    loaded: true,
+  });
+  await screen.rerender(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} collaborationId={collabId} />
+    </SidebarProvider>,
+  );
+
+  expect(readRemembered()).toEqual({ kind: "collaboration", collaborationId: collabId });
+
+  // Phase 3: directory loaded with matching collaboration -> memory stays collaboration.
+  mockDirectory.mockReturnValue({
+    bots: [makeBot([])],
+    dispatches: [
+      {
+        id: "disp_mem",
+        source: collabSource,
+        botId: BOT_ID,
+        botName: "Alam",
+        mode: "ask",
+        summary: "记忆协作",
+        status: "completed",
+        depth: 1,
+        callChain: [BOT_ID],
+        createdAt: now,
+        updatedAt: now,
+      },
+    ],
+    loaded: true,
+  });
+  await screen.rerender(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} collaborationId={collabId} />
+    </SidebarProvider>,
+  );
+
+  expect(readRemembered()).toEqual({ kind: "collaboration", collaborationId: collabId });
+
+  // Phase 4: explicitly opening main session after load updates memory normally.
+  await screen.rerender(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={SESSION_ID} />
+    </SidebarProvider>,
+  );
+
+  await expect.poll(readRemembered).toEqual({ kind: "direct", sessionId: SESSION_ID });
 });

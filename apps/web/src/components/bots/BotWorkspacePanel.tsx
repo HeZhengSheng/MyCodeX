@@ -672,7 +672,11 @@ export function BotWorkspacePanel({
   const localEnvironmentId = usePrimaryEnvironmentId();
   const primaryEnvironmentId = environmentId ?? localEnvironmentId;
   const activeEnvironment = useEnvironment(primaryEnvironmentId);
-  const { bots, dispatches } = useBotDirectory(primaryEnvironmentId);
+  const {
+    bots,
+    dispatches,
+    loaded: directoryLoaded = true,
+  } = useBotDirectory(primaryEnvironmentId);
   const projects = useProjects();
   const providers =
     useEnvironmentProviders().get(primaryEnvironmentId ?? ("" as EnvironmentId)) ??
@@ -864,6 +868,13 @@ export function BotWorkspacePanel({
       collaboration !== undefined ||
       activeSession?.archivedAt !== undefined);
 
+  const hasBot = Boolean(bot);
+  const hasDispatches = dispatches !== undefined;
+  const requestedConversationMatched = collaborationId
+    ? conversations.some((entry) => entry.kind === "collaboration" && entry.id === collaborationId)
+    : sessionId
+      ? conversations.some((entry) => entry.kind === "direct" && entry.id === sessionId)
+      : true;
   const activeConversationMemoryId =
     selectedConversation && !botConversationArchived(selectedConversation)
       ? selectedConversation.id
@@ -871,7 +882,15 @@ export function BotWorkspacePanel({
   const activeConversationMemoryKind = selectedConversation?.kind;
   // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- persist active non-archived conversation to localStorage for sidebar click recall
   useEffect(() => {
-    if (!primaryEnvironmentId || !activeConversationMemoryId || !activeConversationMemoryKind) {
+    if (
+      !directoryLoaded ||
+      !primaryEnvironmentId ||
+      !hasBot ||
+      (collaborationId !== undefined && !hasDispatches) ||
+      !requestedConversationMatched ||
+      !activeConversationMemoryId ||
+      !activeConversationMemoryKind
+    ) {
       return;
     }
     setBotLastConversation(
@@ -881,7 +900,17 @@ export function BotWorkspacePanel({
         ? { kind: "direct", sessionId: activeConversationMemoryId }
         : { kind: "collaboration", collaborationId: activeConversationMemoryId },
     );
-  }, [primaryEnvironmentId, botId, activeConversationMemoryKind, activeConversationMemoryId]);
+  }, [
+    directoryLoaded,
+    primaryEnvironmentId,
+    hasBot,
+    collaborationId,
+    hasDispatches,
+    requestedConversationMatched,
+    botId,
+    activeConversationMemoryKind,
+    activeConversationMemoryId,
+  ]);
 
   const latestActivityAt = conversations[0]?.updatedAt ?? bot?.updatedAt;
   // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- mark active bot conversation read when opened or receiving live messages while focused

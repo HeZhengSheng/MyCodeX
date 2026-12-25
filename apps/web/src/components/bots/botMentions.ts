@@ -34,11 +34,20 @@ const botsByEnvironment = environmentAtomList("web-composer-bots", (environmentI
   serverEnvironment.botsLive({ environmentId, input: {} }),
 );
 
-export function useBotDirectory(environmentId: EnvironmentId | null | undefined): BotListResult {
+export interface BotDirectoryResult extends BotListResult {
+  readonly loaded?: boolean;
+}
+
+export function useBotDirectory(
+  environmentId: EnvironmentId | null | undefined,
+): BotDirectoryResult {
   const [result] = useAtomValue(
     botsByEnvironment(environmentIdsKey(environmentId ? [environmentId] : [])),
   );
-  return result === undefined ? EMPTY : AsyncResult.getOrElse(result, () => EMPTY);
+  if (result === undefined || !AsyncResult.isSuccess(result)) {
+    return { ...EMPTY, loaded: false };
+  }
+  return { ...result.value, loaded: true };
 }
 
 export function useBotDirectories(environmentIds: ReadonlyArray<EnvironmentId>) {
