@@ -620,6 +620,7 @@ export function BotWorkspacePanel({
   });
   const upsertBot = useAtomCommand(serverEnvironment.upsertBot);
   const clearEvolvedSoul = useAtomCommand(serverEnvironment.clearBotEvolvedSoul);
+  const regenerateStatusPhrases = useAtomCommand(serverEnvironment.regenerateBotStatusPhrases);
   const deleteBot = useAtomCommand(serverEnvironment.deleteBot);
   const createAttachmentAssetUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
     reportFailure: false,
@@ -1916,6 +1917,13 @@ export function BotWorkspacePanel({
       input: { botId: bot.id },
     });
     return result._tag === "Success";
+  };
+  const handleRegenerateStatusPhrases = async () => {
+    const result = await regenerateStatusPhrases({
+      environmentId: primaryEnvironmentId,
+      input: { botId: bot.id },
+    });
+    return result._tag === "Success" ? { ok: true } : { ok: false };
   };
   const handleDeleteBot = async () => {
     const confirmed = await requestConfirmDialog(
@@ -3300,6 +3308,7 @@ export function BotWorkspacePanel({
         onReadEvolution={handleReadEvolution}
         onRevertEvolution={canUpdateGrowth ? handleRevertEvolution : undefined}
         onUpdateBot={handleUpdateBot}
+        onRegenerateStatusPhrases={handleRegenerateStatusPhrases}
         onTogglePaused={(paused) => pauseAction.requestTogglePaused(bot, paused)}
         onClearEvolvedSoul={handleClearEvolvedSoul}
         onDeleteBot={handleDeleteBot}

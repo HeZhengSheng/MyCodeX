@@ -42,6 +42,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -79,6 +80,7 @@ import {
   type StoredBotRecord,
 } from "./BotEvolution.ts";
 import { buildReflectionPrompt, startBotEvolution } from "./BotEvolutionService.ts";
+import { buildStatusPhrasesPrompt, parseGeneratedStatusPhrases } from "./BotStatusPhrases.ts";
 import { BOT_MEMORY_INSTRUCTIONS, makeBotMemoryTools } from "./BotMemoryTools.ts";
 import { BOT_MCP_RELAY_ROUTE_PREFIX } from "./BotToolRelayHttp.ts";
 
@@ -1816,57 +1818,92 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
       );
 
       yield* botService.registerTurnExecutor(executeTurn);
+
+      const generateAuxiliaryJson = Effect.fn("BotRunner.generateAuxiliaryJson")(function* <A>(
+        bot: BotRecord,
+        prompt: string,
+        parse: (raw: string) => Effect.Effect<A, string>,
+        options: {
+          readonly timeoutMs: number;
+          readonly missingModelMessage: string;
+          readonly senderLabel: string;
+          readonly replyPrefix: string;
+          readonly textGeneratorOnly?: boolean;
+        },
+      ) {
+        const attempted = new Set<string>();
+        let failure = options.missingModelMessage;
+        for (const raw of [bot.reflectionModel, bot.fallbackModel, bot.primaryModel]) {
+          const candidate = yield* resolveCandidate(raw, true);
+          if (!candidate) continue;
+          if (options.textGeneratorOnly && candidate.kind !== "textGenerator") continue;
+          const key = `${candidate.instanceId}::${candidate.model}`;
+          if (attempted.has(key)) continue;
+          attempted.add(key);
+          const response =
+            candidate.kind === "textGenerator"
+              ? textGenerators
+                  .generatePrompt({ id: candidate.instanceId, model: candidate.model, prompt })
+                  .pipe(Effect.mapError((error) => error.detail))
+              : Effect.gen(function* () {
+                  const isolatedCwd = yield* fs
+                    .makeTempDirectoryScoped()
+                    .pipe(Effect.mapError(() => "Could not open an isolated workspace."));
+                  return yield* runOnProviderInstance({
+                    bot,
+                    candidate,
+                    userText: prompt,
+                    sender: options.senderLabel,
+                    replyMessageId: `${options.replyPrefix}:${yield* random.uuidV4()}`,
+                    fullPrompt: prompt,
+                    reflectionCwd: isolatedCwd,
+                    wsCtx: { soul: "", memory: "", knowledgeSections: [], digest: "" },
+                  }).pipe(Effect.map((outcome) => outcome.text));
+                }).pipe(Effect.scoped);
+          const result = yield* response.pipe(
+            Effect.timeoutOption(options.timeoutMs),
+            Effect.flatMap(
+              Option.match({
+                onNone: () => Effect.fail("Model request timed out."),
+                onSome: parse,
+              }),
+            ),
+            Effect.result,
+          );
+          if (result._tag === "Success") return result.success;
+          failure = result.failure;
+        }
+        return yield* new BotError({ message: failure });
+      });
+
+      const statusPhraseSlots = Semaphore.makeUnsafe(2);
+      yield* botService.registerStatusPhraseGenerator((bot, options) =>
+        statusPhraseSlots.withPermit(
+          generateAuxiliaryJson(bot, buildStatusPhrasesPrompt(bot), parseGeneratedStatusPhrases, {
+            timeoutMs: 60_000,
+            missingModelMessage: "没有可用的模型来生成工作状态文案。",
+            senderLabel: "StatusPhrases",
+            replyPrefix: "status-phrases",
+            textGeneratorOnly: options.mode === "auto",
+          }),
+        ),
+      );
+
       yield* startBotEvolution(botService, (bot, batch) =>
-        Effect.gen(function* () {
-          const prompt = buildReflectionPrompt(bot, batch);
-          const attempted = new Set<string>();
-          let failure = "No configured reflection model is available.";
-          for (const raw of [bot.reflectionModel, bot.fallbackModel, bot.primaryModel]) {
-            const candidate = yield* resolveCandidate(raw, true);
-            if (!candidate) continue;
-            const key = `${candidate.instanceId}::${candidate.model}`;
-            if (attempted.has(key)) continue;
-            attempted.add(key);
-            const response =
-              candidate.kind === "textGenerator"
-                ? textGenerators
-                    .generatePrompt({ id: candidate.instanceId, model: candidate.model, prompt })
-                    .pipe(Effect.mapError((error) => error.detail))
-                : Effect.gen(function* () {
-                    const reflectionCwd = yield* fs
-                      .makeTempDirectoryScoped()
-                      .pipe(
-                        Effect.mapError(() => "Could not open an isolated reflection workspace."),
-                      );
-                    return yield* runOnProviderInstance({
-                      bot,
-                      candidate,
-                      userText: prompt,
-                      sender: "Reflection",
-                      replyMessageId: `reflection:${yield* random.uuidV4()}`,
-                      fullPrompt: prompt,
-                      reflectionCwd,
-                      wsCtx: { soul: "", memory: "", knowledgeSections: [], digest: "" },
-                    }).pipe(Effect.map((outcome) => outcome.text));
-                  }).pipe(Effect.scoped);
-            const result = yield* response.pipe(
-              Effect.timeoutOption(REFLECTION_TURN_TIMEOUT_MS),
-              Effect.flatMap(
-                Option.match({
-                  onNone: () => Effect.fail("Reflection model timed out."),
-                  onSome: (text) =>
-                    decodeReflection(extractJsonObject(text)).pipe(
-                      Effect.mapError(() => "Reflection model returned invalid structured output."),
-                    ),
-                }),
-              ),
-              Effect.result,
-            );
-            if (result._tag === "Success") return result.success;
-            failure = result.failure;
-          }
-          return yield* new BotError({ message: failure });
-        }),
+        generateAuxiliaryJson(
+          bot,
+          buildReflectionPrompt(bot, batch),
+          (text) =>
+            decodeReflection(extractJsonObject(text)).pipe(
+              Effect.mapError(() => "Reflection model returned invalid structured output."),
+            ),
+          {
+            timeoutMs: REFLECTION_TURN_TIMEOUT_MS,
+            missingModelMessage: "No configured reflection model is available.",
+            senderLabel: "Reflection",
+            replyPrefix: "reflection",
+          },
+        ),
       );
 
       return { executeTurn } satisfies BotRunnerShape;

@@ -27,6 +27,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botsRevertEvolution]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsTriggerReflection]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsClearEvolvedSoul]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botsRegenerateStatusPhrases]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsDispatchAction]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsInterruptSession]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsPromoteQueuedMessage]: AuthOrchestrationOperateScope,

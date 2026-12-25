@@ -21,6 +21,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import { createPendingAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -2037,4 +2038,128 @@ it.effect("links setPaused with abortRunning and holds/releases queued tasks on 
       assert.deepStrictEqual(completedPrompts, ["排队中的协作单"]);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "generates bot statusPhrases asynchronously, preserves manual edits, and supports reset/regenerate",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-phrases-" });
+      const serverConfigLayer = ServerConfig.layerTest(baseDir, baseDir).pipe(
+        Layer.provide(NodeServices.layer),
+      );
+      const botLayer = BotService.layer.pipe(
+        Layer.provideMerge(serverConfigLayer),
+        Layer.provideMerge(NodeCrypto.layer),
+        Layer.provideMerge(NodeServices.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const bots = yield* BotService;
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        let mode: "ok" | "fail" | "delayed" = "ok";
+
+        yield* bots.registerStatusPhraseGenerator(() =>
+          Effect.gen(function* () {
+            if (mode === "fail") {
+              return yield* Effect.fail({
+                _tag: "BotError" as const,
+                message: "generator down",
+              } as never);
+            }
+            if (mode === "delayed") {
+              yield* Deferred.succeed(started, undefined);
+              yield* Deferred.await(release);
+              return { thinking: ["迟到的自动文案…"] };
+            }
+            return {
+              starting: ["接单摸底中…"],
+              thinking: ["推演边界漏洞…", "核对状态流转…"],
+            };
+          }),
+        );
+
+        // 1. Auto-generation runs asynchronously after debounce and writes phrases on create.
+        const created = yield* bots.upsert({
+          name: "Ethan",
+          roleTitle: "开发工程师",
+          soul: "先写复现再修问题。",
+          primaryModel: "gemini-4-hydrogen",
+        });
+        yield* TestClock.adjust("2 seconds");
+        const populated = yield* bots.subscribeList().pipe(
+          Stream.filter((list) =>
+            Boolean(
+              list.bots.find((b) => b.id === created.bot.id)?.statusPhrases?.starting?.length,
+            ),
+          ),
+          Stream.runHead,
+        );
+        assert.strictEqual(populated._tag, "Some");
+        if (populated._tag === "Some") {
+          const bot = populated.value.bots.find((b) => b.id === created.bot.id)!;
+          assert.deepStrictEqual(bot.statusPhrases?.starting, ["接单摸底中…"]);
+        }
+
+        // 2. Generator failure never blocks saving persona changes.
+        mode = "fail";
+        const savedDuringOutage = yield* bots.upsert({
+          id: created.bot.id,
+          name: "Ethan",
+          roleTitle: "全栈开发工程师",
+          soul: "先写复现再修问题。",
+          primaryModel: "gemini-4-hydrogen",
+        });
+        assert.strictEqual(savedDuringOutage.bot.roleTitle, "全栈开发工程师");
+        assert.deepStrictEqual(savedDuringOutage.bot.statusPhrases?.starting, ["接单摸底中…"]);
+
+        // 3. Stale background generation never overwrites newer manual edits.
+        mode = "delayed";
+        yield* bots.upsert({
+          id: created.bot.id,
+          name: "Ethan",
+          roleTitle: "研发工程师",
+          soul: "先写复现再修问题，拒绝 any。",
+          primaryModel: "gemini-4-hydrogen",
+        });
+        yield* TestClock.adjust("2 seconds");
+        yield* Deferred.await(started);
+        const manual = yield* bots.upsert({
+          id: created.bot.id,
+          name: "Ethan",
+          roleTitle: "研发工程师",
+          soul: "先写复现再修问题，拒绝 any。",
+          statusPhrases: { thinking: ["手动定制推演…"] },
+          primaryModel: "gemini-4-hydrogen",
+        });
+        assert.deepStrictEqual(manual.bot.statusPhrases, { thinking: ["手动定制推演…"] });
+        yield* Deferred.succeed(release, undefined);
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        assert.deepStrictEqual((yield* bots.getStoredBot(created.bot.id)).statusPhrases, {
+          thinking: ["手动定制推演…"],
+        });
+
+        // 4. Clearing with null reverts to undefined (role fallback).
+        const cleared = yield* bots.upsert({
+          id: created.bot.id,
+          name: "Ethan",
+          roleTitle: "研发工程师",
+          soul: "先写复现再修问题，拒绝 any。",
+          statusPhrases: null,
+          primaryModel: "gemini-4-hydrogen",
+        });
+        assert.isUndefined(cleared.bot.statusPhrases);
+
+        // 5. Explicit regeneration updates persisted phrases.
+        mode = "ok";
+        const regen = yield* bots.regenerateStatusPhrases({ botId: created.bot.id });
+        assert.deepStrictEqual(regen.bot.statusPhrases?.thinking, [
+          "推演边界漏洞…",
+          "核对状态流转…",
+        ]);
+      }).pipe(Effect.provide(botLayer));
+    }).pipe(Effect.provide(NodeServices.layer)),
 );

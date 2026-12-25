@@ -179,6 +179,7 @@ import {
   BotTriggerReflectionInput,
   BotReflectionResult,
   BotClearEvolvedSoulInput,
+  BotRegenerateStatusPhrasesInput,
   BotUpsertInput,
 } from "./bot.ts";
 import {
@@ -711,6 +712,7 @@ export const WS_METHODS = {
   botsRevertEvolution: "bots.revertEvolution",
   botsTriggerReflection: "bots.triggerReflection",
   botsClearEvolvedSoul: "bots.clearEvolvedSoul",
+  botsRegenerateStatusPhrases: "bots.regenerateStatusPhrases",
   botsSendMessage: "bots.sendMessage",
   botsInterruptSession: "bots.interruptSession",
   botsPromoteQueuedMessage: "bots.promoteQueuedMessage",
@@ -2595,6 +2597,12 @@ const WsBotsClearEvolvedSoulRpc = Rpc.make(WS_METHODS.botsClearEvolvedSoul, {
   error: BotError,
 });
 
+const WsBotsRegenerateStatusPhrasesRpc = Rpc.make(WS_METHODS.botsRegenerateStatusPhrases, {
+  payload: BotRegenerateStatusPhrasesInput,
+  success: BotMutationResult,
+  error: BotError,
+});
+
 const WsBotsUndoMemoryRpc = Rpc.make(WS_METHODS.botsUndoMemory, {
   payload: BotUndoMemoryInput,
   success: BotMutationResult,
@@ -2986,6 +2994,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsRevertEvolutionRpc,
   WsBotsTriggerReflectionRpc,
   WsBotsClearEvolvedSoulRpc,
+  WsBotsRegenerateStatusPhrasesRpc,
   WsBotsSendMessageRpc,
   WsBotsInterruptSessionRpc,
   WsBotsPromoteQueuedMessageRpc,

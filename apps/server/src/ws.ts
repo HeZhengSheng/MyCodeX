@@ -2437,6 +2437,8 @@ export const layerWsRpc = (
         [WS_METHODS.botsRevertEvolution]: (input) => botService.revertEvolution(input),
         [WS_METHODS.botsTriggerReflection]: (input) => botService.triggerReflection(input),
         [WS_METHODS.botsClearEvolvedSoul]: (input) => botService.clearEvolvedSoul(input),
+        [WS_METHODS.botsRegenerateStatusPhrases]: (input) =>
+          botService.regenerateStatusPhrases(input),
         [WS_METHODS.botsSendMessage]: (input) => botService.sendMessage(input),
         [WS_METHODS.botsInterruptSession]: (input) => botService.interruptSession(input),
         [WS_METHODS.botsPromoteQueuedMessage]: (input) => botService.promoteQueuedMessage(input),

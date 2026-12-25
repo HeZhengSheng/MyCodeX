@@ -226,3 +226,44 @@ it("opens a growth diff and requests rollback", async () => {
   await page.getByRole("button", { name: "Undo growth change" }).click();
   expect(onRevert).toHaveBeenCalledWith(event.id);
 });
+
+it("keeps status phrases collapsed by default, saves manual edits, and triggers regenerate", async () => {
+  const bot = createTestBot();
+  const onUpdateBot = vi.fn(async () => true);
+  const onRegenerateStatusPhrases = vi.fn(async () => ({ ok: true }));
+
+  await using _screen = await render(
+    <BotDetailsDrawer
+      open
+      onClose={() => {}}
+      bot={bot}
+      dispatches={[]}
+      onAddKnowledge={async () => false}
+      onUndoMemory={async () => {}}
+      onUpdateBot={onUpdateBot}
+      onRegenerateStatusPhrases={onRegenerateStatusPhrases}
+      animationDurationMs={0}
+    />,
+  );
+
+  // Collapsed by default: phase inputs are not visible yet.
+  await expect.element(page.getByLabelText("思考推演")).not.toBeVisible();
+  await page.getByText("工作状态文案").click();
+
+  const thinkingInput = page.getByLabelText("思考推演");
+  await expect.element(thinkingInput).toBeVisible();
+  await userEvent.clear(thinkingInput.element());
+  await userEvent.type(thinkingInput.element(), "核对口径来源…、查验字段一致性…");
+  await page.getByRole("button", { name: "保存文案" }).click();
+
+  expect(onUpdateBot).toHaveBeenCalledWith(
+    expect.objectContaining({
+      statusPhrases: expect.objectContaining({
+        thinking: ["核对口径来源…", "查验字段一致性…"],
+      }),
+    }),
+  );
+
+  await page.getByRole("button", { name: "按当前人设重新生成" }).click();
+  expect(onRegenerateStatusPhrases).toHaveBeenCalledTimes(1);
+});

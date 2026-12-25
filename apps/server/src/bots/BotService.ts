@@ -45,6 +45,7 @@ import {
   type BotQueuedMessage,
   BotQueueHeldReason,
   type BotRecord,
+  type BotRegenerateStatusPhrasesInput,
   type BotRenameSessionInput,
   type BotSendMessageInput,
   type BotSession,
@@ -52,6 +53,7 @@ import {
   type BotSessionMutationResult,
   type BotSessionProviderState,
   type BotSetConversationArchivedInput,
+  type BotStatusPhrases,
   type BotBulkUpdateModelsInput,
   type BotBulkUpdateModelsResult,
   type BotSetPausedInput,
@@ -108,6 +110,8 @@ import {
   type ReflectionBatch,
   type ReflectionPlan,
 } from "./BotEvolution.ts";
+import { normalizeBotStatusPhrases } from "@t3tools/shared/botWorkStatus";
+import { botPersonaStamp } from "./BotStatusPhrases.ts";
 
 export const BOT_OWNER_SENDER = "我 (主人)";
 const DEFAULT_BOT_SESSION_TITLE = "新对话";
@@ -284,6 +288,11 @@ export interface BotReflectionRunner {
   readonly notify: (input: BotTriggerReflectionInput, urgent?: boolean) => Effect.Effect<void>;
 }
 
+export type BotStatusPhraseGenerator = (
+  bot: BotRecord,
+  options: { readonly mode: "auto" | "manual" },
+) => Effect.Effect<BotStatusPhrases, BotError>;
+
 export interface BotServiceShape {
   readonly list: Effect.Effect<BotListResult, BotError>;
   readonly subscribeList: () => Stream.Stream<BotListResult, BotError>;
@@ -311,6 +320,12 @@ export interface BotServiceShape {
   readonly clearEvolvedSoul: (
     input: BotClearEvolvedSoulInput,
   ) => Effect.Effect<BotMutationResult, BotError>;
+  readonly regenerateStatusPhrases: (
+    input: BotRegenerateStatusPhrasesInput,
+  ) => Effect.Effect<BotMutationResult, BotError>;
+  readonly registerStatusPhraseGenerator: (
+    generator: BotStatusPhraseGenerator,
+  ) => Effect.Effect<void>;
   readonly triggerReflection: BotReflectionRunner["run"];
   readonly registerReflection: (runner: BotReflectionRunner) => Effect.Effect<void>;
   readonly getStoredBot: (id: BotId) => Effect.Effect<StoredBotRecord, BotError>;
@@ -788,6 +803,9 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
       };
       let registeredExecutor: BotTurnExecutor | null = null;
       let reflectionRunner: BotReflectionRunner | undefined;
+      let statusPhraseGenerator: BotStatusPhraseGenerator | undefined;
+      const pendingStatusPhraseFibers = new Map<BotId, Fiber.Fiber<void, never>>();
+      const AUTO_STATUS_PHRASES_DEBOUNCE_MS = 2_000;
       const lastProjection = new Map<BotId, StoredBotRecord>();
 
       let lastLiveBroadcastAt = -LIVE_BROADCAST_INTERVAL_MS;
@@ -1011,6 +1029,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           primaryModelOptions: previousPrimaryModelOptions,
           reflectionModel: previousReflectionModel,
           roleTitle: previousRoleTitle,
+          statusPhrases: previousStatusPhrases,
           ...preserved
         } = existing ?? {};
         const primaryModelOptions =
@@ -1024,6 +1043,17 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         const reflectionModel =
           input.reflectionModel === undefined ? previousReflectionModel : input.reflectionModel;
         const roleTitle = input.roleTitle === undefined ? previousRoleTitle : input.roleTitle;
+        const nextStatusPhrases =
+          input.statusPhrases === null
+            ? undefined
+            : input.statusPhrases !== undefined
+              ? normalizeBotStatusPhrases(input.statusPhrases)
+              : previousStatusPhrases;
+        const personaChanged =
+          !existing ||
+          existing.name !== input.name ||
+          (existing.roleTitle ?? "") !== (roleTitle ?? "") ||
+          existing.soul !== input.soul;
         const bot: StoredBotRecord = {
           ...preserved,
           growthStartedAt: existing?.growthStartedAt ?? now,
@@ -1037,6 +1067,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           avatarColor: input.avatarColor ?? existing?.avatarColor ?? DEFAULT_AVATAR_COLOR,
           ...(avatar === undefined ? {} : { avatar }),
           soul: input.soul,
+          ...(nextStatusPhrases ? { statusPhrases: nextStatusPhrases } : {}),
           primaryModel: input.primaryModel,
           ...(primaryModelOptions ? { primaryModelOptions } : {}),
           ...(input.fallbackModel !== undefined ? { fallbackModel: input.fallbackModel } : {}),
@@ -1064,6 +1095,9 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         yield* updateAndBroadcast((prev) =>
           existing ? prev.map((item) => (item.id === bot.id ? bot : item)) : [...prev, bot],
         );
+        if (input.statusPhrases === undefined && personaChanged) {
+          yield* scheduleAutoStatusPhrases(bot);
+        }
         return { bot };
       }, stateLock.withPermit);
 
@@ -1265,6 +1299,11 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
             reportDevBotActivity();
             for (const [liveKey, entry] of liveReplies.entries()) {
               if (entry.botId === input.id) liveReplies.delete(liveKey);
+            }
+            const pendingPhraseFiber = pendingStatusPhraseFibers.get(input.id);
+            if (pendingPhraseFiber) {
+              pendingStatusPhraseFibers.delete(input.id);
+              yield* Fiber.interrupt(pendingPhraseFiber);
             }
             for (const session of getBotSessions(target)) {
               yield* removeSessionAttachments(session);
@@ -1576,12 +1615,111 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           ),
           bot.updatedAt,
         );
-        yield* applyEvolution(advanced, changes, {
+        const saved = yield* applyEvolution(advanced, changes, {
           ...batch.source,
           trigger: manual ? "manual_reflection" : "auto_reflection",
         });
+        if (changes.some((change) => change.target === "evolved_soul")) {
+          yield* scheduleAutoStatusPhrases(saved.bot);
+        }
         return { changed: changes.length > 0 };
       }, stateLock.withPermit);
+
+      const applyGeneratedStatusPhrases = Effect.fn("BotService.applyGeneratedStatusPhrases")(
+        function* (
+          botId: BotId,
+          phrases: BotStatusPhrases,
+          expected?: {
+            readonly stamp: string;
+            readonly statusPhrases: BotStatusPhrases | undefined;
+          },
+        ) {
+          const current = (yield* SubscriptionRef.get(stateRef)).find((item) => item.id === botId);
+          if (!current) return undefined;
+          if (expected) {
+            if (botPersonaStamp(current) !== expected.stamp) return undefined;
+            if (!NodeUtil.isDeepStrictEqual(current.statusPhrases, expected.statusPhrases)) {
+              return undefined;
+            }
+          }
+          const now = yield* nowIso();
+          const updated: StoredBotRecord = {
+            ...current,
+            statusPhrases: phrases,
+            updatedAt: now,
+          };
+          yield* persistBot(updated).pipe(
+            Effect.mapError((cause) => new BotError({ message: String(cause) })),
+          );
+          yield* updateAndBroadcast((prev) =>
+            prev.map((item) => (item.id === updated.id ? updated : item)),
+          );
+          return updated;
+        },
+        stateLock.withPermit,
+      );
+
+      const scheduleAutoStatusPhrases = (snapshot: StoredBotRecord) => {
+        const generator = statusPhraseGenerator;
+        if (!generator) return Effect.void;
+        const expected = {
+          stamp: botPersonaStamp(snapshot),
+          statusPhrases: snapshot.statusPhrases,
+        };
+        const previousFiber = pendingStatusPhraseFibers.get(snapshot.id);
+        return Effect.gen(function* () {
+          if (previousFiber) {
+            pendingStatusPhraseFibers.delete(snapshot.id);
+            yield* Fiber.interrupt(previousFiber);
+          }
+          let fiber: Fiber.Fiber<void, never> | undefined;
+          fiber = yield* Effect.sleep(Duration.millis(AUTO_STATUS_PHRASES_DEBOUNCE_MS)).pipe(
+            Effect.andThen(generator(snapshot, { mode: "auto" })),
+            Effect.flatMap((phrases) =>
+              applyGeneratedStatusPhrases(snapshot.id, phrases, expected),
+            ),
+            Effect.catch((error) =>
+              Effect.logWarning("Could not generate Bot status phrases", {
+                botId: snapshot.id,
+                error,
+              }),
+            ),
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (fiber && pendingStatusPhraseFibers.get(snapshot.id) === fiber) {
+                  pendingStatusPhraseFibers.delete(snapshot.id);
+                }
+              }),
+            ),
+            Effect.asVoid,
+            Effect.forkIn(scope, { startImmediately: false }),
+          );
+          pendingStatusPhraseFibers.set(snapshot.id, fiber);
+        });
+      };
+
+      const registerStatusPhraseGenerator: BotServiceShape["registerStatusPhraseGenerator"] = (
+        generator,
+      ) =>
+        Effect.sync(() => {
+          statusPhraseGenerator = generator;
+        });
+
+      const regenerateStatusPhrases: BotServiceShape["regenerateStatusPhrases"] = Effect.fn(
+        "BotService.regenerateStatusPhrases",
+      )(function* ({ botId }) {
+        const generator = statusPhraseGenerator;
+        if (!generator) {
+          return yield* new BotError({ message: "状态文案生成器当前不可用。" });
+        }
+        const bot = yield* getStoredBot(botId);
+        const phrases = yield* generator(bot, { mode: "manual" });
+        const updated = yield* applyGeneratedStatusPhrases(bot.id, phrases);
+        if (!updated) {
+          return yield* new BotError({ message: `Bot not found: ${botId}` });
+        }
+        return { bot: updated };
+      });
 
       const registerReflection: BotServiceShape["registerReflection"] = (runner) =>
         Effect.sync(() => {
@@ -4394,6 +4532,8 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         getEvolutionEvent,
         revertEvolution,
         clearEvolvedSoul,
+        regenerateStatusPhrases,
+        registerStatusPhraseGenerator,
         triggerReflection,
         registerReflection,
         getStoredBot,

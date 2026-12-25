@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./botWorkStatus": {
+      "types": "./src/botWorkStatus.ts",
+      "import": "./src/botWorkStatus.ts"
+    },
     "./pullRequestAnchor": {
       "types": "./src/pullRequestAnchor.ts",
       "import": "./src/pullRequestAnchor.ts"

@@ -2132,6 +2132,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:bot:clear-evolved-soul",
       tag: WS_METHODS.botsClearEvolvedSoul,
     }),
+    regenerateBotStatusPhrases: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:regenerate-status-phrases",
+      tag: WS_METHODS.botsRegenerateStatusPhrases,
+    }),
     undoBotMemory: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:bot:undo-memory",
       tag: WS_METHODS.botsUndoMemory,

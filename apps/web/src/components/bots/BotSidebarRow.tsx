@@ -1,4 +1,5 @@
 import type { BotDispatchRequest, BotRecord, ProjectId } from "@t3tools/contracts";
+import { deriveBotSidebarStatus } from "@t3tools/shared/botWorkStatus";
 import { useGT, useMessages } from "gt-react";
 import {
   CheckIcon,
@@ -35,6 +36,7 @@ import {
   type BotConversation,
 } from "./botConversations";
 import type { BotSidebarGroup } from "./botSidebarPrefs";
+import { useBotThinkingTick } from "./useBotThinkingTick";
 
 interface VirtualPointAnchor {
   getBoundingClientRect: () => DOMRect;
@@ -96,33 +98,34 @@ export function BotSidebarRow({
   const [menuOpen, setMenuOpen] = useState(false);
   const [contextAnchor, setContextAnchor] = useState<VirtualPointAnchor | null>(null);
 
-  const needsConfirmation = dispatches.some((entry) => entry.status === "needs_confirmation");
-  const running =
-    dispatches.some((entry) => entry.status === "running") ||
-    (bot.sessions ?? []).some((session) =>
-      session.messages.some((message) => message.status === "running"),
-    ) ||
-    bot.messages.some((message) => message.status === "running");
-  const queued =
-    !running && dispatches.some((entry) => entry.status === "queued" && entry.held !== true);
-  const status = needsConfirmation
-    ? "needs_confirmation"
-    : running
-      ? "running"
-      : bot.paused
-        ? "paused"
-        : null;
+  const initialSidebarStatus = deriveBotSidebarStatus({
+    bot,
+    dispatches,
+    summary: summary || gt("暂无消息"),
+  });
+  const isThinking =
+    initialSidebarStatus.kind === "running" && initialSidebarStatus.phase === "thinking";
+  const thinkingTick = useBotThinkingTick(isThinking);
+  const sidebarStatus = isThinking
+    ? deriveBotSidebarStatus({
+        bot,
+        dispatches,
+        summary: summary || gt("暂无消息"),
+        rotationIndex: thinkingTick,
+      })
+    : initialSidebarStatus;
+  const needsConfirmation = sidebarStatus.kind === "needs_confirmation";
+  const status =
+    sidebarStatus.kind === "needs_confirmation"
+      ? "needs_confirmation"
+      : sidebarStatus.kind === "running"
+        ? "running"
+        : bot.paused
+          ? "paused"
+          : null;
   const relativeTime = (timestamp: string) => formatRelativeTimeLabel(timestamp, undefined, m);
 
-  const previewText = bot.paused
-    ? gt("已暂停 · 恢复后可继续对话")
-    : running
-      ? gt("正在思考并执行步骤…")
-      : queued
-        ? gt("有协作任务排队待执行")
-        : needsConfirmation
-          ? gt("等待你确认一条协作请求")
-          : summary || gt("暂无消息");
+  const previewText = sidebarStatus.text;
 
   const openContextMenu = (clientX: number, clientY: number) => {
     setContextAnchor({

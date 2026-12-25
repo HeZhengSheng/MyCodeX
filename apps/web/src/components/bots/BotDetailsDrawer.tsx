@@ -74,7 +74,9 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { deriveItemWorkStatus, formatBotWorkStatusText } from "@t3tools/shared/botWorkStatus";
 import { BOT_MASCOT_IDS, BotAvatar, isCustomBotAvatar } from "./BotAvatar";
+import { BotStatusPhrasesEditor } from "./BotStatusPhrasesEditor";
 import {
   BotGrowthTimeline,
   BotMemoryForm,
@@ -403,6 +405,7 @@ export function BotDetailsDrawer({
   onReadEvolution,
   onRevertEvolution,
   onUpdateBot,
+  onRegenerateStatusPhrases,
   onTogglePaused,
   onClearEvolvedSoul,
   onDeleteBot,
@@ -425,6 +428,9 @@ export function BotDetailsDrawer({
   readonly onReadEvolution?: ((eventId: string) => Promise<BotEvolutionEvent | null>) | undefined;
   readonly onRevertEvolution?: ((eventId: string) => Promise<boolean>) | undefined;
   readonly onUpdateBot?: ((input: BotUpsertInput) => Promise<boolean>) | undefined;
+  readonly onRegenerateStatusPhrases?:
+    | (() => Promise<{ readonly ok: boolean; readonly error?: string }>)
+    | undefined;
   readonly onTogglePaused?: ((paused: boolean) => Promise<void>) | undefined;
   readonly onClearEvolvedSoul?: (() => Promise<boolean>) | undefined;
   readonly onDeleteBot?: (() => Promise<void>) | undefined;
@@ -437,6 +443,7 @@ export function BotDetailsDrawer({
   const { durationMs: configuredDurationMs } = usePanelAnimationSettings();
   const effectiveDurationMs = animationDurationMs ?? configuredDurationMs;
   const upsertBot = useAtomCommand(serverEnvironment.upsertBot);
+  const regenerateStatusPhrases = useAtomCommand(serverEnvironment.regenerateBotStatusPhrases);
 
   const [dockedWidth, setDockedWidth] = useLocalStorage(
     "bot-inspector-docked-width",
@@ -596,15 +603,30 @@ export function BotDetailsDrawer({
     .toSorted((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
     .slice(0, MAX_RECENT_DISPATCHES);
 
-  const dispatchStatusMeta = (
-    status: BotDispatchRequest["status"],
-    failureReason?: BotDispatchRequest["failureReason"],
-  ) => {
-    switch (status) {
+  const dispatchStatusMeta = (entry: BotDispatchRequest) => {
+    switch (entry.status) {
       case "queued":
         return { label: gt("排队中"), badgeVariant: "secondary" as const };
-      case "running":
-        return { label: gt("正在回复"), badgeVariant: "info" as const };
+      case "running": {
+        const workStatus = deriveItemWorkStatus({
+          status: entry.status,
+          startupPhase: entry.startupPhase,
+          turnItems: entry.turnItems,
+          streamingText: entry.streamingText,
+          startedAt: entry.startedAt,
+          updatedAt: entry.updatedAt,
+          createdAt: entry.createdAt,
+        });
+        const targetBot = bots?.find((candidate) => candidate.id === entry.botId) ?? {
+          name: entry.botName,
+        };
+        return {
+          label: workStatus
+            ? formatBotWorkStatusText({ bot: targetBot, workStatus })
+            : gt("正在回复"),
+          badgeVariant: "info" as const,
+        };
+      }
       case "paused":
         return { label: gt("已暂停"), badgeVariant: "secondary" as const };
       case "needs_confirmation":
@@ -614,11 +636,11 @@ export function BotDetailsDrawer({
       case "failed":
         return {
           label:
-            failureReason === "server_restart"
+            entry.failureReason === "server_restart"
               ? gt("服务在执行期间重启")
-              : failureReason === "idle_timeout"
+              : entry.failureReason === "idle_timeout"
                 ? gt("长时间无响应")
-                : failureReason === "max_duration"
+                : entry.failureReason === "max_duration"
                   ? gt("已达单轮最长执行时限")
                   : gt("执行失败"),
           badgeVariant: "error" as const,
@@ -1002,6 +1024,24 @@ export function BotDetailsDrawer({
                     </p>
                   )}
                 </div>
+
+                <BotStatusPhrasesEditor
+                  bot={bot}
+                  canEdit={canEditBot}
+                  onSave={(statusPhrases) => persistBotPatch({ statusPhrases })}
+                  onRegenerate={
+                    onRegenerateStatusPhrases ??
+                    (environmentId
+                      ? async () => {
+                          const result = await regenerateStatusPhrases({
+                            environmentId,
+                            input: { botId: bot.id },
+                          });
+                          return result._tag === "Success" ? { ok: true } : { ok: false };
+                        }
+                      : undefined)
+                  }
+                />
               </div>
             </div>
 
@@ -1444,7 +1484,7 @@ export function BotDetailsDrawer({
                   </p>
                 ) : (
                   recentDispatches.map((entry) => {
-                    const statusMeta = dispatchStatusMeta(entry.status, entry.failureReason);
+                    const statusMeta = dispatchStatusMeta(entry);
                     const sourceBotId =
                       entry.source.kind === "bot" ? entry.source.botId : undefined;
                     const isOutgoing = sourceBotId === bot.id;

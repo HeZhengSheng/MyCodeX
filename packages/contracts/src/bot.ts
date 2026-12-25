@@ -291,6 +291,37 @@ export const BotAvatarValue = TrimmedNonEmptyString.check(
 );
 export type BotAvatarValue = typeof BotAvatarValue.Type;
 
+export const BOT_WORK_PHASES = [
+  "starting",
+  "reading",
+  "editing",
+  "running_command",
+  "thinking",
+  "writing",
+] as const;
+export const BotWorkPhase = Schema.Literals(BOT_WORK_PHASES);
+export type BotWorkPhase = typeof BotWorkPhase.Type;
+
+export const MAX_BOT_STATUS_PHRASE_LENGTH = 20;
+export const MAX_BOT_STATUS_PHRASES_PER_PHASE = 5;
+
+export const BotStatusPhasePhrase = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(MAX_BOT_STATUS_PHRASE_LENGTH),
+);
+export const BotStatusPhasePhrases = Schema.Array(BotStatusPhasePhrase).check(
+  Schema.isMaxLength(MAX_BOT_STATUS_PHRASES_PER_PHASE),
+);
+
+export const BotStatusPhrases = Schema.Struct({
+  starting: Schema.optional(BotStatusPhasePhrases),
+  reading: Schema.optional(BotStatusPhasePhrases),
+  editing: Schema.optional(BotStatusPhasePhrases),
+  running_command: Schema.optional(BotStatusPhasePhrases),
+  thinking: Schema.optional(BotStatusPhasePhrases),
+  writing: Schema.optional(BotStatusPhasePhrases),
+});
+export type BotStatusPhrases = typeof BotStatusPhrases.Type;
+
 export const BotRecord = Schema.Struct({
   id: BotId,
   mentionToken: Schema.optional(BotMentionReference.fields.token),
@@ -299,6 +330,7 @@ export const BotRecord = Schema.Struct({
   avatarColor: TrimmedNonEmptyString,
   avatar: Schema.optional(BotAvatarValue),
   soul: Schema.String,
+  statusPhrases: Schema.optional(BotStatusPhrases),
   primaryModel: TrimmedNonEmptyString,
   primaryModelOptions: Schema.optional(Schema.Array(ProviderOptionSelection)),
   fallbackModel: Schema.optional(TrimmedNonEmptyString),
@@ -334,6 +366,7 @@ export const BotUpsertInput = Schema.Struct({
   avatarColor: Schema.optional(TrimmedNonEmptyString),
   avatar: Schema.optional(BotAvatarValue),
   soul: Schema.String,
+  statusPhrases: Schema.optional(Schema.NullOr(BotStatusPhrases)),
   primaryModel: TrimmedNonEmptyString,
   primaryModelOptions: Schema.optional(Schema.NullOr(Schema.Array(ProviderOptionSelection))),
   fallbackModel: Schema.optional(TrimmedNonEmptyString),
@@ -406,6 +439,9 @@ export type BotReflectionResult = typeof BotReflectionResult.Type;
 
 export const BotClearEvolvedSoulInput = Schema.Struct({ botId: BotId });
 export type BotClearEvolvedSoulInput = typeof BotClearEvolvedSoulInput.Type;
+
+export const BotRegenerateStatusPhrasesInput = Schema.Struct({ botId: BotId });
+export type BotRegenerateStatusPhrasesInput = typeof BotRegenerateStatusPhrasesInput.Type;
 
 export const BotSendMessageInput = Schema.Struct({
   botId: BotId,

@@ -1,4 +1,9 @@
-import type { BotRecord, BotUpsertInput, ProviderOptionSelection } from "@t3tools/contracts";
+import type {
+  BotRecord,
+  BotStatusPhrases,
+  BotUpsertInput,
+  ProviderOptionSelection,
+} from "@t3tools/contracts";
 import { msg } from "gt-react";
 import type { CSSProperties } from "react";
 
@@ -50,6 +55,7 @@ export function buildBotUpsertInput(
     readonly avatarColor: string;
     readonly avatar: string;
     readonly soul: string;
+    readonly statusPhrases: BotStatusPhrases | null;
     readonly primaryModel: string;
     readonly primaryModelOptions: ReadonlyArray<ProviderOptionSelection> | null;
     readonly fallbackModel: string | null;
@@ -70,6 +76,8 @@ export function buildBotUpsertInput(
   const nextReflectionModel =
     patch.reflectionModel === undefined ? bot.reflectionModel : patch.reflectionModel;
   const nextAvatar = patch.avatar === undefined ? bot.avatar : patch.avatar;
+  const nextStatusPhrases =
+    patch.statusPhrases === undefined ? bot.statusPhrases : patch.statusPhrases;
 
   return {
     id: bot.id,
@@ -78,6 +86,7 @@ export function buildBotUpsertInput(
     avatarColor: patch.avatarColor ?? bot.avatarColor,
     ...(nextAvatar !== undefined ? { avatar: nextAvatar } : {}),
     soul: patch.soul ?? bot.soul,
+    ...(nextStatusPhrases !== undefined ? { statusPhrases: nextStatusPhrases } : {}),
     primaryModel: nextPrimaryModel,
     ...(nextPrimaryModelOptions !== undefined
       ? { primaryModelOptions: nextPrimaryModelOptions }

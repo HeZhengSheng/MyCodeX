@@ -2,9 +2,15 @@ import {
   BotId,
   BotSessionId,
   IsoDateTime,
+  ProjectId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+  type BotDispatchRequest,
   type BotRecord,
   type BotSession,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -100,4 +106,119 @@ it("caps expanded sidebar sub-list to main + 5 recent items, keeps selected expo
   await userEvent.click(expandRowButton);
   expect(screen.container.textContent).not.toContain("支线 2");
   await expect.element(screen.getByRole("button", { name: "展开更多（剩余 1 条）" })).toBeVisible();
+});
+
+it("renders persona-aware live phase with trailing queue count and keeps critical states factual", async () => {
+  const nowIso = IsoDateTime.make("2026-12-25T10:00:00.000Z");
+  const nowDt = DateTime.makeUnsafe("2026-12-25T10:00:00.000Z");
+  const ethan = {
+    ...makeBot([]),
+    id: BotId.make("bot_ethan"),
+    name: "Ethan",
+    roleTitle: "开发工程师",
+    soul: "负责全栈研发与测试。",
+  };
+  const runningDispatch: BotDispatchRequest = {
+    id: "disp_run",
+    source: {
+      kind: "project",
+      projectId: ProjectId.make("proj_1"),
+      threadId: ThreadId.make("thread_1"),
+      messageId: "msg_1" as never,
+    },
+    botId: ethan.id,
+    botName: "Ethan",
+    mode: "handoff",
+    summary: "修复状态文案",
+    status: "running",
+    startedAt: nowIso,
+    turnItems: [
+      {
+        id: TurnItemId.make("item_cmd_1"),
+        threadId: ThreadId.make("thread_1"),
+        runId: RunId.make("run_1"),
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "running",
+        title: null,
+        startedAt: nowDt,
+        completedAt: null,
+        updatedAt: nowDt,
+        type: "command_execution",
+        input: "vp test run packages/shared/src/botWorkStatus.test.ts",
+      },
+    ],
+    depth: 1,
+    callChain: [ethan.id],
+    createdAt: nowIso,
+  };
+  const queuedDispatch: BotDispatchRequest = {
+    ...runningDispatch,
+    id: "disp_q",
+    status: "queued",
+    turnItems: undefined,
+  };
+
+  await using screen = await render(
+    <ul>
+      <BotSidebarRow
+        bot={ethan}
+        summary="上轮已完成"
+        latestAt={nowIso}
+        dispatches={[runningDispatch, queuedDispatch]}
+        conversations={[]}
+        directory={[ethan]}
+        projects={new Map()}
+        selectedId={undefined}
+        onOpenConversation={vi.fn()}
+        active={false}
+        onOpen={vi.fn()}
+      />
+    </ul>,
+  );
+
+  await expect.element(screen.getByText("在跑测试验手感 · 测试（另有 1 项排队）")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("正在思考并执行步骤");
+
+  await screen.rerender(
+    <ul>
+      <BotSidebarRow
+        bot={ethan}
+        summary="上轮已完成"
+        latestAt={nowIso}
+        dispatches={[{ ...runningDispatch, status: "needs_confirmation" }]}
+        conversations={[]}
+        directory={[ethan]}
+        projects={new Map()}
+        selectedId={undefined}
+        onOpenConversation={vi.fn()}
+        active={false}
+        onOpen={vi.fn()}
+      />
+    </ul>,
+  );
+  await expect.element(screen.getByText("等待你确认一条协作请求")).toBeVisible();
+
+  await screen.rerender(
+    <ul>
+      <BotSidebarRow
+        bot={ethan}
+        summary="上轮已完成"
+        latestAt={nowIso}
+        dispatches={[{ ...runningDispatch, status: "completed" }]}
+        conversations={[]}
+        directory={[ethan]}
+        projects={new Map()}
+        selectedId={undefined}
+        onOpenConversation={vi.fn()}
+        active={false}
+        onOpen={vi.fn()}
+      />
+    </ul>,
+  );
+  await expect.element(screen.getByText("上轮已完成")).toBeVisible();
 });
