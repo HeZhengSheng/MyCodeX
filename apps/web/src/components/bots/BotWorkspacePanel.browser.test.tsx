@@ -1896,3 +1896,72 @@ it("mounts delegated dispatch cards under the Bot reply message while keeping le
   expect(newBotRow?.textContent).toContain("新交办协作卡片");
   expect(newUserRow?.textContent).not.toContain("新交办协作卡片");
 });
+
+it("refreshes welcome greeting and starter prompts immediately when switching bots or viewing assistant-only sessions", async () => {
+  using _scope = createProfileScope();
+  const now = IsoDateTime.make("2026-12-24T09:00:00.000Z");
+  const pmBot: BotRecord = {
+    ...makeBot([]),
+    roleTitle: "MX产品经理",
+    soul: "负责 MX Code 产品规划与需求评审（原数据治理已移交）。数仓/SQL/FDL 开发交 Bob。",
+  };
+  const translatorId = BotId.make("bot_translator");
+  const translatorSessionId = BotSessionId.make("sess_translator");
+  const translatorBot: BotRecord = {
+    ...makeBot([]),
+    id: translatorId,
+    name: "Translator",
+    roleTitle: "技术译员",
+    soul: "你是中英技术文档翻译，负责产品手册本地化。",
+    sessions: [
+      {
+        id: translatorSessionId,
+        title: "主对话",
+        messages: [
+          {
+            id: "msg_assistant_intro",
+            role: "bot",
+            sender: "Translator",
+            text: "已准备好接收待翻译文本。",
+            createdAt: now,
+          },
+        ],
+        createdAt: now,
+        updatedAt: now,
+      },
+    ],
+  };
+
+  mockDirectory.mockReturnValue({ bots: [pmBot, translatorBot], dispatches: [] });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={SESSION_ID} />
+    </SidebarProvider>,
+  );
+
+  const readChips = () =>
+    Array.from(screen.container.querySelectorAll(".bot-starter-chip")).map((el) =>
+      (el.textContent ?? "").trim(),
+    );
+
+  expect(screen.container.textContent).toContain("你好，今天想一起梳理哪个产品需求？");
+  const pmChips = readChips();
+  expect(pmChips).toHaveLength(3);
+  expect(pmChips.join("\n")).not.toMatch(/SQL|FDL|DWS/iu);
+
+  await screen.rerender(
+    <SidebarProvider>
+      <BotWorkspacePanel
+        botId={translatorId}
+        environmentId={ENV_ID}
+        sessionId={translatorSessionId}
+      />
+    </SidebarProvider>,
+  );
+
+  const translatorChips = readChips();
+  expect(translatorChips).toHaveLength(3);
+  expect(translatorChips.join("\n")).toContain("翻译");
+  expect(translatorChips.join("\n")).not.toMatch(/SQL|FDL|未读置顶/iu);
+});

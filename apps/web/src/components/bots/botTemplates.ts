@@ -123,63 +123,169 @@ export const BOT_ROLE_TEMPLATES: readonly BotRoleTemplate[] = [
   },
 ] as const;
 
-// Prefer the opening role description over tools or former duties mentioned later.
-// Only return curated text so private instructions never appear on the welcome screen.
-export function resolveBotGreeting(bot: Pick<BotRecord, "name" | "roleTitle" | "soul">): string {
-  const intro = bot.soul.slice(0, 600).split(/[。！？!?；;]|[（(]原/u, 1)[0];
-  for (const text of [intro, bot.roleTitle, bot.name]) {
-    if (!text) continue;
-    if (/产品经理|产品规划|需求分析|产品分析|product manager|\bprd\b/iu.test(text))
-      return msg("你好，今天想一起梳理哪个产品需求？");
-    if (/数仓|数据开发|数据工程|指标口径|\b(?:sql|fdl|etl)\b/iu.test(text))
-      return msg("你好，今天想核对哪个指标，或一起看看哪段 SQL？");
-    if (/运维|巡检|finebi|finereport/iu.test(text))
-      return msg("你好，今天有什么报表或系统问题需要我帮你排查？");
-    if (/培训|教练|讲师|课程/iu.test(text))
-      return msg("你好，今天想一起学点什么，还是准备一堂课？");
-    if (/代码|架构|编程|code review/iu.test(text)) return msg("你好，今天想一起看看哪段代码？");
-    if (/文案|写作|编辑|撰稿/iu.test(text)) return msg("你好，今天想一起写点什么？");
-    if (/翻译|译员|translator/iu.test(text)) return msg("你好，今天想让我帮你翻译什么？");
-  }
-  // Extract only a short, complete activity, never a truncated paragraph.
-  const activity = bot.soul.match(
-    /(?:擅长|专注于|主要负责|负责|专门帮你)\s*([\p{Script=Han}]{2,14})(?=[，。；、！\n]|$)/u,
-  )?.[1];
-  if (activity && !/密码|密钥|账号|指令|隐私|保密|机密/u.test(activity)) {
-    return `你好，今天需要我帮你${activity}吗？`;
-  }
-  return msg("你好，今天有什么我能帮忙的？");
-}
+type BotTemplateRoleId = "data-dev" | "bi-ops" | "ai-coach" | "code-reviewer" | "product-analyst";
 
-export function resolveBotStarterPrompts(
-  bot: Pick<BotRecord, "name" | "roleTitle" | "soul">,
-): readonly string[] {
-  const haystack = `${bot.name} ${bot.roleTitle ?? ""} ${bot.soul}`.toLocaleLowerCase();
-  const matched = BOT_ROLE_TEMPLATES.find((template) => {
-    if (template.id === "blank") return false;
-    if (template.roleTitle && haystack.includes(template.roleTitle.toLocaleLowerCase()))
-      return true;
-    if (template.id === "data-dev" && /(?:数仓|sql|fdl|hive|数据开发|etl|dws)/iu.test(haystack)) {
-      return true;
-    }
-    if (template.id === "bi-ops" && /(?:finebi|finereport|bi|运维|权限|巡检)/iu.test(haystack)) {
-      return true;
-    }
-    if (template.id === "ai-coach" && /(?:培训|教练|课程|讲师|sop)/iu.test(haystack)) {
-      return true;
-    }
-    if (template.id === "code-reviewer" && /(?:审查|review|代码|架构|测试)/iu.test(haystack)) {
-      return true;
-    }
-    if (template.id === "product-analyst" && /(?:需求|产品|prd|埋点|验收)/iu.test(haystack)) {
-      return true;
-    }
-    return false;
-  });
-  if (matched) return matched.starterPrompts;
-  return [
+type BotWelcomeRole =
+  | { readonly kind: "template"; readonly templateId: BotTemplateRoleId }
+  | { readonly kind: "writing" }
+  | { readonly kind: "translation" }
+  | { readonly kind: "design" }
+  | { readonly kind: "activity"; readonly activity: string }
+  | { readonly kind: "generic" };
+
+type BotIdentity = Pick<BotRecord, "name" | "roleTitle" | "soul">;
+
+const FORMER_DUTY_PAREN_PATTERN = /[（(]\s*原(?![因则始来先有本创])[^）)\n]*[）)]?/gu;
+const UNSAFE_ACTIVITY_PATTERN =
+  /密码|密钥|口令|令牌|token|账号|账户|凭证|指令|提示词|隐私|保密|机密|内部|移交|交接|原负责/iu;
+
+const CURATED_ROLE_MATCHERS: readonly {
+  readonly role: Exclude<BotWelcomeRole, { readonly kind: "activity" | "generic" }>;
+  readonly pattern: RegExp;
+}[] = [
+  {
+    role: { kind: "template", templateId: "product-analyst" },
+    pattern:
+      /(?:^|[\s/·-])(?:产品|需求)(?:$|[\s/·-])|产品经理|产品规划|产品分析|产品助手|产品需求|产品负责人|产品专家|产品顾问|产品总监|产品专员|需求分析|需求拆解|需求管理|需求评审|需求梳理|需求规划|需求小助手|业务需求|product\s*manager|\bprd\b|埋点|验收规则/iu,
+  },
+  {
+    role: { kind: "template", templateId: "data-dev" },
+    pattern: /数仓|数据开发|数据工程|指标口径|\b(?:sql|fdl|etl|hive|dws|dwd|ods|ads)\b/iu,
+  },
+  {
+    role: { kind: "template", templateId: "bi-ops" },
+    pattern:
+      /运维|巡检|finebi|finereport|\bbi\b|角色权限|权限(?:核查|排查|管理|配置|审批|治理|专员|运维)/iu,
+  },
+  {
+    role: { kind: "template", templateId: "ai-coach" },
+    pattern: /培训|教练|讲师|课程|ai\s*赋能/iu,
+  },
+  {
+    role: { kind: "template", templateId: "code-reviewer" },
+    pattern: /代码|审查|架构|编程|研发|测试|全栈|前端|后端|开发工程师|\b(?:code\s*review|qa)\b/iu,
+  },
+  {
+    role: { kind: "writing" },
+    pattern: /文案|写作|编辑|撰稿|内容创作|润色/iu,
+  },
+  {
+    role: { kind: "translation" },
+    pattern: /翻译|译员|本地化|\b(?:translator|translation)\b/iu,
+  },
+  {
+    role: { kind: "design" },
+    pattern:
+      /设计师|视觉设计|交互设计|平面设计|品牌设计|海报设计|插画|ui\s*设计|ux\s*设计|ui\s*\/\s*ux|\b(?:ui|ux)\s+designer\b|\bdesigner\b/iu,
+  },
+];
+
+const CUSTOM_STARTER_PROMPTS = {
+  writing: [
+    msg("帮我起草一份产品更新公告或活动文案初稿"),
+    msg("帮我润色这段文字，让表达更简洁有重点"),
+    msg("按不同受众把这份材料改写成 2 个版本"),
+  ],
+  translation: [
+    msg("把这段内容翻译得自然流畅，并保留专业术语"),
+    msg("检查这段译文有没有生硬、歧义或漏译"),
+    msg("帮我整理一份这批资料的中英术语对照表"),
+  ],
+  design: [
+    msg("帮我梳理这份页面的信息层级与视觉重点"),
+    msg("对比这两套界面布局的易用性与可读性"),
+    msg("给我一份本次设计改版的交付与走查清单"),
+  ],
+  generic: [
     msg("结合你当前职责，梳理今天最适合交给你处理的 3 类任务"),
     msg("帮我检查一份资料并提炼成可复用的结构化结论"),
     msg("总结你已经记住的偏好规则与可用工具能力"),
-  ];
+  ],
+} as const;
+
+const TEMPLATE_GREETINGS: Record<BotTemplateRoleId, string> = {
+  "product-analyst": msg("你好，今天想一起梳理哪个产品需求？"),
+  "data-dev": msg("你好，今天想核对哪个指标，或一起看看哪段 SQL？"),
+  "bi-ops": msg("你好，今天有什么报表或系统问题需要我帮你排查？"),
+  "ai-coach": msg("你好，今天想一起学点什么，还是准备一堂课？"),
+  "code-reviewer": msg("你好，今天想一起看看哪段代码？"),
+};
+
+function stripFormerDuties(text: string): string {
+  return text.replaceAll(FORMER_DUTY_PAREN_PATTERN, "").trim();
+}
+
+function extractOpeningRoleText(soul: string): string {
+  return (
+    stripFormerDuties(soul.slice(0, 600))
+      .split(/[。！？!?；;]/u, 1)[0]
+      ?.trim() ?? ""
+  );
+}
+
+// Prefer explicit roleTitle, then the opening role description (minus former duties), then name.
+// Never scan the whole SOUL body so collaboration/handoff notes cannot hijack role detection.
+function resolveBotWelcomeRole(bot: BotIdentity): BotWelcomeRole {
+  const roleTitle = stripFormerDuties(bot.roleTitle ?? "");
+  const intro = extractOpeningRoleText(bot.soul);
+  const name = stripFormerDuties(bot.name);
+  for (const text of [roleTitle, intro, name]) {
+    if (!text) continue;
+    for (const matcher of CURATED_ROLE_MATCHERS) {
+      if (matcher.pattern.test(text)) {
+        return matcher.role;
+      }
+    }
+  }
+  // Extract only a short, complete Han-only activity from the sanitized opening sentence.
+  const activity = intro.match(
+    /(?:擅长|专注于|主要负责|负责|专门帮你)\s*([\p{Script=Han}]{2,14})(?=[，。；、！\n]|$)/u,
+  )?.[1];
+  if (activity && !UNSAFE_ACTIVITY_PATTERN.test(activity)) {
+    return { kind: "activity", activity };
+  }
+  return { kind: "generic" };
+}
+
+// Only return curated text or a short safe activity so private instructions never appear on welcome.
+export function resolveBotGreeting(bot: BotIdentity): string {
+  const role = resolveBotWelcomeRole(bot);
+  switch (role.kind) {
+    case "template":
+      return TEMPLATE_GREETINGS[role.templateId];
+    case "writing":
+      return msg("你好，今天想一起写点什么？");
+    case "translation":
+      return msg("你好，今天想让我帮你翻译什么？");
+    case "design":
+      return msg("你好，今天想一起梳理哪个设计方案？");
+    case "activity":
+      return `你好，今天需要我帮你${role.activity}吗？`;
+    case "generic":
+      return msg("你好，今天有什么我能帮忙的？");
+  }
+}
+
+export function resolveBotStarterPrompts(bot: BotIdentity): readonly string[] {
+  const role = resolveBotWelcomeRole(bot);
+  switch (role.kind) {
+    case "template": {
+      const matched = BOT_ROLE_TEMPLATES.find((template) => template.id === role.templateId);
+      return matched ? matched.starterPrompts : CUSTOM_STARTER_PROMPTS.generic;
+    }
+    case "writing":
+      return CUSTOM_STARTER_PROMPTS.writing;
+    case "translation":
+      return CUSTOM_STARTER_PROMPTS.translation;
+    case "design":
+      return CUSTOM_STARTER_PROMPTS.design;
+    case "activity":
+      return [
+        `今天想请你帮忙${role.activity}，我们先从哪一步开始？`,
+        `给我一份${role.activity}的常见检查清单或实用模板`,
+        `关于${role.activity}，需要我提前准备哪些背景信息？`,
+      ];
+    case "generic":
+      return CUSTOM_STARTER_PROMPTS.generic;
+  }
 }
