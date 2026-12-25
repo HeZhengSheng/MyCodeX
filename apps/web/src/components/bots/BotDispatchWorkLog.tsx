@@ -92,6 +92,7 @@ export interface BotWorkLogProps {
     | "completed"
     | "failed"
     | "cancelled"
+    | "interrupted"
     | "paused"
     | "needs_confirmation";
   readonly providerDriver?: ProviderDriverKind | undefined;
@@ -162,7 +163,13 @@ export function BotWorkLog({
 
   const latestRun: TimelineLatestRun = {
     runId,
-    status: isRunning ? "running" : status === "failed" ? "failed" : "completed",
+    status: isRunning
+      ? "running"
+      : status === "failed"
+        ? "failed"
+        : status === "interrupted"
+          ? "interrupted"
+          : "completed",
     startedAt,
     completedAt: isRunning ? null : (completedAt ?? startedAt),
     turnEnded: !isRunning,

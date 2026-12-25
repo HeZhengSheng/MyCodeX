@@ -2211,3 +2211,295 @@ it.effect("forwards bot primaryModelOptions into provider modelSelection on dire
     }).pipe(Effect.provide(appLayer));
   }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect(
+  "routes active-turn steer through provider steerTurn when supported and gracefully interrupts to restart when unsupported",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-runner-steer-" });
+      const instanceId = ProviderInstanceId.make("codex-steer");
+      const serverConfigLayer = ServerConfig.layerTest(baseDir, baseDir).pipe(
+        Layer.provide(NodeServices.layer),
+      );
+      const botServiceLayer = BotService.layer.pipe(
+        Layer.provideMerge(serverConfigLayer),
+        Layer.provideMerge(NodeCrypto.layer),
+        Layer.provideMerge(NodeServices.layer),
+      );
+      const settingsLayer = ServerSettings.ServerSettingsService.layerTest();
+      const projectionLayer = Layer.mock(ProjectionStoreV2)({
+        getThreadSnapshot: () => Effect.die("unused"),
+      });
+
+      const driver = ProviderDriverKind.make("codex");
+      let supportsActiveSteering = true;
+      const steeredPrompts: string[] = [];
+      const interruptedTurnIds: string[] = [];
+      const nativeTurnGate = yield* Deferred.make<void>();
+      const nativeTurnStarted = yield* Deferred.make<void>();
+      const fallbackTurnStarted = yield* Deferred.make<void>();
+      let turnCounter = 0;
+
+      const mockAdapter = {
+        openSession: ({
+          threadId,
+          providerSessionId,
+        }: ProviderAdapter.ProviderAdapterV2OpenSessionInput) =>
+          Effect.gen(function* () {
+            const pubsub = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const now = yield* DateTime.now;
+            const providerThreadId = ProviderThreadId.make(`pth:${threadId}`);
+            return {
+              providerSession: {
+                id: providerSessionId,
+                capabilities: {
+                  turns: {
+                    supportsActiveSteering,
+                    activeSteeringAcceptsAttachments: true,
+                  },
+                },
+              } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime["providerSession"],
+              providerSessionId,
+              events: Stream.fromPubSub(pubsub),
+              subscribeEvents: Effect.gen(function* () {
+                const sub = yield* PubSub.subscribe(pubsub);
+                return { events: Stream.fromSubscription(sub), close: Effect.void };
+              }),
+              ensureThread: () =>
+                Effect.succeed({
+                  id: providerThreadId,
+                  driver,
+                  providerInstanceId: instanceId,
+                  providerSessionId,
+                  appThreadId: threadId,
+                  ownerNodeId: null,
+                  nativeThreadRef: null,
+                  nativeConversationHeadRef: null,
+                  status: "active" as const,
+                  firstRunOrdinal: 1,
+                  lastRunOrdinal: 1,
+                  handoffIds: [],
+                  forkedFrom: null,
+                  createdAt: now,
+                  updatedAt: now,
+                }),
+              resumeThread: () => Effect.die("unused"),
+              startTurn: (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+                Effect.gen(function* () {
+                  turnCounter += 1;
+                  const thisTurnIndex = turnCounter;
+                  const providerTurnId = ProviderTurnId.make(`pturn:${thisTurnIndex}`);
+                  yield* Effect.forkDetach(
+                    Effect.gen(function* () {
+                      yield* PubSub.publish(pubsub, {
+                        type: "provider_turn.updated",
+                        driver,
+                        providerTurn: {
+                          id: providerTurnId,
+                          providerThreadId,
+                          providerSessionId,
+                          appThreadId: threadId,
+                          runId: turnInput.runId,
+                          runAttemptId: turnInput.attemptId,
+                          ordinal: thisTurnIndex,
+                          status: "running",
+                          createdAt: now,
+                          updatedAt: now,
+                        } as never,
+                      });
+                      if (thisTurnIndex === 1) {
+                        yield* Deferred.succeed(nativeTurnStarted, undefined);
+                        yield* Deferred.await(nativeTurnGate);
+                        yield* PubSub.publish(pubsub, {
+                          type: "message.updated",
+                          driver,
+                          message: {
+                            id: MessageId.make(`assistant:${turnInput.message.messageId}`),
+                            threadId,
+                            runId: turnInput.runId,
+                            nodeId: turnInput.rootNodeId,
+                            role: "assistant",
+                            createdBy: "agent",
+                            creationSource: "provider",
+                            text: "原生引导后答复",
+                            attachments: [],
+                            streaming: false,
+                            createdAt: now,
+                            updatedAt: now,
+                          },
+                        });
+                        yield* PubSub.publish(pubsub, {
+                          type: "turn.terminal",
+                          driver,
+                          providerThreadId,
+                          providerTurnId,
+                          runOrdinal: 1 as never,
+                          status: "completed",
+                          failure: null,
+                          threadDisposition: "reusable",
+                        });
+                      } else if (thisTurnIndex === 2) {
+                        yield* PubSub.publish(pubsub, {
+                          type: "message.updated",
+                          driver,
+                          message: {
+                            id: MessageId.make(`assistant:${turnInput.message.messageId}`),
+                            threadId,
+                            runId: turnInput.runId,
+                            nodeId: turnInput.rootNodeId,
+                            role: "assistant",
+                            createdBy: "agent",
+                            creationSource: "provider",
+                            text: "回退前半截",
+                            attachments: [],
+                            streaming: true,
+                            createdAt: now,
+                            updatedAt: now,
+                          },
+                        });
+                        yield* Deferred.succeed(fallbackTurnStarted, undefined);
+                      } else {
+                        yield* PubSub.publish(pubsub, {
+                          type: "message.updated",
+                          driver,
+                          message: {
+                            id: MessageId.make(`assistant:${turnInput.message.messageId}`),
+                            threadId,
+                            runId: turnInput.runId,
+                            nodeId: turnInput.rootNodeId,
+                            role: "assistant",
+                            createdBy: "agent",
+                            creationSource: "provider",
+                            text: "回退重启后完成",
+                            attachments: [],
+                            streaming: false,
+                            createdAt: now,
+                            updatedAt: now,
+                          },
+                        });
+                        yield* PubSub.publish(pubsub, {
+                          type: "turn.terminal",
+                          driver,
+                          providerThreadId,
+                          providerTurnId,
+                          runOrdinal: 1 as never,
+                          status: "completed",
+                          failure: null,
+                          threadDisposition: "reusable",
+                        });
+                      }
+                    }),
+                  );
+                }),
+              steerTurn: (steerInput: { readonly message: { readonly text: string } }) =>
+                Effect.sync(() => {
+                  steeredPrompts.push(steerInput.message.text);
+                }),
+              interruptTurn: (intInput: { readonly providerTurnId: ProviderTurnId }) =>
+                Effect.gen(function* () {
+                  interruptedTurnIds.push(intInput.providerTurnId);
+                  yield* PubSub.publish(pubsub, {
+                    type: "turn.terminal",
+                    driver,
+                    providerThreadId,
+                    providerTurnId: intInput.providerTurnId,
+                    runOrdinal: 1 as never,
+                    status: "interrupted",
+                    failure: null,
+                    threadDisposition: "reusable",
+                  });
+                }),
+              respondToRuntimeRequest: () => Effect.void,
+              readThreadSnapshot: () => Effect.die("unused"),
+              rollbackThread: () => Effect.die("unused"),
+              forkThread: () => Effect.die("unused"),
+            };
+          }),
+      } as unknown as ProviderAdapter.ProviderAdapterV2["Service"];
+
+      const mockInstance = {
+        instanceId,
+        driverKind: "codex",
+        enabled: true,
+        orchestrationAdapter: mockAdapter,
+      } as unknown as ProviderInstance;
+      const providerLayer = Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+        listInstances: Effect.succeed([mockInstance]),
+        getInstance: (id) => Effect.succeed(id === instanceId ? mockInstance : undefined),
+      });
+
+      const appLayer = BotRunner.layer.pipe(
+        Layer.provideMerge(BotToolRelay.layer.pipe(Layer.provide(botServiceLayer))),
+        Layer.provideMerge(botServiceLayer),
+        Layer.provideMerge(providerLayer),
+        Layer.provideMerge(Layer.mock(TextGenerators.TextGenerators)({})),
+        Layer.provideMerge(settingsLayer),
+        Layer.provideMerge(McpProviderSessions.layer),
+        Layer.provideMerge(projectionLayer),
+        Layer.provideMerge(NodeCrypto.layer),
+        Layer.provideMerge(NodeServices.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        yield* BotRunner;
+        const bots = yield* BotService;
+        const created = yield* bots.upsert({
+          name: "Ethan",
+          soul: "研发",
+          primaryModel: `${instanceId}::gpt-5`,
+        });
+        const sessionId = created.bot.sessions![0]!.id;
+
+        // 1. Native steerTurn path.
+        const firstFiber = yield* bots
+          .sendMessage({
+            botId: created.bot.id,
+            sessionId,
+            text: "任务一",
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(nativeTurnStarted);
+        yield* bots.sendMessage({
+          botId: created.bot.id,
+          sessionId,
+          text: "原生引导追加",
+          dispatchMode: "steer",
+          waitForCompletion: false,
+        });
+        assert.strictEqual(steeredPrompts.length, 1);
+        assert.include(steeredPrompts[0]!, "原生引导追加");
+        yield* Deferred.succeed(nativeTurnGate, undefined);
+        const afterFirst = yield* Fiber.join(firstFiber);
+        assert.strictEqual(afterFirst.bot.messages.at(-1)?.text, "原生引导后答复");
+
+        // 2. Fallback steer path when supportsActiveSteering is false.
+        supportsActiveSteering = false;
+        yield* bots.sendMessage({
+          botId: created.bot.id,
+          sessionId,
+          text: "任务二",
+          waitForCompletion: false,
+        });
+        yield* Deferred.await(fallbackTurnStarted);
+        const afterFallback = yield* bots.sendMessage({
+          botId: created.bot.id,
+          sessionId,
+          text: "切换新方向",
+          dispatchMode: "steer",
+          waitForCompletion: true,
+        });
+        assert.deepStrictEqual(interruptedTurnIds, ["pturn:2"]);
+        const msgs = afterFallback.bot.sessions?.find((s) => s.id === sessionId)?.messages ?? [];
+        assert.isTrue(
+          msgs.some(
+            (m) => m.role === "bot" && m.status === "interrupted" && m.text === "回退前半截",
+          ),
+        );
+        assert.strictEqual(msgs.at(-1)?.text, "回退重启后完成");
+        assert.strictEqual(msgs.at(-1)?.status, "completed");
+
+        yield* bots.remove({ id: created.bot.id });
+      }).pipe(Effect.provide(appLayer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);

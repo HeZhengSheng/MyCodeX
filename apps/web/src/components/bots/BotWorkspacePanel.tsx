@@ -3,11 +3,13 @@ import {
   type BotChatMessage,
   type BotId,
   type BotMemoryId,
+  type BotQueuedMessage,
   type BotRecord,
   type BotSession,
   type BotSessionId,
   type BotUpsertInput,
   type BotUpsertMemoryInput,
+  type ChatAttachment,
   type ChatFileAttachment,
   type EnvironmentId,
   type ProviderOptionSelection,
@@ -53,15 +55,18 @@ import {
   useState,
 } from "react";
 
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
+import { composerRequiresModifier, type ComposerSubmissionIntent } from "../../composer-logic";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { isElectron } from "../../env";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useTheme } from "../../hooks/useTheme";
+import { shortcutLabelForCommand } from "../../keybindings";
 import { observeResize } from "../../lib/observeResize";
+import { registerCommands } from "../../shortcuts/dispatcher";
 import {
   awaitAttachmentUploads,
   getUploadedAttachments,
@@ -74,6 +79,12 @@ import {
   prepareImageForAttachment,
 } from "../../lib/imageCompression";
 import { randomUUID } from "../../lib/utils";
+import { resolveComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { withImplicitFastModeDefault } from "@t3tools/shared/model";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
@@ -85,7 +96,11 @@ import {
   useEnvironmentProviders,
   usePrimaryEnvironmentId,
 } from "../../state/environments";
-import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import {
+  EMPTY_SERVER_PROVIDERS,
+  primaryServerKeybindingsAtom,
+  serverEnvironment,
+} from "../../state/server";
 import { readPreparedConnection } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
@@ -102,6 +117,7 @@ import {
 } from "../chat/composerAttachmentFiles";
 import { ComposerControl } from "../chat/ComposerControl";
 import { ComposerEffortColumn, describeComposerEffort } from "../chat/ComposerModelEffort";
+import { ComposerPrimaryActions } from "../chat/ComposerPrimaryActions";
 import { ComposerSurface } from "../chat/ComposerSurface";
 import { ExpandedImageDialog } from "../chat/ExpandedImageDialog";
 import { expandedImageKey, type ExpandedImagePreview } from "../chat/ExpandedImagePreview";
@@ -131,7 +147,7 @@ import {
 } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarInset } from "../ui/sidebar";
-import { Spinner } from "../ui/spinner";
+import { toastManager } from "../ui/toast";
 import { TooltipProvider, TooltipScrollDismissArea } from "../ui/tooltip";
 
 import { BotAvatar, BotUserAvatar } from "./BotAvatar";
@@ -148,6 +164,7 @@ import { BotDispatchCard, BotDispatchCards } from "./BotDispatchCards";
 import { BotMessageWorkLog, BotWorkLog } from "./BotDispatchWorkLog";
 import { BotGrowthNotice } from "./BotGrowthPanel";
 import { BotPromptEditor } from "./BotPromptEditor";
+import { BotQueuedRunsControl, type BotQueuedRunsControlHandle } from "./BotQueuedRunsControl";
 import {
   BOT_TIMELINE_WINDOW_STEP,
   botCollaborationLabels,
@@ -165,13 +182,30 @@ import {
   type BotConversation,
   type BotHistoryWindowState,
 } from "./botConversations";
-import { botMentionsAsText, selectedBotMentions, useBotDirectory } from "./botMentions";
+import {
+  botMentionsAsText,
+  hydrateBotMentionsInText,
+  selectedBotMentions,
+  useBotDirectory,
+} from "./botMentions";
 import { markBotRead } from "./botSidebarPrefs";
 import { resolveBotGreeting, resolveBotStarterPrompts } from "./botTemplates";
 import { botUserBubbleStyle, buildBotUpsertInput, resolveBotAccentColor } from "./botTheme";
 
 const TIME_DIVIDER_GAP_MS = 15 * 60 * 1000;
 const BUBBLE_GROUP_GAP_MS = 5 * 60 * 1000;
+const NOOP = () => {};
+
+interface EditingBotQueuedState {
+  readonly sessionKey: string;
+  readonly item: BotQueuedMessage;
+  readonly existingAttachments: ReadonlyArray<ChatAttachment>;
+  readonly draftBeforeEdit: {
+    readonly text: string;
+    readonly images: ReadonlyArray<ComposerImageAttachment>;
+    readonly files: ReadonlyArray<ComposerFileAttachment>;
+  } | null;
+}
 
 function formatDayTimeDivider(iso: string, todayLabel: string, yesterdayLabel: string): string {
   const date = new Date(iso);
@@ -317,6 +351,7 @@ function BotTimelineMessageRow({
 }) {
   const gt = useGT();
   const isUser = msg.role === "user";
+  const isInterrupted = !isUser && msg.status === "interrupted";
   const msgAttachments = msg.attachments ?? [];
   const richWide = !isUser && isRichWideMarkdown(msg.text);
   const showWorkLog =
@@ -463,6 +498,14 @@ function BotTimelineMessageRow({
                   </div>
                 </div>
               ) : null}
+              {isInterrupted ? (
+                <span
+                  data-bot-message-interrupted="true"
+                  className="inline-flex items-center gap-1 rounded-full bg-muted/70 px-2 py-0.5 text-2xs text-muted-foreground select-none"
+                >
+                  <T>Interrupted</T>
+                </span>
+              ) : null}
               {growthNotices}
             </div>
           </div>
@@ -503,14 +546,25 @@ export function BotWorkspacePanel({
   );
   const unifiedSettings = useEnvironmentSettings(primaryEnvironmentId ?? ("" as EnvironmentId));
 
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+
   const canArchive = useAtomValue(
     serverEnvironment.setBotConversationArchived.permissionAtom(primaryEnvironmentId),
   );
   const canUpdateGrowth = useAtomValue(
     serverEnvironment.upsertBotMemory.permissionAtom(primaryEnvironmentId),
   );
+  const canSendBotMessage = useAtomValue(
+    serverEnvironment.sendBotMessage.permissionAtom(primaryEnvironmentId),
+  );
+  const canInterruptBotSession = useAtomValue(
+    serverEnvironment.interruptBotSession.permissionAtom(primaryEnvironmentId),
+  );
+  const canOperateBot = canSendBotMessage;
 
   const sendMessage = useAtomCommand(serverEnvironment.sendBotMessage);
+  const interruptSession = useAtomCommand(serverEnvironment.interruptBotSession);
+  const updateQueuedMessage = useAtomCommand(serverEnvironment.updateBotQueuedMessage);
   const createSession = useAtomCommand(serverEnvironment.createBotSession);
   const renameSession = useAtomCommand(serverEnvironment.renameBotSession);
   const deleteSession = useAtomCommand(serverEnvironment.deleteBotSession);
@@ -559,6 +613,9 @@ export function BotWorkspacePanel({
   const [expandedPreview, setExpandedPreview] = useState<ExpandedImagePreview | null>(null);
   const [previewFile, setPreviewFile] = useState<BotFilePreviewTarget | null>(null);
   const [submittingSessionKey, setSubmittingSessionKey] = useState<string | null>(null);
+  const [dispatchingSessionKey, setDispatchingSessionKey] = useState<string | null>(null);
+  const [interruptingSessionKey, setInterruptingSessionKey] = useState<string | null>(null);
+  const [editingQueuedState, setEditingQueuedState] = useState<EditingBotQueuedState | null>(null);
   const [submittingStartedAt, setSubmittingStartedAt] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   const [pendingModelLabel, setPendingModelLabel] = useState<string | null>(null);
@@ -566,6 +623,7 @@ export function BotWorkspacePanel({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const promptEditorRef = useRef<ComposerPromptEditorHandle | null>(null);
+  const queuedRunsControlRef = useRef<BotQueuedRunsControlHandle>(null);
   const timelineWrapperRef = useRef<HTMLDivElement>(null);
   const timelineScrollRef = useRef<HTMLDivElement>(null);
   const timelineLaneRef = useRef<HTMLDivElement>(null);
@@ -585,6 +643,17 @@ export function BotWorkspacePanel({
   }>({ images: [], files: [] });
   const cancelledPreparingIdsRef = useRef<Set<string>>(new Set());
 
+  const draftBeforeEditRef = useRef<EditingBotQueuedState["draftBeforeEdit"]>(null);
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- keep latest draftBeforeEdit snapshot for unmount cleanup
+  useEffect(() => {
+    draftBeforeEditRef.current = editingQueuedState?.draftBeforeEdit ?? null;
+  }, [editingQueuedState]);
+
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- mirror staged attachments into a ref for unmount cleanup
+  useEffect(() => {
+    stagedRef.current = { images: stagedImages, files: stagedFiles };
+  }, [stagedImages, stagedFiles]);
+
   // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- revoke object URLs, release unsent uploads, and cancel pending minimap frame on unmount
   useEffect(
     () => () => {
@@ -598,6 +667,15 @@ export function BotWorkspacePanel({
       }
       for (const file of stagedRef.current.files) {
         releaseAttachmentUpload(file.id);
+      }
+      if (draftBeforeEditRef.current) {
+        for (const image of draftBeforeEditRef.current.images) {
+          URL.revokeObjectURL(image.previewUrl);
+          releaseAttachmentUpload(image.id);
+        }
+        for (const file of draftBeforeEditRef.current.files) {
+          releaseAttachmentUpload(file.id);
+        }
       }
     },
     [],
@@ -650,10 +728,51 @@ export function BotWorkspacePanel({
   const currentSessionKey = activeSession ? `${botId}:${activeSession.id}` : null;
   const visibleMessages =
     activeSession?.messages.filter((msg) => msg.dispatchId === undefined) ?? [];
-  const hasRunningReply = visibleMessages.some((msg) => msg.status === "running");
+  const runningReplyMessage = visibleMessages.find((msg) => msg.status === "running");
+  const hasRunningReply = runningReplyMessage !== undefined;
   const isSubmittingCurrentSession =
     currentSessionKey !== null && submittingSessionKey === currentSessionKey;
+  const isDispatchingCurrentSession =
+    currentSessionKey !== null && dispatchingSessionKey === currentSessionKey;
+  const isStoppingCurrentSession =
+    currentSessionKey !== null && interruptingSessionKey === currentSessionKey;
   const isSessionBusy = hasRunningReply || isSubmittingCurrentSession;
+  const sessionQueuedMessages = activeSession?.queuedMessages ?? [];
+
+  const activeEditingQueued =
+    editingQueuedState !== null && editingQueuedState.sessionKey === currentSessionKey
+      ? editingQueuedState
+      : null;
+  const activeEditingExists =
+    activeEditingQueued !== null &&
+    sessionQueuedMessages.some((candidate) => candidate.id === activeEditingQueued.item.id);
+  if (activeEditingQueued !== null && activeSession && !activeEditingExists) {
+    const hydratedOriginal = hydrateBotMentionsInText(
+      activeEditingQueued.item.text,
+      activeEditingQueued.item.mentions,
+      bots,
+    );
+    setEditingQueuedState(null);
+    if (
+      composerText === hydratedOriginal &&
+      stagedImages.length === 0 &&
+      stagedFiles.length === 0
+    ) {
+      setComposerText(activeEditingQueued.draftBeforeEdit?.text ?? "");
+      if (activeEditingQueued.draftBeforeEdit) {
+        setStagedImages(activeEditingQueued.draftBeforeEdit.images);
+        setStagedFiles(activeEditingQueued.draftBeforeEdit.files);
+      }
+    } else if (activeEditingQueued.draftBeforeEdit) {
+      for (const image of activeEditingQueued.draftBeforeEdit.images) {
+        URL.revokeObjectURL(image.previewUrl);
+        releaseAttachmentUpload(image.id);
+      }
+      for (const file of activeEditingQueued.draftBeforeEdit.files) {
+        releaseAttachmentUpload(file.id);
+      }
+    }
+  }
 
   const latestTimelineMessage = visibleMessages.at(-1);
   const scrollContextKey = `${botId}:${activeSession?.id ?? collaboration?.id ?? "none"}`;
@@ -681,6 +800,20 @@ export function BotWorkspacePanel({
     setShowScrollToBottom(false);
     setMinimapCurrentIndex(null);
     setMinimapAtEnd(false);
+    if (editingQueuedState !== null) {
+      for (const image of stagedImages) {
+        URL.revokeObjectURL(image.previewUrl);
+        releaseAttachmentUpload(image.id);
+      }
+      for (const file of stagedFiles) {
+        releaseAttachmentUpload(file.id);
+      }
+      const restored = editingQueuedState.draftBeforeEdit;
+      setStagedImages(restored ? restored.images : []);
+      setStagedFiles(restored ? restored.files : []);
+      setComposerText(restored ? restored.text : "");
+      setEditingQueuedState(null);
+    }
   }
 
   const { visibleItems: renderedMessages, hiddenCount: hiddenMessagesCount } = collaboration
@@ -816,9 +949,12 @@ export function BotWorkspacePanel({
 
   const firstRenderedItemId = collaboration ? renderedDispatches[0]?.id : renderedMessages[0]?.id;
 
+  const queuedActivitySignature = sessionQueuedMessages
+    .map((item) => `${item.id}:${item.held ? 1 : 0}:${item.updatedAt ?? item.createdAt}`)
+    .join(",");
   const scrollActivitySignature = collaboration
     ? `${collaboration.dispatches.length}:${collaboration.dispatches.at(-1)?.streamingText?.length ?? 0}:${collaboration.dispatches.at(-1)?.turnItems?.length ?? 0}`
-    : `${visibleMessages.length}:${latestTimelineMessage?.id ?? ""}:${latestTimelineMessage?.text.length ?? 0}:${latestTimelineMessage?.turnItems?.length ?? 0}:${latestTimelineMessage?.status ?? ""}:${isSubmittingCurrentSession ? 1 : 0}`;
+    : `${visibleMessages.length}:${latestTimelineMessage?.id ?? ""}:${latestTimelineMessage?.text.length ?? 0}:${latestTimelineMessage?.turnItems?.length ?? 0}:${latestTimelineMessage?.status ?? ""}:${isSubmittingCurrentSession ? 1 : 0}:${queuedActivitySignature}`;
   // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- restores prepend reading anchor before paint or follows live tail on conversation switch / near-bottom updates
   useLayoutEffect(() => {
     const el = timelineScrollRef.current;
@@ -907,6 +1043,81 @@ export function BotWorkspacePanel({
         ? null
         : clampFileAttachmentUploadBytes(advertisedFileAttachmentBytes);
 
+  const interruptCurrentSession = useStableCallback(async () => {
+    if (
+      !primaryEnvironmentId ||
+      !bot ||
+      !activeSession ||
+      !canInterruptBotSession ||
+      !currentSessionKey
+    ) {
+      return;
+    }
+    const targetSessionKey = currentSessionKey;
+    if (interruptingSessionKey === targetSessionKey) return;
+    setSendError(null);
+    setInterruptingSessionKey(targetSessionKey);
+    const result = await interruptSession({
+      environmentId: primaryEnvironmentId,
+      input: { botId: bot.id, sessionId: activeSession.id },
+    });
+    setInterruptingSessionKey((prev) => (prev === targetSessionKey ? null : prev));
+    if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      const description =
+        error instanceof Error
+          ? (thrownErrorMessage(error, messages) ?? error.message)
+          : gt("停止失败，请检查连接后重试。");
+      setSendError(description);
+    }
+  });
+
+  const handleShortcutStop = useStableCallback((event: KeyboardEvent) => {
+    if (!canCompose || !bot || bot.paused || !isSessionBusy || !canInterruptBotSession) {
+      return false;
+    }
+    if (!event.repeat) void interruptCurrentSession();
+    return true;
+  });
+  const handleShortcutSteerQueued = useStableCallback((event: KeyboardEvent) => {
+    if (!canCompose || !bot || bot.paused || !canOperateBot) return false;
+    return queuedRunsControlRef.current?.steerNext(event.repeat) === true;
+  });
+  const handleShortcutEditQueued = useStableCallback((event: KeyboardEvent) => {
+    if (!canCompose || !bot || bot.paused || !canOperateBot) return false;
+    const range = promptEditorRef.current?.readSelectionRange();
+    if (!range || range.start !== 0 || range.end !== 0) return false;
+    return queuedRunsControlRef.current?.editLatest(event.repeat) === true;
+  });
+  const canRunBotShortcuts = useStableCallback(() => canCompose && Boolean(bot) && !bot?.paused);
+  const readBotShortcutContext = useStableCallback(() => ({
+    composerFocus: Boolean(document.activeElement?.closest('[data-bot-composer-root="true"]')),
+    turnRunning: isSessionBusy,
+  }));
+
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- register active bot chat shortcuts with the global shortcut dispatcher
+  useEffect(
+    () =>
+      registerCommands(
+        {
+          "thread.stop": handleShortcutStop,
+          "thread.steerQueuedMessage": handleShortcutSteerQueued,
+          "thread.editQueuedMessage": handleShortcutEditQueued,
+        },
+        {
+          when: canRunBotShortcuts,
+          context: readBotShortcutContext,
+        },
+      ),
+    [
+      canRunBotShortcuts,
+      handleShortcutEditQueued,
+      handleShortcutSteerQueued,
+      handleShortcutStop,
+      readBotShortcutContext,
+    ],
+  );
+
   if (!primaryEnvironmentId || !bot) {
     return (
       <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
@@ -982,7 +1193,10 @@ export function BotWorkspacePanel({
     setSendError(null);
 
     let reservedCount =
-      stagedRef.current.images.length + stagedRef.current.files.length + preparingImages.length;
+      (activeEditingQueued?.existingAttachments.length ?? 0) +
+      stagedRef.current.images.length +
+      stagedRef.current.files.length +
+      preparingImages.length;
     const acceptedImages: File[] = [];
     const acceptedFiles: ComposerFileAttachment[] = [];
     let validationError: string | null = null;
@@ -1288,11 +1502,166 @@ export function BotWorkspacePanel({
     setSessionBusy(false);
   };
 
-  const sendTextPayload = async (overrideText?: string) => {
-    if (!activeSession || !canCompose) return;
+  const releaseStagedDraftAttachments = (
+    images: ReadonlyArray<ComposerImageAttachment>,
+    files: ReadonlyArray<ComposerFileAttachment>,
+  ) => {
+    for (const image of images) {
+      URL.revokeObjectURL(image.previewUrl);
+      releaseAttachmentUpload(image.id);
+    }
+    for (const file of files) {
+      releaseAttachmentUpload(file.id);
+    }
+  };
+
+  const handleBeginEditQueuedMessage = (item: BotQueuedMessage) => {
+    if (!activeSession || !currentSessionKey || !canOperateBot || bot.paused) return;
+    if (activeEditingQueued?.item.id === item.id) {
+      window.setTimeout(() => promptEditorRef.current?.focus(), 0);
+      return;
+    }
+    const existingDraft =
+      activeEditingQueued !== null
+        ? activeEditingQueued.draftBeforeEdit
+        : composerText.trim().length > 0 ||
+            stagedRef.current.images.length > 0 ||
+            stagedRef.current.files.length > 0
+          ? {
+              text: composerText,
+              images: stagedRef.current.images,
+              files: stagedRef.current.files,
+            }
+          : null;
+    if (activeEditingQueued !== null) {
+      releaseStagedDraftAttachments(stagedRef.current.images, stagedRef.current.files);
+    }
+    const hydrated = hydrateBotMentionsInText(item.text, item.mentions, bots);
+    setEditingQueuedState({
+      sessionKey: currentSessionKey,
+      item,
+      existingAttachments: item.attachments ?? [],
+      draftBeforeEdit: existingDraft,
+    });
+    syncStagedImages(() => []);
+    syncStagedFiles(() => []);
+    setComposerText(hydrated);
+    setSendError(null);
+    window.setTimeout(() => promptEditorRef.current?.focus(), 0);
+  };
+
+  const handleCancelEditQueuedMessage = () => {
+    if (!activeEditingQueued) return;
+    releaseStagedDraftAttachments(stagedRef.current.images, stagedRef.current.files);
+    const restored = activeEditingQueued.draftBeforeEdit;
+    syncStagedImages(() => (restored ? restored.images : []));
+    syncStagedFiles(() => (restored ? restored.files : []));
+    setComposerText(restored ? restored.text : "");
+    setEditingQueuedState(null);
+    setSendError(null);
+    window.setTimeout(() => promptEditorRef.current?.focus(), 0);
+  };
+
+  const handleSaveQueuedEdit = async () => {
+    if (!activeSession || !currentSessionKey || !activeEditingQueued || !canOperateBot) return;
+    if (bot.paused || preparingImages.length > 0 || isDispatchingCurrentSession) return;
+    const rawSource = composerText;
+    const text = botMentionsAsText(rawSource).trim();
+    const mentions = selectedBotMentions(rawSource, bots);
+    if (mentions.length > 8) {
+      setSendError(gt("一条消息最多可提及 8 个 Bot。"));
+      return;
+    }
+    const existingAttachments = activeEditingQueued.existingAttachments;
+    const imagesSnapshot = stagedRef.current.images;
+    const filesSnapshot = stagedRef.current.files;
+    const allStaged: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment> = [
+      ...imagesSnapshot,
+      ...filesSnapshot,
+    ];
+    if (!text && existingAttachments.length === 0 && allStaged.length === 0) {
+      return;
+    }
+    if (existingAttachments.length + allStaged.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+      setSendError(
+        gt("每条消息最多可添加 {max} 个附件。", { max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }),
+      );
+      return;
+    }
+
+    const targetBotId = bot.id;
+    const targetSessionId = activeSession.id;
+    const targetSessionKey = currentSessionKey;
+    setSendError(null);
+    setDispatchingSessionKey(targetSessionKey);
+
+    let uploadedNew: ReturnType<typeof getUploadedAttachments> = [];
+    if (allStaged.length > 0) {
+      await awaitAttachmentUploads(allStaged.map((item) => item.id));
+      await refreshExpiredAttachmentUploads({
+        environmentId: primaryEnvironmentId,
+        images: allStaged,
+      });
+      uploadedNew = getUploadedAttachments({
+        environmentId: primaryEnvironmentId,
+        images: allStaged,
+      });
+      if (uploadedNew === null) {
+        setSendError(gt("部分附件上传失败，请重试或移除后再发送。"));
+        setDispatchingSessionKey((prev) => (prev === targetSessionKey ? null : prev));
+        return;
+      }
+    }
+
+    const combinedAttachments = [...existingAttachments, ...uploadedNew];
+    const result = await updateQueuedMessage({
+      environmentId: primaryEnvironmentId,
+      input: {
+        botId: targetBotId,
+        sessionId: targetSessionId,
+        queuedMessageId: activeEditingQueued.item.id,
+        text,
+        attachments: combinedAttachments,
+        ...(mentions.length > 0 ? { mentions } : {}),
+      },
+    });
+    setDispatchingSessionKey((prev) => (prev === targetSessionKey ? null : prev));
+
+    if (result._tag !== "Success") {
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        const description =
+          error instanceof Error
+            ? (thrownErrorMessage(error, messages) ?? error.message)
+            : gt("更新排队消息失败，请重试。");
+        setSendError(description);
+        toastManager.add({
+          type: "error",
+          title: gt("Queued message not updated"),
+          description,
+        });
+      }
+      return;
+    }
+
+    releaseStagedDraftAttachments(imagesSnapshot, filesSnapshot);
+    const restored = activeEditingQueued.draftBeforeEdit;
+    syncStagedImages(() => (restored ? restored.images : []));
+    syncStagedFiles(() => (restored ? restored.files : []));
+    setComposerText(restored ? restored.text : "");
+    setEditingQueuedState(null);
+    window.setTimeout(() => promptEditorRef.current?.focus(), 0);
+  };
+
+  const sendTextPayload = async (overrideText?: string, intent?: ComposerSubmissionIntent) => {
+    if (!activeSession || !canCompose || !canOperateBot) return;
+    const usingOverride = overrideText !== undefined;
+    if (!usingOverride && activeEditingQueued !== null) {
+      await handleSaveQueuedEdit();
+      return;
+    }
     const rawSource = overrideText ?? composerText;
     const text = botMentionsAsText(rawSource).trim();
-    const usingOverride = overrideText !== undefined;
     const imagesSnapshot = usingOverride ? [] : stagedRef.current.images;
     const filesSnapshot = usingOverride ? [] : stagedRef.current.files;
     const allStaged: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment> = [
@@ -1301,10 +1670,12 @@ export function BotWorkspacePanel({
     ];
     if (
       (!text && allStaged.length === 0) ||
-      isSessionBusy ||
       bot.paused ||
-      (!usingOverride && preparingImages.length > 0)
+      (!usingOverride && (preparingImages.length > 0 || isDispatchingCurrentSession))
     ) {
+      return;
+    }
+    if (usingOverride && isSessionBusy) {
       return;
     }
     const mentions = usingOverride ? [] : selectedBotMentions(rawSource, bots);
@@ -1315,9 +1686,30 @@ export function BotWorkspacePanel({
     const targetBotId = bot.id;
     const targetSessionId = activeSession.id;
     const targetSessionKey = `${targetBotId}:${targetSessionId}`;
+    const wasRunning = isSessionBusy;
+    const resolvedRunningMode =
+      wasRunning && mentions.length === 0
+        ? resolveComposerDispatchMode({
+            running: true,
+            activeTurnDefault: unifiedSettings.followUpBehavior,
+            canSteer: true,
+            alternateModifier: intent === "alternate",
+          })
+        : null;
+    const dispatchMode: "auto" | "queue" | "steer" = !wasRunning
+      ? "auto"
+      : mentions.length > 0
+        ? "queue"
+        : resolvedRunningMode === "steer"
+          ? "steer"
+          : "queue";
+
     setSendError(null);
-    setSubmittingSessionKey(targetSessionKey);
-    setSubmittingStartedAt(new Date().toISOString());
+    setDispatchingSessionKey(targetSessionKey);
+    if (!wasRunning && mentions.length === 0) {
+      setSubmittingSessionKey(targetSessionKey);
+      setSubmittingStartedAt(new Date().toISOString());
+    }
 
     let uploadedAttachments: ReturnType<typeof getUploadedAttachments> = [];
     if (allStaged.length > 0) {
@@ -1332,6 +1724,7 @@ export function BotWorkspacePanel({
       });
       if (uploadedAttachments === null) {
         setSendError(gt("部分附件上传失败，请重试或移除后再发送。"));
+        setDispatchingSessionKey((prev) => (prev === targetSessionKey ? null : prev));
         setSubmittingSessionKey((prev) => (prev === targetSessionKey ? null : prev));
         return;
       }
@@ -1342,13 +1735,7 @@ export function BotWorkspacePanel({
       if (imagesSnapshot.length > 0 || filesSnapshot.length > 0) {
         const sentImageIds = new Set(imagesSnapshot.map((item) => item.id));
         const sentFileIds = new Set(filesSnapshot.map((item) => item.id));
-        for (const image of imagesSnapshot) {
-          URL.revokeObjectURL(image.previewUrl);
-          releaseAttachmentUpload(image.id);
-        }
-        for (const file of filesSnapshot) {
-          releaseAttachmentUpload(file.id);
-        }
+        releaseStagedDraftAttachments(imagesSnapshot, filesSnapshot);
         syncStagedImages((prev) => prev.filter((item) => !sentImageIds.has(item.id)));
         syncStagedFiles((prev) => prev.filter((item) => !sentFileIds.has(item.id)));
       }
@@ -1362,6 +1749,8 @@ export function BotWorkspacePanel({
         text,
         ...(uploadedAttachments.length > 0 ? { attachments: uploadedAttachments } : {}),
         ...(mentions.length ? { mentions } : {}),
+        ...(dispatchMode === "auto" ? {} : { dispatchMode }),
+        waitForCompletion: false,
       },
     });
     if (result._tag !== "Success") {
@@ -1370,11 +1759,13 @@ export function BotWorkspacePanel({
         setComposerText((prev) => (prev.trim().length === 0 ? rawSource : prev));
       }
     }
+    setDispatchingSessionKey((prev) => (prev === targetSessionKey ? null : prev));
     setSubmittingSessionKey((prev) => (prev === targetSessionKey ? null : prev));
     setPendingModelLabel(null);
   };
 
-  const handleSend = () => sendTextPayload();
+  const handleComposerSubmit = (intent?: ComposerSubmissionIntent) =>
+    sendTextPayload(undefined, intent);
 
   const handleUpdateBot = async (input: BotUpsertInput): Promise<boolean> => {
     const result = await upsertBot({ environmentId: primaryEnvironmentId, input });
@@ -1527,12 +1918,45 @@ export function BotWorkspacePanel({
   const hasUserMessages = visibleMessages.some((msg) => msg.role === "user");
   const starterPrompts = resolveBotStarterPrompts(bot);
   const hasAttachments = stagedImages.length > 0 || stagedFiles.length > 0;
-  const canSend =
-    canCompose &&
-    (composerText.trim().length > 0 || hasAttachments) &&
-    !isSessionBusy &&
-    !bot.paused &&
-    preparingImages.length === 0;
+  const existingEditAttachments = activeEditingQueued?.existingAttachments ?? [];
+  const hasSendableContent =
+    composerText.trim().length > 0 ||
+    hasAttachments ||
+    preparingImages.length > 0 ||
+    existingEditAttachments.length > 0;
+  const composerMentions = selectedBotMentions(composerText, bots);
+  const hasComposerMentions = composerMentions.length > 0;
+  const botSendDisabledReason = !canOperateBot
+    ? gt("当前连接仅支持只读浏览。")
+    : preparingImages.length > 0
+      ? gt("正在处理图片附件…")
+      : composerMentions.length > 8
+        ? gt("一条消息最多可提及 8 个 Bot。")
+        : null;
+  const queuedEditBlockedReason = preparingImages.length > 0 ? gt("正在处理图片附件…") : null;
+  const steerQueuedShortcutLabel = shortcutLabelForCommand(
+    keybindings,
+    "thread.steerQueuedMessage",
+    { context: { terminalFocus: false } },
+  );
+  const editQueuedShortcutLabel = shortcutLabelForCommand(keybindings, "thread.editQueuedMessage", {
+    context: { composerFocus: true },
+  });
+  const alternateSendShortcutLabel = shortcutLabelForCommand(
+    keybindings,
+    "composer.sendAlternate",
+    {
+      context: {
+        composerFocus: true,
+        draftThreadRoute: false,
+        turnRunning: true,
+        composerRequiresModifier: composerRequiresModifier(
+          unifiedSettings.sendShortcut,
+          composerText,
+        ),
+      },
+    },
+  );
   const accentColor = resolveBotAccentColor(bot.avatarColor);
   const otherBots = bots.filter((candidate) => candidate.id !== bot.id);
   const todayLabel = gt("今天");
@@ -1664,7 +2088,7 @@ export function BotWorkspacePanel({
           electron={isElectron}
           className="h-12.5 justify-between gap-2.5 border-b border-border/70 bg-background px-3.5"
         >
-          <div className="flex min-w-0 flex-1 items-center gap-1 [-webkit-app-region:no-drag]">
+          <div className="flex min-w-0 flex-1 items-center gap-1">
             {/* header-bot-tab: Main Chat Anchor / Inspector Trigger */}
             <SharedTooltipTrigger
               render={
@@ -1709,7 +2133,7 @@ export function BotWorkspacePanel({
                   return (
                     <div
                       key={session.id}
-                      className="flex h-7.5 shrink-0 items-center rounded-lg border border-ring bg-card px-2"
+                      className="flex h-7.5 shrink-0 items-center rounded-lg border border-ring bg-card px-2 [-webkit-app-region:no-drag]"
                     >
                       <input
                         ref={focusRenameInput}
@@ -1737,7 +2161,7 @@ export function BotWorkspacePanel({
                   <div
                     key={session.id}
                     className={cn(
-                      "group/tab flex h-7.5 max-w-42 shrink-0 items-center gap-1.5 rounded-lg pr-1.5 pl-2.5 text-xs transition-colors",
+                      "group/tab flex h-7.5 max-w-42 shrink-0 items-center gap-1.5 rounded-lg pr-1.5 pl-2.5 text-xs transition-colors [-webkit-app-region:no-drag]",
                       isSelected
                         ? "bg-card font-medium text-foreground ring-1 ring-inset ring-border/80"
                         : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
@@ -1788,7 +2212,7 @@ export function BotWorkspacePanel({
               })}
 
               {collaboration ? (
-                <div className="flex h-7.5 max-w-44 shrink-0 items-center gap-1.5 rounded-lg border border-dashed border-input bg-card pr-1.5 pl-2.5 text-xs font-medium text-foreground">
+                <div className="flex h-7.5 max-w-44 shrink-0 items-center gap-1.5 rounded-lg border border-dashed border-input bg-card pr-1.5 pl-2.5 text-xs font-medium text-foreground [-webkit-app-region:no-drag]">
                   <span style={{ color: accentColor }} className="text-3xs font-semibold">
                     {gt("协作")}
                   </span>
@@ -1807,7 +2231,7 @@ export function BotWorkspacePanel({
               ) : null}
 
               {activeSession?.archivedAt ? (
-                <div className="flex h-7.5 shrink-0 items-center gap-1 rounded-lg bg-muted px-2.5 text-xs font-medium text-muted-foreground">
+                <div className="flex h-7.5 shrink-0 items-center gap-1 rounded-lg bg-muted px-2.5 text-xs font-medium text-muted-foreground [-webkit-app-region:no-drag]">
                   <ArchiveIcon className="size-3 shrink-0" />
                   <span className="max-w-32 truncate">{activeSession.title}</span>
                 </div>
@@ -2407,6 +2831,30 @@ export function BotWorkspacePanel({
                           })}
                         </div>
                       ) : null}
+                      {activeSession && sessionQueuedMessages.length > 0 ? (
+                        <BotQueuedRunsControl
+                          ref={queuedRunsControlRef}
+                          environmentId={primaryEnvironmentId}
+                          botId={bot.id}
+                          sessionId={activeSession.id}
+                          queuedMessages={sessionQueuedMessages}
+                          bots={bots}
+                          isRunning={isSessionBusy}
+                          isStopping={isStoppingCurrentSession}
+                          botPaused={bot.paused}
+                          canOperateBot={canOperateBot}
+                          resolvedTheme={resolvedTheme}
+                          editingQueuedMessageId={activeEditingQueued?.item.id ?? null}
+                          editBlockedReason={queuedEditBlockedReason}
+                          steerShortcutLabel={steerQueuedShortcutLabel}
+                          editShortcutLabel={editQueuedShortcutLabel}
+                          onEditQueuedMessage={handleBeginEditQueuedMessage}
+                          onCancelEdit={handleCancelEditQueuedMessage}
+                          onExpandImage={setExpandedPreview}
+                          onPreviewFile={setPreviewFile}
+                          onDownloadFile={(file) => void handleDownloadFile(file)}
+                        />
+                      ) : null}
                     </>
                   )}
                 </div>
@@ -2491,7 +2939,10 @@ export function BotWorkspacePanel({
                 </ComposerSurface.Shell>
               </div>
             ) : (
-              <div className="shrink-0 px-5 pt-1.5 pb-4 sm:pt-2 sm:pb-5">
+              <div
+                data-bot-composer-root="true"
+                className="shrink-0 px-5 pt-1.5 pb-4 sm:pt-2 sm:pb-5"
+              >
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -2515,11 +2966,14 @@ export function BotWorkspacePanel({
                           data-chat-composer-body="true"
                           className="relative px-4 pt-3.5 pb-2 sm:pt-4"
                         >
-                          {hasAttachments || preparingImages.length > 0 ? (
+                          {hasAttachments ||
+                          preparingImages.length > 0 ||
+                          existingEditAttachments.length > 0 ? (
                             <BotComposerAttachmentStrip
                               images={stagedImages}
                               preparingImages={preparingImages}
                               files={stagedFiles}
+                              existingAttachments={existingEditAttachments}
                               environmentId={primaryEnvironmentId}
                               resolvedTheme={resolvedTheme}
                               disabled={bot.paused}
@@ -2527,6 +2981,22 @@ export function BotWorkspacePanel({
                               onPreviewFile={setPreviewFile}
                               onRemoveImage={handleRemoveStagedImage}
                               onRemoveFile={handleRemoveStagedFile}
+                              {...(activeEditingQueued !== null
+                                ? {
+                                    onRemoveExistingAttachment: (attachmentId: string) => {
+                                      setEditingQueuedState((prev) =>
+                                        prev && prev.sessionKey === currentSessionKey
+                                          ? {
+                                              ...prev,
+                                              existingAttachments: prev.existingAttachments.filter(
+                                                (attachment) => attachment.id !== attachmentId,
+                                              ),
+                                            }
+                                          : prev,
+                                      );
+                                    },
+                                  }
+                                : {})}
                             />
                           ) : null}
 
@@ -2538,9 +3008,17 @@ export function BotWorkspacePanel({
                             bots={bots}
                             value={composerText}
                             onChange={setComposerText}
-                            onSend={() => void handleSend()}
+                            onSend={(intent) => void handleComposerSubmit(intent)}
                             onPaste={handlePaste}
-                            disabled={bot.paused}
+                            disabled={bot.paused || !canOperateBot}
+                            isRunning={isSessionBusy}
+                            sendShortcut={unifiedSettings.sendShortcut}
+                            keybindings={keybindings}
+                            isEditingQueued={activeEditingQueued !== null}
+                            onCancelEdit={handleCancelEditQueuedMessage}
+                            onEditLatestQueued={() =>
+                              queuedRunsControlRef.current?.editLatest(false) ?? false
+                            }
                           />
                         </div>
 
@@ -2663,39 +3141,39 @@ export function BotWorkspacePanel({
                               )}
                             </div>
 
-                            <SharedTooltipTrigger
-                              render={
-                                <button
-                                  type="button"
-                                  aria-label={isSessionBusy ? gt("执行中…") : gt("发送")}
-                                  aria-busy={isSessionBusy || undefined}
-                                  disabled={!canSend}
-                                  onClick={() => void handleSend()}
-                                  className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-message-action text-message-action-foreground shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:shadow-message-action/24 enabled:inset-shadow-control-highlight hover:scale-105 hover:bg-message-action-hover active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:bg-foreground/12 disabled:text-muted-foreground disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none"
-                                />
+                            <ComposerPrimaryActions
+                              key={`${primaryEnvironmentId}:${bot.id}:${activeSession?.id ?? "none"}`}
+                              compact={false}
+                              canOperateThread={canOperateBot}
+                              pendingAction={null}
+                              isRunning={isSessionBusy}
+                              canInterrupt={isSessionBusy && canInterruptBotSession}
+                              isInterrupting={isStoppingCurrentSession}
+                              runId={
+                                runningReplyMessage?.id ??
+                                (isSubmittingCurrentSession
+                                  ? `pending:${activeSession?.id ?? ""}`
+                                  : null)
                               }
-                              label={isSessionBusy ? <T>执行中…</T> : <T>发送</T>}
-                            >
-                              {isSessionBusy ? (
-                                <Spinner size="sm" aria-hidden="true" />
-                              ) : (
-                                <svg
-                                  width="14"
-                                  height="14"
-                                  viewBox="0 0 14 14"
-                                  fill="none"
-                                  aria-hidden="true"
-                                >
-                                  <path
-                                    d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
-                                    stroke="currentColor"
-                                    strokeWidth="1.8"
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                  />
-                                </svg>
-                              )}
-                            </SharedTooltipTrigger>
+                              followUpBehavior={unifiedSettings.followUpBehavior}
+                              canSteer={!hasComposerMentions}
+                              alternateShortcutLabel={alternateSendShortcutLabel}
+                              isSendBusy={isDispatchingCurrentSession}
+                              sendDisabledReason={botSendDisabledReason}
+                              isEnvironmentUnavailable={false}
+                              isPreparingWorktree={false}
+                              hasSendableContent={hasSendableContent}
+                              canResume={false}
+                              isEditingQueuedMessage={activeEditingQueued !== null}
+                              onSubmitMessage={(event) => {
+                                const alternate = isMacPlatform(navigator.platform)
+                                  ? event.metaKey
+                                  : event.ctrlKey;
+                                void handleComposerSubmit(alternate ? "alternate" : "foreground");
+                              }}
+                              onPreviousPendingQuestion={NOOP}
+                              onInterrupt={() => void interruptCurrentSession()}
+                            />
                           </div>
                         </div>
                       </div>

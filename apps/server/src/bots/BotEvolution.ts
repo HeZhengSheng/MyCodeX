@@ -143,6 +143,8 @@ export function reflectedMessages(
       m.role === "bot" &&
       m.dispatchId === undefined &&
       m.status !== "running" &&
+      m.status !== "interrupted" &&
+      m.status !== "failed" &&
       !m.text.startsWith("⏳ "),
   );
   return pending
@@ -152,6 +154,8 @@ export function reflectedMessages(
         m.dispatchId === undefined &&
         m.role !== "system" &&
         m.status !== "running" &&
+        m.status !== "interrupted" &&
+        m.status !== "failed" &&
         !m.text.startsWith("⏳ "),
     );
 }

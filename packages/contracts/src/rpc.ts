@@ -150,20 +150,25 @@ import {
   AttachmentUploadSigningKeyError,
 } from "./assets.ts";
 import {
+  BotCancelQueuedMessageInput,
   BotCreateSessionInput,
   BotDeleteSessionInput,
   BotDispatchActionInput,
   BotDeleteInput,
   BotDeleteResult,
   BotError,
+  BotInterruptSessionInput,
+  BotInterruptSessionResult,
   BotListInput,
   BotListResult,
   BotMutationResult,
   BotAddKnowledgeInput,
+  BotPromoteQueuedMessageInput,
   BotRenameSessionInput,
   BotSetConversationArchivedInput,
   BotSendMessageInput,
   BotSessionMutationResult,
+  BotUpdateQueuedMessageInput,
   BotBulkUpdateModelsInput,
   BotBulkUpdateModelsResult,
   BotSetPausedInput,
@@ -707,6 +712,10 @@ export const WS_METHODS = {
   botsTriggerReflection: "bots.triggerReflection",
   botsClearEvolvedSoul: "bots.clearEvolvedSoul",
   botsSendMessage: "bots.sendMessage",
+  botsInterruptSession: "bots.interruptSession",
+  botsPromoteQueuedMessage: "bots.promoteQueuedMessage",
+  botsUpdateQueuedMessage: "bots.updateQueuedMessage",
+  botsCancelQueuedMessage: "bots.cancelQueuedMessage",
   botsCreateSession: "bots.createSession",
   botsRenameSession: "bots.renameSession",
   botsSetConversationArchived: "bots.setConversationArchived",
@@ -2598,6 +2607,30 @@ const WsBotsSendMessageRpc = Rpc.make(WS_METHODS.botsSendMessage, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsInterruptSessionRpc = Rpc.make(WS_METHODS.botsInterruptSession, {
+  payload: BotInterruptSessionInput,
+  success: BotInterruptSessionResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsPromoteQueuedMessageRpc = Rpc.make(WS_METHODS.botsPromoteQueuedMessage, {
+  payload: BotPromoteQueuedMessageInput,
+  success: BotMutationResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsUpdateQueuedMessageRpc = Rpc.make(WS_METHODS.botsUpdateQueuedMessage, {
+  payload: BotUpdateQueuedMessageInput,
+  success: BotMutationResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsCancelQueuedMessageRpc = Rpc.make(WS_METHODS.botsCancelQueuedMessage, {
+  payload: BotCancelQueuedMessageInput,
+  success: BotMutationResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsBotsCreateSessionRpc = Rpc.make(WS_METHODS.botsCreateSession, {
   payload: BotCreateSessionInput,
   success: BotSessionMutationResult,
@@ -2954,6 +2987,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsTriggerReflectionRpc,
   WsBotsClearEvolvedSoulRpc,
   WsBotsSendMessageRpc,
+  WsBotsInterruptSessionRpc,
+  WsBotsPromoteQueuedMessageRpc,
+  WsBotsUpdateQueuedMessageRpc,
+  WsBotsCancelQueuedMessageRpc,
   WsBotsCreateSessionRpc,
   WsBotsRenameSessionRpc,
   WsBotsDeleteSessionRpc,

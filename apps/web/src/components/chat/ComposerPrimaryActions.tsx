@@ -42,6 +42,7 @@ interface ComposerPrimaryActionsProps {
   pendingAction: PendingActionState | null;
   isRunning: boolean;
   canInterrupt: boolean;
+  isInterrupting?: boolean;
   runId?: string | null;
   followUpBehavior?: "queue" | "steer";
   canSteer?: boolean;
@@ -134,6 +135,7 @@ function useStopPhase(input: {
 
 function StopGenerationButton({
   stopPhase,
+  isInterrupting = false,
   canOperateThread,
   insidePendingAction,
   preserveComposerFocusOnPointerDown,
@@ -141,6 +143,7 @@ function StopGenerationButton({
   onInterrupt,
 }: {
   stopPhase: StopPhase;
+  isInterrupting?: boolean;
   canOperateThread: boolean;
   insidePendingAction: boolean;
   preserveComposerFocusOnPointerDown: boolean;
@@ -148,7 +151,7 @@ function StopGenerationButton({
   onInterrupt: () => void;
 }) {
   const gt = useGT();
-  const isStopDisabled = stopPhase === "pending";
+  const isStopDisabled = stopPhase === "pending" || isInterrupting;
   return (
     <SharedTooltipTrigger
       render={
@@ -165,11 +168,11 @@ function StopGenerationButton({
             onStopRequested();
             onInterrupt();
           }}
-          aria-label={stopPhase === "pending" ? gt("Stopping") : gt("Stop generation")}
+          aria-label={isStopDisabled ? gt("Stopping") : gt("Stop generation")}
         />
       }
       label={
-        stopPhase === "pending"
+        isStopDisabled
           ? gt("Stopping…")
           : gt("Interrupt", { $context: "verb, stops the running agent" })
       }
@@ -231,6 +234,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   pendingAction,
   isRunning,
   canInterrupt,
+  isInterrupting = false,
   runId = null,
   followUpBehavior = "steer",
   canSteer = true,
@@ -276,6 +280,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     <StopGenerationButton
       key="interrupt"
       stopPhase={stopPhase}
+      isInterrupting={isInterrupting}
       canOperateThread={canOperateThread}
       insidePendingAction={insidePendingAction}
       preserveComposerFocusOnPointerDown={preserveComposerFocusOnPointerDown}
@@ -288,7 +293,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const withStopButton = (action: ReactNode) => (
     <>
       {action}
-      {stopPhase === "pending" || stopPhase === "timedOut"
+      {stopPhase === "pending" || stopPhase === "timedOut" || isInterrupting
         ? renderStopGenerationButton(false)
         : null}
     </>
@@ -354,7 +359,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   }
 
   if (
-    (canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") &&
+    (canInterrupt || stopPhase === "pending" || stopPhase === "timedOut" || isInterrupting) &&
     !hasSendableContent &&
     !isEditingQueuedMessage &&
     !isSendHeld

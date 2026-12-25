@@ -105,7 +105,7 @@ export function appendCommandOutputDelta(
 
 export function settleDispatchTurnItems(
   items: ReadonlyArray<OrchestrationV2TurnItem> | undefined,
-  status: "completed" | "failed" | "cancelled",
+  status: "completed" | "failed" | "cancelled" | "interrupted",
   settledAt: DateTime.Utc,
 ): ReadonlyArray<OrchestrationV2TurnItem> | undefined {
   if (!items?.length) return items;

@@ -1,8 +1,10 @@
 import * as NodeUtil from "node:util";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -19,6 +21,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import {
   type BotAddKnowledgeInput,
+  type BotCancelQueuedMessageInput,
   type BotChatMessage,
   type BotChatMessageStatus,
   type BotContextPack,
@@ -30,11 +33,15 @@ import {
   type BotDispatchRequest,
   BotError,
   BotId,
+  type BotInterruptSessionInput,
+  type BotInterruptSessionResult,
   type BotListResult,
   type BotMentionReference,
   type BotMemoryEntry,
   BotMemoryId,
   type BotMutationResult,
+  type BotPromoteQueuedMessageInput,
+  type BotQueuedMessage,
   type BotRecord,
   type BotRenameSessionInput,
   type BotSendMessageInput,
@@ -47,6 +54,7 @@ import {
   type BotBulkUpdateModelsResult,
   type BotSetPausedInput,
   type BotUndoMemoryInput,
+  type BotUpdateQueuedMessageInput,
   type BotUpsertMemoryInput,
   type BotClearEvolvedSoulInput,
   type BotEvolutionChange,
@@ -68,6 +76,7 @@ import {
 } from "../attachmentStore.ts";
 import { ServerConfig } from "../config.ts";
 import {
+  attachmentIsPendingUpload,
   claimPendingAttachments,
   releaseClaimedAttachments,
 } from "../orchestration-v2/AttachmentClaims.ts";
@@ -106,6 +115,24 @@ const DEFAULT_AVATAR_COLOR = "#0f766e";
 const MAX_DERIVED_TITLE_CHARS = 28;
 const LIVE_BROADCAST_INTERVAL_MS = 100;
 
+export interface BotTurnSteerInput {
+  readonly text: string;
+  readonly sender: string;
+  readonly attachments?: ReadonlyArray<ChatAttachment>;
+}
+
+export interface BotTurnRuntimeController {
+  readonly trySteer: (input: BotTurnSteerInput) => Effect.Effect<boolean>;
+  readonly interrupt: () => Effect.Effect<void>;
+}
+
+export interface BotTurnExecutionOutcome {
+  readonly status: "completed" | "interrupted" | "failed";
+  readonly text: string;
+}
+
+export type BotTurnExecutorResult = string | void | BotTurnExecutionOutcome;
+
 export interface BotTurnExecutionInput {
   readonly bot: BotRecord;
   readonly sessionId?: BotSessionId;
@@ -120,6 +147,7 @@ export interface BotTurnExecutionInput {
   readonly onActivity?: (activity: BotDispatchActivityUpdate) => Effect.Effect<void>;
   readonly onDispatchProgress?: (text: string) => Effect.Effect<void>;
   readonly onDispatchActivity?: (activity: BotDispatchActivityUpdate) => Effect.Effect<void>;
+  readonly onControllerReady?: (controller: BotTurnRuntimeController) => Effect.Effect<void>;
 }
 
 function formatAttachmentNamesSummary(
@@ -221,11 +249,13 @@ export function botSessionConversationHistory(
       message.text.startsWith("⏳ ")
     )
       continue;
+    if (message.status === "interrupted" && !message.text.trim()) continue;
+    const formatted = formatMessageTextWithAttachments(message.text, message.attachments);
     result.push({
       id: message.id,
       role: message.role,
       sender: message.role === "user" ? message.sender : bot.name,
-      text: formatMessageTextWithAttachments(message.text, message.attachments),
+      text: message.status === "interrupted" ? `${formatted}\n[回复已被用户中断]` : formatted,
     });
     if (message.role === "user") {
       for (const card of byMessage.get(message.id) ?? []) {
@@ -243,7 +273,7 @@ export function botSessionConversationHistory(
 
 export type BotTurnExecutor = (
   input: BotTurnExecutionInput,
-) => Effect.Effect<string | void, BotError>;
+) => Effect.Effect<BotTurnExecutorResult, BotError>;
 
 export interface BotReflectionRunner {
   readonly run: (input: BotTriggerReflectionInput) => Effect.Effect<BotReflectionResult, BotError>;
@@ -287,6 +317,18 @@ export interface BotServiceShape {
     manual: boolean,
   ) => Effect.Effect<BotReflectionResult, BotError>;
   readonly sendMessage: (input: BotSendMessageInput) => Effect.Effect<BotMutationResult, BotError>;
+  readonly interruptSession: (
+    input: BotInterruptSessionInput,
+  ) => Effect.Effect<BotInterruptSessionResult, BotError>;
+  readonly promoteQueuedMessage: (
+    input: BotPromoteQueuedMessageInput,
+  ) => Effect.Effect<BotMutationResult, BotError>;
+  readonly updateQueuedMessage: (
+    input: BotUpdateQueuedMessageInput,
+  ) => Effect.Effect<BotMutationResult, BotError>;
+  readonly cancelQueuedMessage: (
+    input: BotCancelQueuedMessageInput,
+  ) => Effect.Effect<BotMutationResult, BotError>;
   readonly createSession: (
     input: BotCreateSessionInput,
   ) => Effect.Effect<BotSessionMutationResult, BotError>;
@@ -371,16 +413,17 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
 
       const botSessionAttachmentThreadId = (sessionId: BotSessionId) => `bot-${sessionId}`;
 
-      const removeSessionAttachments = Effect.fn("BotService.removeSessionAttachments")(function* (
-        session: BotSession,
-      ) {
+      const collectSessionAttachmentPaths = (
+        sessionId: BotSessionId,
+        items: ReadonlyArray<{ readonly attachments?: ReadonlyArray<ChatAttachment> | undefined }>,
+      ) => {
         const expectedSegment = toSafeThreadAttachmentSegment(
-          botSessionAttachmentThreadId(session.id),
+          botSessionAttachmentThreadId(sessionId),
         );
-        if (!expectedSegment) return;
+        if (!expectedSegment) return new Set<string>();
         const paths = new Set<string>();
-        for (const message of session.messages) {
-          for (const attachment of message.attachments ?? []) {
+        for (const item of items) {
+          for (const attachment of item.attachments ?? []) {
             if (parseThreadSegmentFromAttachmentId(attachment.id) !== expectedSegment) continue;
             const resolved = resolveAttachmentPath({
               attachmentsDir: config.attachmentsDir,
@@ -389,8 +432,40 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
             if (resolved) paths.add(resolved);
           }
         }
+        return paths;
+      };
+
+      const removeSessionAttachments = Effect.fn("BotService.removeSessionAttachments")(function* (
+        session: BotSession,
+      ) {
+        const paths = collectSessionAttachmentPaths(session.id, [
+          ...session.messages,
+          ...(session.queuedMessages ?? []),
+        ]);
         if (paths.size === 0) return;
         yield* releaseClaimedAttachments([...paths]).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+        );
+      });
+
+      const releaseRemovedQueuedAttachments = Effect.fn(
+        "BotService.releaseRemovedQueuedAttachments",
+      )(function* (
+        session: BotSession,
+        removedAttachments: ReadonlyArray<ChatAttachment> | undefined,
+      ) {
+        if (!removedAttachments?.length) return;
+        const candidatePaths = collectSessionAttachmentPaths(session.id, [
+          { attachments: removedAttachments },
+        ]);
+        if (candidatePaths.size === 0) return;
+        const retainedPaths = collectSessionAttachmentPaths(session.id, [
+          ...session.messages,
+          ...(session.queuedMessages ?? []),
+        ]);
+        const unused = [...candidatePaths].filter((candidate) => !retainedPaths.has(candidate));
+        if (unused.length === 0) return;
+        yield* releaseClaimedAttachments(unused).pipe(
           Effect.provideService(FileSystem.FileSystem, fs),
         );
       });
@@ -511,9 +586,21 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                   ...(settledItems ? { turnItems: settledItems } : {}),
                 };
               });
-            if (cleaned.length !== session.messages.length || sessionChanged) {
+            const heldUnheldQueue = (session.queuedMessages ?? []).some(
+              (item) => item.held !== true,
+            );
+            if (cleaned.length !== session.messages.length || sessionChanged || heldUnheldQueue) {
               changed = true;
-              return { ...session, messages: cleaned };
+              const nextQueuedMessages = heldUnheldQueue
+                ? session.queuedMessages?.map((item) =>
+                    item.held === true ? item : { ...item, held: true },
+                  )
+                : session.queuedMessages;
+              return {
+                ...session,
+                messages: cleaned,
+                ...(nextQueuedMessages ? { queuedMessages: nextQueuedMessages } : {}),
+              };
             }
             return session;
           });
@@ -569,7 +656,6 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
       const stateRef = yield* SubscriptionRef.make<ReadonlyArray<StoredBotRecord>>(initialBots);
       const changesPubSub = yield* PubSub.sliding<void>(1);
       const stateLock = Semaphore.makeUnsafe(1);
-      const sessionLocks = new Map<string, Semaphore.Semaphore>();
       const liveReplies = new Map<
         string,
         {
@@ -578,6 +664,28 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           readonly message: BotChatMessage;
         }
       >();
+      interface QueuedTurnPayload {
+        readonly rawText: string;
+        readonly text: string;
+        readonly sender: string;
+        readonly attachments: ReadonlyArray<ChatAttachment>;
+        readonly mentions: ReadonlyArray<BotMentionReference>;
+        readonly userMessageId?: string;
+        readonly turnDone?: Deferred.Deferred<BotRecord, BotError>;
+      }
+      interface ActiveSessionRunHandle {
+        readonly botId: BotId;
+        readonly sessionId: BotSessionId;
+        readonly done: Deferred.Deferred<void>;
+        replyMessageId: string;
+        startedAt: IsoDateTime;
+        controller?: BotTurnRuntimeController | undefined;
+        turnFiber?: Fiber.Fiber<BotTurnExecutorResult, BotError> | undefined;
+        interruptRequested: boolean;
+        userStopRequested: boolean;
+        readonly pendingSteerRestarts: QueuedTurnPayload[];
+      }
+      const activeSessionRuns = new Map<string, ActiveSessionRunHandle>();
       let registeredExecutor: BotTurnExecutor | null = null;
       let reflectionRunner: BotReflectionRunner | undefined;
       const lastProjection = new Map<BotId, StoredBotRecord>();
@@ -620,15 +728,39 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         );
       });
 
-      const getSessionLock = (botId: BotId, sessionId: BotSessionId) => {
-        const key = `${botId}:${sessionId}`;
-        let lock = sessionLocks.get(key);
-        if (!lock) {
-          lock = Semaphore.makeUnsafe(1);
-          sessionLocks.set(key, lock);
+      const failPendingSteerRestarts = Effect.fn("BotService.failPendingSteerRestarts")(function* (
+        handle: ActiveSessionRunHandle,
+        message: string,
+      ) {
+        const items = handle.pendingSteerRestarts.splice(0);
+        for (const item of items) {
+          if (item.turnDone) {
+            yield* Deferred.fail(item.turnDone, new BotError({ message })).pipe(Effect.ignore);
+          }
         }
-        return lock;
-      };
+      });
+
+      const interruptHandleExecution = (handle: ActiveSessionRunHandle) =>
+        Effect.suspend(() => {
+          const controller = handle.controller;
+          if (controller) {
+            return controller.interrupt().pipe(Effect.ignore);
+          }
+          const turnFiber = handle.turnFiber;
+          if (turnFiber) {
+            return Fiber.interrupt(turnFiber).pipe(Effect.ignore);
+          }
+          return Effect.void;
+        });
+
+      const stopActiveRunHandle = Effect.fn("BotService.stopActiveRunHandle")(function* (
+        handle: ActiveSessionRunHandle,
+      ) {
+        handle.interruptRequested = true;
+        handle.userStopRequested = true;
+        yield* failPendingSteerRestarts(handle, "The conversation was stopped.");
+        yield* interruptHandleExecution(handle);
+      });
 
       const persistBot = Effect.fn("BotService.persistBot")(function* (bot: StoredBotRecord) {
         const dir = bot.workspaceDir;
@@ -904,12 +1036,25 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
       }, stateLock.withPermit);
 
       const remove: BotServiceShape["remove"] = Effect.fn("BotService.remove")(function* (input) {
-        return yield* stateLock.withPermit(
+        const handlesToStop: ActiveSessionRunHandle[] = [];
+        const deleted = yield* stateLock.withPermit(
           Effect.gen(function* () {
             const current = yield* SubscriptionRef.get(stateRef);
             const target = current.find((b) => b.id === input.id);
             if (!target) {
-              return { deleted: false };
+              return false;
+            }
+            for (const [key, handle] of activeSessionRuns.entries()) {
+              if (key.startsWith(`${input.id}:`)) {
+                handle.interruptRequested = true;
+                handle.userStopRequested = true;
+                yield* failPendingSteerRestarts(handle, `Bot deleted: ${input.id}`);
+                handlesToStop.push(handle);
+                activeSessionRuns.delete(key);
+              }
+            }
+            for (const [liveKey, entry] of liveReplies.entries()) {
+              if (entry.botId === input.id) liveReplies.delete(liveKey);
             }
             for (const session of getBotSessions(target)) {
               yield* removeSessionAttachments(session);
@@ -917,13 +1062,15 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
             yield* fs
               .remove(target.workspaceDir, { recursive: true })
               .pipe(Effect.mapError((cause) => new BotError({ message: String(cause) })));
-            for (const key of sessionLocks.keys()) {
-              if (key.startsWith(`${input.id}:`)) sessionLocks.delete(key);
-            }
             yield* updateAndBroadcast((prev) => prev.filter((item) => item.id !== input.id));
-            return { deleted: true };
+            return true;
           }),
         );
+        for (const handle of handlesToStop) {
+          yield* stopActiveRunHandle(handle);
+          yield* Deferred.await(handle.done).pipe(Effect.ignore);
+        }
+        return { deleted };
       });
 
       const getStoredBot: BotServiceShape["getStoredBot"] = Effect.fn("BotService.getStoredBot")(
@@ -1213,32 +1360,6 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
             Effect.fail(new BotError({ message: "The reflection runner is unavailable." })),
         );
 
-      const markReplyFinished = Effect.fn("BotService.markReplyFinished")(function* (
-        botId: BotId,
-        sessionId: BotSessionId,
-        messageId: string,
-      ) {
-        const bot = yield* getStoredBot(botId);
-        const sessions = getBotSessions(bot);
-        const session = sessions.find((entry) => entry.id === sessionId);
-        if (
-          !session?.messages.some(
-            (entry) =>
-              entry.id === messageId && entry.status !== "running" && !entry.text.startsWith("⏳ "),
-          )
-        )
-          return;
-        yield* saveGrowth(
-          withSyncedSessions(
-            bot,
-            sessions.map((entry) =>
-              entry.id === sessionId ? { ...entry, lastFinishedReplyId: messageId } : entry,
-            ),
-            bot.updatedAt,
-          ),
-        );
-      }, stateLock.withPermit);
-
       const createSession: BotServiceShape["createSession"] = Effect.fn("BotService.createSession")(
         function* (input) {
           const current = yield* SubscriptionRef.get(stateRef);
@@ -1296,42 +1417,68 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
 
       const deleteSession: BotServiceShape["deleteSession"] = Effect.fn("BotService.deleteSession")(
         function* (input) {
-          const current = yield* SubscriptionRef.get(stateRef);
-          const target = current.find((b) => b.id === input.botId);
-          if (!target) {
-            return yield* new BotError({ message: `Bot not found: ${input.botId}` });
-          }
-          const sessions = getBotSessions(target);
-          const deletedSession = sessions.find((session) => session.id === input.sessionId);
-          if (!deletedSession) {
-            return yield* new BotError({ message: `Bot session not found: ${input.sessionId}` });
-          }
-          const now = yield* nowIso();
-          const remaining = sessions.filter((session) => session.id !== input.sessionId);
-          sessionLocks.delete(`${input.botId}:${input.sessionId}`);
-          const nextSessions: BotSession[] =
-            remaining.length > 0
-              ? [...remaining]
-              : [
-                  {
-                    id: yield* newSessionId,
-                    title: DEFAULT_BOT_SESSION_TITLE,
-                    messages: [],
-                    createdAt: now,
-                    updatedAt: now,
-                  },
-                ];
-          const updated = withSyncedSessions(target, nextSessions, now);
-          yield* persistBot(updated).pipe(
-            Effect.mapError((cause) => new BotError({ message: String(cause) })),
+          let handleToStop: ActiveSessionRunHandle | undefined;
+          const result = yield* stateLock.withPermit(
+            Effect.gen(function* () {
+              const current = yield* SubscriptionRef.get(stateRef);
+              const target = current.find((b) => b.id === input.botId);
+              if (!target) {
+                return yield* new BotError({ message: `Bot not found: ${input.botId}` });
+              }
+              const sessions = getBotSessions(target);
+              const deletedSession = sessions.find((session) => session.id === input.sessionId);
+              if (!deletedSession) {
+                return yield* new BotError({
+                  message: `Bot session not found: ${input.sessionId}`,
+                });
+              }
+              const key = `${input.botId}:${input.sessionId}`;
+              handleToStop = activeSessionRuns.get(key);
+              if (handleToStop) {
+                handleToStop.interruptRequested = true;
+                handleToStop.userStopRequested = true;
+                yield* failPendingSteerRestarts(
+                  handleToStop,
+                  `Bot session deleted: ${input.sessionId}`,
+                );
+                activeSessionRuns.delete(key);
+              }
+              for (const [liveKey, entry] of liveReplies.entries()) {
+                if (entry.botId === input.botId && entry.sessionId === input.sessionId) {
+                  liveReplies.delete(liveKey);
+                }
+              }
+              const now = yield* nowIso();
+              const remaining = sessions.filter((session) => session.id !== input.sessionId);
+              const nextSessions: BotSession[] =
+                remaining.length > 0
+                  ? [...remaining]
+                  : [
+                      {
+                        id: yield* newSessionId,
+                        title: DEFAULT_BOT_SESSION_TITLE,
+                        messages: [],
+                        createdAt: now,
+                        updatedAt: now,
+                      },
+                    ];
+              const updated = withSyncedSessions(target, nextSessions, now);
+              yield* persistBot(updated).pipe(
+                Effect.mapError((cause) => new BotError({ message: String(cause) })),
+              );
+              yield* removeSessionAttachments(deletedSession);
+              yield* updateAndBroadcast((prev) =>
+                prev.map((item) => (item.id === updated.id ? updated : item)),
+              );
+              return { bot: updated };
+            }),
           );
-          yield* removeSessionAttachments(deletedSession);
-          yield* updateAndBroadcast((prev) =>
-            prev.map((item) => (item.id === updated.id ? updated : item)),
-          );
-          return { bot: updated };
+          if (handleToStop) {
+            yield* stopActiveRunHandle(handleToStop);
+            yield* Deferred.await(handleToStop.done).pipe(Effect.ignore);
+          }
+          return result;
         },
-        stateLock.withPermit,
       );
 
       const updateSessionState: BotServiceShape["updateSessionState"] = Effect.fn(
@@ -1368,10 +1515,15 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 ? input.compactedUpToMessageId
                 : session.compactedUpToMessageId;
 
+          const {
+            compactedSummary: _compactedSummary,
+            compactedUpToMessageId: _compactedUpToMessageId,
+            providerState: _providerState,
+            ...preservedSession
+          } = session;
+
           return {
-            id: session.id,
-            title: session.title,
-            messages: session.messages,
+            ...preservedSession,
             ...(nextCompactedSummary === undefined
               ? {}
               : { compactedSummary: nextCompactedSummary }),
@@ -1379,8 +1531,6 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               ? {}
               : { compactedUpToMessageId: nextCompactedUpToMessageId }),
             ...(nextProviderState === undefined ? {} : { providerState: nextProviderState }),
-            createdAt: session.createdAt,
-            updatedAt: session.updatedAt,
           };
         });
         const updated = withSyncedSessions(target, nextSessions, now);
@@ -1538,6 +1688,633 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         }),
       });
 
+      const buildDirectContextPack = (
+        bot: BotRecord,
+        session: BotSession,
+        userMessageId: string,
+        rawText: string,
+        attachments: ReadonlyArray<ChatAttachment>,
+      ): BotContextPack => {
+        const sessionHistory = botSessionConversationHistory(bot, session, collaboration.list());
+        const contextMessages = [
+          ...(session.compactedSummary?.trim()
+            ? [
+                {
+                  role: "system",
+                  text: `Earlier conversation summary:\n${session.compactedSummary.trim()}`,
+                },
+              ]
+            : []),
+          ...sessionHistory.map((entry) => ({
+            role: entry.role === "bot" ? "assistant" : entry.role,
+            text: entry.fromDispatch ? `[${entry.sender}]: ${entry.text}` : entry.text,
+          })),
+        ];
+        return makeBotContextPack({
+          source: { kind: "bot", botId: bot.id, sessionId: session.id, messageId: userMessageId },
+          title: `${bot.name} · ${session.title}`,
+          sourceTitle:
+            session.title === DEFAULT_BOT_SESSION_TITLE ||
+            session.title === LEGACY_BOT_SESSION_TITLE
+              ? deriveBotSessionTitle(rawText, attachments)
+              : session.title,
+          sourceName: bot.name,
+          messages: contextMessages,
+        });
+      };
+
+      const appendUserAndSessionUpdatesUnlocked = Effect.fn(
+        "BotService.appendUserAndSessionUpdatesUnlocked",
+      )(function* (input: {
+        readonly bot: StoredBotRecord;
+        readonly session: BotSession;
+        readonly now: IsoDateTime;
+        readonly userMessage?: {
+          readonly id: string;
+          readonly sender: string;
+          readonly text: string;
+          readonly attachments: ReadonlyArray<ChatAttachment>;
+        };
+        readonly queuedMessages?: ReadonlyArray<BotQueuedMessage>;
+      }) {
+        const { bot, session, now, userMessage, queuedMessages } = input;
+        let nextMessages = session.messages;
+        let nextTitle = session.title;
+        if (userMessage) {
+          const hadUserMessage = session.messages.some((m) => m.role === "user");
+          const shouldAutoTitle =
+            !hadUserMessage &&
+            (session.title === DEFAULT_BOT_SESSION_TITLE ||
+              session.title === LEGACY_BOT_SESSION_TITLE);
+          if (shouldAutoTitle) {
+            nextTitle = deriveBotSessionTitle(userMessage.text, userMessage.attachments);
+          }
+          nextMessages = [
+            ...session.messages,
+            {
+              id: userMessage.id,
+              role: "user",
+              sender: userMessage.sender,
+              text: userMessage.text,
+              ...(userMessage.attachments.length > 0
+                ? { attachments: userMessage.attachments }
+                : {}),
+              createdAt: now,
+            },
+          ];
+        }
+        const resolvedQueue = queuedMessages ?? session.queuedMessages;
+        const { queuedMessages: _prevQueued, ...restSession } = session;
+        const nextSession: BotSession = {
+          ...restSession,
+          title: nextTitle,
+          messages: nextMessages,
+          ...(resolvedQueue && resolvedQueue.length > 0 ? { queuedMessages: resolvedQueue } : {}),
+          updatedAt: now,
+        };
+        const updated = withSyncedSessions(
+          bot,
+          getBotSessions(bot).map((entry) => (entry.id === session.id ? nextSession : entry)),
+          now,
+        );
+        yield* persistBot(updated).pipe(
+          Effect.mapError((cause) => new BotError({ message: String(cause) })),
+        );
+        yield* updateAndBroadcast((prev) =>
+          prev.map((item) => (item.id === updated.id ? updated : item)),
+        );
+        return { bot: updated, session: nextSession };
+      });
+
+      const makeEffectiveRequestText = (
+        trimmedText: string,
+        attachments: ReadonlyArray<ChatAttachment>,
+      ) => trimmedText || `请查看并处理随附附件（${formatAttachmentNamesSummary(attachments)}）`;
+
+      const seedLiveReply = (
+        bot: BotRecord,
+        sessionId: BotSessionId,
+        replyMessageId: string,
+        startedAt: IsoDateTime,
+      ) => {
+        const liveKey = `${bot.id}:${sessionId}:${replyMessageId}`;
+        if (!liveReplies.has(liveKey)) {
+          liveReplies.set(liveKey, {
+            botId: bot.id,
+            sessionId,
+            message: {
+              id: replyMessageId,
+              role: "bot",
+              sender: bot.name,
+              text: "",
+              status: "running",
+              startedAt,
+              createdAt: startedAt,
+            },
+          });
+        }
+        return liveKey;
+      };
+
+      const createLiveReplyEntry = (
+        bot: BotRecord,
+        sessionId: BotSessionId,
+        replyMessageId: string,
+        startedAt: IsoDateTime,
+      ) => {
+        const liveKey = seedLiveReply(bot, sessionId, replyMessageId, startedAt);
+        const onProgress = Effect.fn("BotService.onDirectProgress")(function* (text: string) {
+          const currentLive = liveReplies.get(liveKey);
+          if (!currentLive || currentLive.message.text === text) return;
+          liveReplies.set(liveKey, {
+            ...currentLive,
+            message: { ...currentLive.message, text },
+          });
+          yield* publishLiveThrottled;
+        });
+        const onActivity = Effect.fn("BotService.onDirectActivity")(function* (
+          activity: BotDispatchActivityUpdate,
+        ) {
+          const currentLive = liveReplies.get(liveKey);
+          if (!currentLive) return;
+          const existingMsg = currentLive.message;
+          let nextMsg: BotChatMessage;
+          if (activity.kind === "provider") {
+            const { startupPhase: _prevPhase, ...withoutPhase } = existingMsg;
+            nextMsg = {
+              ...withoutPhase,
+              providerDriver: activity.driver,
+              ...(activity.startupPhase !== undefined
+                ? { startupPhase: activity.startupPhase }
+                : {}),
+            };
+          } else if (activity.kind === "turn_item") {
+            const { startupPhase: _prevPhase, ...withoutPhase } = existingMsg;
+            nextMsg = {
+              ...withoutPhase,
+              turnItems: upsertDispatchTurnItem(existingMsg.turnItems, activity.turnItem),
+            };
+          } else {
+            const nextItems = appendCommandOutputDelta(
+              existingMsg.turnItems,
+              activity.itemId,
+              activity.chunk,
+            );
+            if (nextItems === existingMsg.turnItems) return;
+            nextMsg = { ...existingMsg, ...(nextItems ? { turnItems: nextItems } : {}) };
+          }
+          liveReplies.set(liveKey, { ...currentLive, message: nextMsg });
+          yield* publishLiveThrottled;
+        });
+        return { liveKey, onProgress, onActivity };
+      };
+
+      const dispatchMentionsInSession = Effect.fn("BotService.dispatchMentionsInSession")(
+        function* (input: {
+          readonly bot: StoredBotRecord;
+          readonly session: BotSession;
+          readonly userMsgId: string;
+          readonly rawText: string;
+          readonly effectiveRequestText: string;
+          readonly sender: string;
+          readonly attachments: ReadonlyArray<ChatAttachment>;
+          readonly mentions: ReadonlyArray<BotMentionReference>;
+        }) {
+          const mentionedBots = yield* resolveMentions(input.mentions);
+          const context = buildDirectContextPack(
+            input.bot,
+            input.session,
+            input.userMsgId,
+            input.rawText,
+            input.attachments,
+          );
+          yield* collaboration.dispatch({
+            context,
+            request: input.effectiveRequestText,
+            botIds: mentionedBots,
+            origin: "mention",
+            ...(input.attachments.length > 0 ? { attachments: input.attachments } : {}),
+            sender: input.sender,
+            key: input.userMsgId,
+          });
+        },
+      );
+
+      const startSessionLoop = (handle: ActiveSessionRunHandle, initialTurn: QueuedTurnPayload) => {
+        const key = `${handle.botId}:${handle.sessionId}`;
+        const loop = Effect.gen(function* () {
+          let currentTurn: QueuedTurnPayload | null = initialTurn;
+          while (currentTurn !== null) {
+            const replyMessageId = handle.replyMessageId;
+            const startedAt = handle.startedAt;
+            const { liveKey, onProgress, onActivity } = createLiveReplyEntry(
+              (yield* SubscriptionRef.get(stateRef)).find((b) => b.id === handle.botId)!,
+              handle.sessionId,
+              replyMessageId,
+              startedAt,
+            );
+            yield* publishNow;
+
+            const snapshotList = yield* SubscriptionRef.get(stateRef);
+            const snapshotBot = snapshotList.find((b) => b.id === handle.botId);
+            const snapshotSession = snapshotBot
+              ? getBotSessions(snapshotBot).find((s) => s.id === handle.sessionId)
+              : undefined;
+            if (!snapshotBot || !snapshotSession || !registeredExecutor) {
+              liveReplies.delete(liveKey);
+              if (currentTurn.turnDone) {
+                yield* Deferred.fail(
+                  currentTurn.turnDone,
+                  new BotError({ message: "The Bot runner is unavailable." }),
+                ).pipe(Effect.ignore);
+              }
+              break;
+            }
+
+            const userMsgId = currentTurn.userMessageId ?? `msg_${yield* random.uuidV4()}`;
+            const context = buildDirectContextPack(
+              snapshotBot,
+              snapshotSession,
+              userMsgId,
+              currentTurn.rawText,
+              currentTurn.attachments,
+            );
+
+            const turnFiber = yield* registeredExecutor({
+              bot: snapshotBot,
+              sessionId: handle.sessionId,
+              session: snapshotSession,
+              userText: currentTurn.text,
+              sender: currentTurn.sender,
+              replyMessageId,
+              ...(currentTurn.attachments.length > 0
+                ? { attachments: currentTurn.attachments }
+                : {}),
+              context,
+              onProgress,
+              onActivity,
+              onControllerReady: (ctrl) =>
+                Effect.suspend(() => {
+                  handle.controller = ctrl;
+                  return handle.interruptRequested
+                    ? ctrl.interrupt().pipe(Effect.ignore)
+                    : Effect.void;
+                }),
+            }).pipe(Effect.forkChild);
+            handle.turnFiber = turnFiber;
+            if (handle.interruptRequested && handle.controller === undefined) {
+              // Give the forked executor one yield to register its controller before interrupting.
+              yield* Effect.yieldNow;
+              yield* interruptHandleExecution(handle);
+            }
+            const execExit = yield* Fiber.await(turnFiber);
+            handle.turnFiber = undefined;
+
+            const settledAt = yield* DateTime.now;
+            const completedAt = DateTime.formatIso(settledAt) as IsoDateTime;
+
+            let finalStatus: BotChatMessageStatus;
+            let returnedText = "";
+            if (execExit._tag === "Failure") {
+              if (handle.interruptRequested || Cause.hasInterruptsOnly(execExit.cause)) {
+                finalStatus = "interrupted";
+              } else {
+                finalStatus = "failed";
+              }
+            } else {
+              const returned = execExit.value;
+              if (typeof returned === "object" && returned !== null && "status" in returned) {
+                finalStatus = handle.interruptRequested ? "interrupted" : returned.status;
+                returnedText = returned.text;
+              } else {
+                returnedText = typeof returned === "string" ? returned : "";
+                finalStatus = handle.interruptRequested
+                  ? "interrupted"
+                  : returnedText.startsWith("⚠️ ")
+                    ? "failed"
+                    : "completed";
+              }
+            }
+
+            let nextLoopTurn: QueuedTurnPayload | null = null;
+            let settledBotForTurn: StoredBotRecord | undefined;
+
+            yield* stateLock.withPermit(
+              Effect.gen(function* () {
+                const liveSnapshot = liveReplies.get(liveKey)?.message;
+                liveReplies.delete(liveKey);
+
+                const currentList = yield* SubscriptionRef.get(stateRef);
+                const latestBot = currentList.find((b) => b.id === handle.botId);
+                const latestSession = latestBot
+                  ? getBotSessions(latestBot).find((s) => s.id === handle.sessionId)
+                  : undefined;
+                if (!latestBot || !latestSession) {
+                  activeSessionRuns.delete(key);
+                  return;
+                }
+
+                const recordedByExecutor = latestSession.messages.find(
+                  (m) => m.id === replyMessageId,
+                );
+                const resolvedText =
+                  finalStatus === "interrupted"
+                    ? returnedText || liveSnapshot?.text || recordedByExecutor?.text || ""
+                    : returnedText.trim().length > 0
+                      ? returnedText
+                      : liveSnapshot?.text.trim().length
+                        ? liveSnapshot.text
+                        : (recordedByExecutor?.text ?? "");
+
+                if (finalStatus !== "interrupted" && resolvedText.startsWith("⚠️ ")) {
+                  finalStatus = "failed";
+                }
+
+                const settledItems = settleDispatchTurnItems(
+                  liveSnapshot?.turnItems,
+                  finalStatus === "interrupted"
+                    ? "interrupted"
+                    : finalStatus === "failed"
+                      ? "failed"
+                      : "completed",
+                  settledAt,
+                );
+
+                let nextMessages = latestSession.messages;
+                if (
+                  finalStatus === "interrupted" ||
+                  resolvedText.trim().length > 0 ||
+                  (settledItems && settledItems.length > 0)
+                ) {
+                  const existingIdx = nextMessages.findIndex((m) => m.id === replyMessageId);
+                  const existingMsg = existingIdx >= 0 ? nextMessages[existingIdx] : undefined;
+                  const settledEntry: BotChatMessage = {
+                    id: replyMessageId,
+                    role: "bot",
+                    sender: latestBot.name,
+                    text: resolvedText,
+                    status: finalStatus,
+                    ...((liveSnapshot?.providerDriver ?? existingMsg?.providerDriver)
+                      ? {
+                          providerDriver:
+                            liveSnapshot?.providerDriver ?? existingMsg?.providerDriver,
+                        }
+                      : {}),
+                    startedAt: liveSnapshot?.startedAt ?? existingMsg?.startedAt ?? startedAt,
+                    completedAt,
+                    ...(settledItems && settledItems.length > 0 ? { turnItems: settledItems } : {}),
+                    createdAt: existingMsg?.createdAt ?? startedAt,
+                  };
+                  nextMessages =
+                    existingIdx >= 0
+                      ? nextMessages.map((m, idx) => (idx === existingIdx ? settledEntry : m))
+                      : [...nextMessages, settledEntry];
+                }
+
+                let nextQueuedMessages = latestSession.queuedMessages;
+                let workingSession: BotSession = {
+                  ...latestSession,
+                  messages: nextMessages,
+                  ...(finalStatus === "completed" ? { lastFinishedReplyId: replyMessageId } : {}),
+                  updatedAt: completedAt,
+                };
+                let workingBot = latestBot;
+
+                const steerRestart = !handle.userStopRequested
+                  ? (handle.pendingSteerRestarts.shift() ?? null)
+                  : null;
+                if (steerRestart !== null) {
+                  handle.controller = undefined;
+                  handle.interruptRequested = false;
+                  handle.userStopRequested = false;
+                  const steerUserMsgId =
+                    steerRestart.userMessageId ?? `msg_${yield* random.uuidV4()}`;
+                  const steerReplyId = `msg_${yield* random.uuidV4()}`;
+                  const steerStartedAt = yield* nowIso();
+                  handle.replyMessageId = steerReplyId;
+                  handle.startedAt = steerStartedAt;
+                  nextLoopTurn = { ...steerRestart, userMessageId: steerUserMsgId };
+                  const res = yield* appendUserAndSessionUpdatesUnlocked({
+                    bot: workingBot,
+                    session: workingSession,
+                    now: steerStartedAt,
+                    userMessage: {
+                      id: steerUserMsgId,
+                      sender: steerRestart.sender,
+                      text: steerRestart.rawText,
+                      attachments: steerRestart.attachments,
+                    },
+                  });
+                  seedLiveReply(res.bot, handle.sessionId, steerReplyId, steerStartedAt);
+                  yield* publishNow;
+                  settledBotForTurn = res.bot;
+                  return;
+                }
+
+                if (
+                  handle.userStopRequested ||
+                  handle.interruptRequested ||
+                  finalStatus === "failed"
+                ) {
+                  const rescuedDeferreds: Array<Deferred.Deferred<BotRecord, BotError>> = [];
+                  if (handle.pendingSteerRestarts.length > 0) {
+                    const rescued: BotQueuedMessage[] = [];
+                    for (const item of handle.pendingSteerRestarts.splice(0)) {
+                      if (item.turnDone) rescuedDeferreds.push(item.turnDone);
+                      rescued.push({
+                        id: `qmsg_${yield* random.uuidV4()}`,
+                        text: item.rawText,
+                        ...(item.attachments.length > 0 ? { attachments: item.attachments } : {}),
+                        sender: item.sender,
+                        ...(item.mentions.length > 0 ? { mentions: item.mentions } : {}),
+                        held: true,
+                        createdAt: completedAt,
+                      });
+                    }
+                    nextQueuedMessages = [
+                      ...rescued,
+                      ...(nextQueuedMessages ?? []).map((q) => ({ ...q, held: true as const })),
+                    ];
+                  } else if (nextQueuedMessages?.length) {
+                    nextQueuedMessages = nextQueuedMessages.map((q) =>
+                      q.held === true ? q : { ...q, held: true },
+                    );
+                  }
+                  const { queuedMessages: _q, ...restSession } = workingSession;
+                  workingSession = {
+                    ...restSession,
+                    ...(nextQueuedMessages?.length ? { queuedMessages: nextQueuedMessages } : {}),
+                  };
+                  const updated = withSyncedSessions(
+                    workingBot,
+                    getBotSessions(workingBot).map((s) =>
+                      s.id === workingSession.id ? workingSession : s,
+                    ),
+                    completedAt,
+                  );
+                  yield* persistBot(updated).pipe(
+                    Effect.mapError((cause) => new BotError({ message: String(cause) })),
+                  );
+                  yield* updateAndBroadcast((prev) =>
+                    prev.map((item) => (item.id === updated.id ? updated : item)),
+                  );
+                  for (const deferred of rescuedDeferreds) {
+                    yield* Deferred.succeed(deferred, updated).pipe(Effect.ignore);
+                  }
+                  settledBotForTurn = updated;
+                  activeSessionRuns.delete(key);
+                  return;
+                }
+
+                // Completed normally: look for the next non-held queued message.
+                let nextCandidateIdx = (nextQueuedMessages ?? []).findIndex(
+                  (item) => item.held !== true,
+                );
+                if (
+                  nextCandidateIdx >= 0 &&
+                  (workingBot.paused || workingSession.archivedAt !== undefined)
+                ) {
+                  nextQueuedMessages = (nextQueuedMessages ?? []).map((item) =>
+                    item.held === true ? item : { ...item, held: true },
+                  );
+                  nextCandidateIdx = -1;
+                }
+
+                while (nextCandidateIdx >= 0 && nextQueuedMessages) {
+                  const candidate = nextQueuedMessages[nextCandidateIdx]!;
+                  const remainingQueue = nextQueuedMessages.filter(
+                    (_, idx) => idx !== nextCandidateIdx,
+                  );
+                  const candidateUserMsgId = `msg_${yield* random.uuidV4()}`;
+                  const candidateNow = yield* nowIso();
+                  const candidateAttachments = candidate.attachments ?? [];
+                  const candidateEffectiveText = makeEffectiveRequestText(
+                    candidate.text.trim(),
+                    candidateAttachments,
+                  );
+                  const res = yield* appendUserAndSessionUpdatesUnlocked({
+                    bot: workingBot,
+                    session: workingSession,
+                    now: candidateNow,
+                    userMessage: {
+                      id: candidateUserMsgId,
+                      sender: candidate.sender,
+                      text: candidate.text.trim(),
+                      attachments: candidateAttachments,
+                    },
+                    queuedMessages: remainingQueue,
+                  });
+                  workingBot = res.bot;
+                  workingSession = res.session;
+                  nextQueuedMessages = workingSession.queuedMessages;
+
+                  if (candidate.mentions && candidate.mentions.length > 0) {
+                    yield* dispatchMentionsInSession({
+                      bot: workingBot,
+                      session: workingSession,
+                      userMsgId: candidateUserMsgId,
+                      rawText: candidate.text.trim(),
+                      effectiveRequestText: candidateEffectiveText,
+                      sender: candidate.sender,
+                      attachments: candidateAttachments,
+                      mentions: candidate.mentions,
+                    }).pipe(
+                      Effect.catch((err) =>
+                        Effect.logWarning("Failed to dispatch queued Bot mention", {
+                          botId: workingBot.id,
+                          sessionId: workingSession.id,
+                          err,
+                        }),
+                      ),
+                      Effect.forkIn(scope),
+                    );
+                    nextCandidateIdx = (nextQueuedMessages ?? []).findIndex(
+                      (item) => item.held !== true,
+                    );
+                    continue;
+                  }
+
+                  handle.controller = undefined;
+                  handle.interruptRequested = false;
+                  handle.replyMessageId = `msg_${yield* random.uuidV4()}`;
+                  handle.startedAt = candidateNow;
+                  nextLoopTurn = {
+                    rawText: candidate.text.trim(),
+                    text: candidateEffectiveText,
+                    sender: candidate.sender,
+                    attachments: candidateAttachments,
+                    mentions: [],
+                    userMessageId: candidateUserMsgId,
+                  };
+                  settledBotForTurn = workingBot;
+                  return;
+                }
+
+                // Queue is empty (or only held items remain).
+                const { queuedMessages: _q, ...restSession } = workingSession;
+                workingSession = {
+                  ...restSession,
+                  ...(nextQueuedMessages?.length ? { queuedMessages: nextQueuedMessages } : {}),
+                };
+                const updated = withSyncedSessions(
+                  workingBot,
+                  getBotSessions(workingBot).map((s) =>
+                    s.id === workingSession.id ? workingSession : s,
+                  ),
+                  completedAt,
+                );
+                yield* persistBot(updated).pipe(
+                  Effect.mapError((cause) => new BotError({ message: String(cause) })),
+                );
+                yield* updateAndBroadcast((prev) =>
+                  prev.map((item) => (item.id === updated.id ? updated : item)),
+                );
+                settledBotForTurn = updated;
+                activeSessionRuns.delete(key);
+              }),
+            );
+
+            if (finalStatus === "completed" && reflectionRunner) {
+              yield* reflectionRunner.notify({ botId: handle.botId, sessionId: handle.sessionId });
+            }
+
+            if (currentTurn.turnDone) {
+              if (execExit._tag === "Failure" && !handle.interruptRequested) {
+                yield* Deferred.failCause(currentTurn.turnDone, execExit.cause).pipe(Effect.ignore);
+              } else if (settledBotForTurn) {
+                yield* Deferred.succeed(currentTurn.turnDone, settledBotForTurn).pipe(
+                  Effect.ignore,
+                );
+              } else {
+                const latest = (yield* SubscriptionRef.get(stateRef)).find(
+                  (b) => b.id === handle.botId,
+                );
+                if (latest) {
+                  yield* Deferred.succeed(currentTurn.turnDone, latest).pipe(Effect.ignore);
+                } else {
+                  yield* Deferred.fail(
+                    currentTurn.turnDone,
+                    new BotError({ message: `Bot not found: ${handle.botId}` }),
+                  ).pipe(Effect.ignore);
+                }
+              }
+            }
+
+            currentTurn = nextLoopTurn;
+          }
+        }).pipe(
+          Effect.ensuring(
+            Effect.gen(function* () {
+              if (activeSessionRuns.get(key) === handle) {
+                activeSessionRuns.delete(key);
+              }
+              yield* Deferred.succeed(handle.done, undefined).pipe(Effect.ignore);
+            }),
+          ),
+        );
+        return Effect.forkIn(loop, scope, { startImmediately: false });
+      };
+
       const sendMessage: BotServiceShape["sendMessage"] = Effect.fn("BotService.sendMessage")(
         function* (input) {
           const initial = yield* SubscriptionRef.get(stateRef);
@@ -1555,9 +2332,57 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
             });
           }
           const sessionId = targetSession.id;
-          const sessionLock = getSessionLock(initialTarget.id, sessionId);
+          const sessionKey = `${initialTarget.id}:${sessionId}`;
+          const trimmedText = input.text.trim();
+          const incomingAttachments = input.attachments ?? [];
+          if (!trimmedText && incomingAttachments.length === 0) {
+            return yield* new BotError({
+              message: "Message text or attachments are required.",
+            });
+          }
+          const sender = input.sender ?? BOT_OWNER_SENDER;
+          const rawMentions = input.mentions ?? [];
+          const mentionedBots = rawMentions.length > 0 ? yield* resolveMentions(rawMentions) : [];
+          const claimed = yield* claimPendingAttachments({
+            threadId: botSessionAttachmentThreadId(sessionId),
+            attachments: incomingAttachments,
+          }).pipe(
+            Effect.provideService(ServerConfig, config),
+            Effect.provideService(FileSystem.FileSystem, fs),
+            (effect) =>
+              Option.isSome(documentTextOption)
+                ? Effect.provideService(effect, DocumentText.DocumentText, documentTextOption.value)
+                : effect,
+            Effect.mapError((cause) => new BotError({ message: cause.message })),
+          );
+          const attachments = claimed.attachments;
+          const effectiveRequestText = makeEffectiveRequestText(trimmedText, attachments);
 
-          return yield* sessionLock.withPermit(
+          // If a turn is currently running and caller requested steer (without @mentions), attempt native steer first outside stateLock.
+          const initialRunning = activeSessionRuns.get(sessionKey);
+          const effectiveMode = mentionedBots.length > 0 ? "queue" : (input.dispatchMode ?? "auto");
+
+          let nativeSteerAttemptedAndSucceeded = false;
+          if (
+            initialRunning &&
+            !initialRunning.userStopRequested &&
+            effectiveMode === "steer" &&
+            initialRunning.controller
+          ) {
+            nativeSteerAttemptedAndSucceeded = yield* initialRunning.controller
+              .trySteer({
+                text: effectiveRequestText,
+                sender,
+                attachments,
+              })
+              .pipe(Effect.orElseSucceed(() => false));
+          }
+
+          let interruptHandleToTrigger: ActiveSessionRunHandle | undefined;
+          let waitForTurnDone: Deferred.Deferred<BotRecord, BotError> | undefined;
+          let immediateResultBot: StoredBotRecord | undefined;
+
+          yield* stateLock.withPermit(
             Effect.gen(function* () {
               const current = yield* SubscriptionRef.get(stateRef);
               const target = current.find((b) => b.id === input.botId);
@@ -1575,43 +2400,83 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                   message: "Restore this conversation before sending a message.",
                 });
               }
-              const trimmedText = input.text.trim();
-              const incomingAttachments = input.attachments ?? [];
-              if (!trimmedText && incomingAttachments.length === 0) {
-                return yield* new BotError({
-                  message: "Message text or attachments are required.",
+
+              const now = yield* nowIso();
+              const runningHandle = activeSessionRuns.get(sessionKey);
+
+              if (runningHandle) {
+                if (
+                  effectiveMode === "steer" &&
+                  mentionedBots.length === 0 &&
+                  !runningHandle.userStopRequested
+                ) {
+                  if (nativeSteerAttemptedAndSucceeded && runningHandle === initialRunning) {
+                    const userMsgId = `msg_${yield* random.uuidV4()}`;
+                    const res = yield* appendUserAndSessionUpdatesUnlocked({
+                      bot: target,
+                      session: activeSession,
+                      now,
+                      userMessage: {
+                        id: userMsgId,
+                        sender,
+                        text: trimmedText,
+                        attachments,
+                      },
+                    });
+                    immediateResultBot = res.bot;
+                    return;
+                  }
+                  const turnDone =
+                    input.waitForCompletion !== false
+                      ? yield* Deferred.make<BotRecord, BotError>()
+                      : undefined;
+                  runningHandle.pendingSteerRestarts.push({
+                    rawText: trimmedText,
+                    text: effectiveRequestText,
+                    sender,
+                    attachments,
+                    mentions: [],
+                    ...(turnDone ? { turnDone } : {}),
+                  });
+                  runningHandle.interruptRequested = true;
+                  interruptHandleToTrigger = runningHandle;
+                  waitForTurnDone = turnDone;
+                  immediateResultBot = target;
+                  return;
+                }
+
+                // Queue behind active turn (explicit queue, @mentions while running, auto while running, or held while stopping).
+                const queuedItem: BotQueuedMessage = {
+                  id: `qmsg_${yield* random.uuidV4()}`,
+                  text: trimmedText,
+                  ...(attachments.length > 0 ? { attachments } : {}),
+                  sender,
+                  ...(rawMentions.length > 0 ? { mentions: rawMentions } : {}),
+                  ...(runningHandle.userStopRequested ? { held: true } : {}),
+                  createdAt: now,
+                };
+                const res = yield* appendUserAndSessionUpdatesUnlocked({
+                  bot: target,
+                  session: activeSession,
+                  now,
+                  queuedMessages: [...(activeSession.queuedMessages ?? []), queuedItem],
                 });
+                immediateResultBot = res.bot;
+                return;
               }
-              const sender = input.sender ?? BOT_OWNER_SENDER;
-              const mentionedBots = input.mentions?.length
-                ? yield* resolveMentions(input.mentions)
-                : [];
-              const claimed = yield* claimPendingAttachments({
-                threadId: botSessionAttachmentThreadId(sessionId),
-                attachments: incomingAttachments,
-              }).pipe(
-                Effect.provideService(ServerConfig, config),
-                Effect.provideService(FileSystem.FileSystem, fs),
-                (effect) =>
-                  Option.isSome(documentTextOption)
-                    ? Effect.provideService(
-                        effect,
-                        DocumentText.DocumentText,
-                        documentTextOption.value,
-                      )
-                    : effect,
-                Effect.mapError((cause) => new BotError({ message: cause.message })),
-              );
-              const attachments = claimed.attachments;
+
+              // Normal idle send. Held queued messages stay paused until the user acts on them.
               const userMsgId = `msg_${yield* random.uuidV4()}`;
-              yield* recordMessage({
-                botId: target.id,
-                sessionId,
-                messageId: userMsgId,
-                role: "user",
-                sender,
-                text: trimmedText,
-                ...(attachments.length > 0 ? { attachments } : {}),
+              const appended = yield* appendUserAndSessionUpdatesUnlocked({
+                bot: target,
+                session: activeSession,
+                now,
+                userMessage: {
+                  id: userMsgId,
+                  sender,
+                  text: trimmedText,
+                  attachments,
+                },
               }).pipe(
                 Effect.onError(() =>
                   releaseClaimedAttachments(claimed.claimedPaths).pipe(
@@ -1620,64 +2485,65 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 ),
               );
 
-              const sessionHistory = botSessionConversationHistory(
-                target,
-                activeSession,
-                collaboration.list(),
-              );
-              const contextMessages = [
-                ...(activeSession.compactedSummary?.trim()
-                  ? [
-                      {
-                        role: "system",
-                        text: `Earlier conversation summary:\n${activeSession.compactedSummary.trim()}`,
-                      },
-                    ]
-                  : []),
-                ...sessionHistory.map((entry) => ({
-                  role: entry.role === "bot" ? "assistant" : entry.role,
-                  text: entry.fromDispatch ? `[${entry.sender}]: ${entry.text}` : entry.text,
-                })),
-              ];
-              const context = makeBotContextPack({
-                source: { kind: "bot", botId: target.id, sessionId, messageId: userMsgId },
-                title: `${target.name} · ${activeSession.title}`,
-                sourceTitle:
-                  activeSession.title === DEFAULT_BOT_SESSION_TITLE ||
-                  activeSession.title === LEGACY_BOT_SESSION_TITLE
-                    ? deriveBotSessionTitle(trimmedText, attachments)
-                    : activeSession.title,
-                sourceName: target.name,
-                messages: contextMessages,
-              });
-              const effectiveRequestText =
-                trimmedText ||
-                `请查看并处理随附附件（${formatAttachmentNamesSummary(attachments)}）`;
-
               if (mentionedBots.length > 0) {
-                yield* collaboration.dispatch({
-                  context,
-                  request: effectiveRequestText,
-                  botIds: mentionedBots,
-                  origin: "mention",
-                  ...(attachments.length > 0 ? { attachments } : {}),
+                const dispatchEffect = dispatchMentionsInSession({
+                  bot: appended.bot,
+                  session: appended.session,
+                  userMsgId,
+                  rawText: trimmedText,
+                  effectiveRequestText,
                   sender,
-                  key: userMsgId,
+                  attachments,
+                  mentions: rawMentions,
                 });
-                const finalList = yield* SubscriptionRef.get(stateRef);
-                const finalBot = finalList.find((b) => b.id === target.id) ?? target;
-                return { bot: finalBot };
+                if (input.waitForCompletion === false) {
+                  yield* dispatchEffect.pipe(Effect.forkIn(scope));
+                  immediateResultBot = appended.bot;
+                  return;
+                }
+                // Wait outside? We can fork and await a Deferred outside stateLock so stateLock is never held during dispatch.
+                const dispatchDone = yield* Deferred.make<BotRecord, BotError>();
+                yield* dispatchEffect.pipe(
+                  Effect.flatMap(() => SubscriptionRef.get(stateRef)),
+                  Effect.map((list) => list.find((b) => b.id === target.id) ?? appended.bot),
+                  Effect.exit,
+                  Effect.flatMap((exit) => Deferred.done(dispatchDone, exit)),
+                  Effect.forkIn(scope),
+                );
+                waitForTurnDone = dispatchDone;
+                immediateResultBot = appended.bot;
+                return;
               }
 
               if (target.paused) {
-                const updated = yield* recordMessage({
-                  botId: target.id,
-                  sessionId,
+                const pausedMsgId = `msg_${yield* random.uuidV4()}`;
+                const pausedEntry: BotChatMessage = {
+                  id: pausedMsgId,
                   role: "bot",
                   sender: target.name,
                   text: "当前 Bot 处于暂停状态，请先恢复后再执行任务。",
-                });
-                return { bot: updated };
+                  createdAt: now,
+                };
+                const pausedSession: BotSession = {
+                  ...appended.session,
+                  messages: [...appended.session.messages, pausedEntry],
+                  updatedAt: now,
+                };
+                const pausedBot = withSyncedSessions(
+                  appended.bot,
+                  getBotSessions(appended.bot).map((s) =>
+                    s.id === pausedSession.id ? pausedSession : s,
+                  ),
+                  now,
+                );
+                yield* persistBot(pausedBot).pipe(
+                  Effect.mapError((cause) => new BotError({ message: String(cause) })),
+                );
+                yield* updateAndBroadcast((prev) =>
+                  prev.map((item) => (item.id === pausedBot.id ? pausedBot : item)),
+                );
+                immediateResultBot = pausedBot;
+                return;
               }
 
               const replyMessageId = `msg_${yield* random.uuidV4()}`;
@@ -1686,159 +2552,533 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                   target.knowledgeFiles.length > 0
                     ? `已关联知识文档（${target.knowledgeFiles.join("、")}）`
                     : "当前未上传知识文档";
-                const updated = yield* recordMessage({
-                  botId: target.id,
-                  sessionId,
-                  messageId: replyMessageId,
-                  role: "bot",
-                  sender: target.name,
-                  text: `已收到指令：「${effectiveRequestText}」。\n• ${knowledgeHint}`,
-                });
-                return { bot: updated };
-              }
-
-              const startedAt = yield* nowIso();
-              const liveKey = `${target.id}:${sessionId}:${replyMessageId}`;
-              liveReplies.set(liveKey, {
-                botId: target.id,
-                sessionId,
-                message: {
+                const staticEntry: BotChatMessage = {
                   id: replyMessageId,
                   role: "bot",
                   sender: target.name,
-                  text: "",
-                  status: "running",
-                  startedAt,
-                  createdAt: startedAt,
-                },
-              });
-              yield* publishNow;
+                  text: `已收到指令：「${effectiveRequestText}」。\n• ${knowledgeHint}`,
+                  createdAt: now,
+                };
+                const staticSession: BotSession = {
+                  ...appended.session,
+                  messages: [...appended.session.messages, staticEntry],
+                  updatedAt: now,
+                };
+                const staticBot = withSyncedSessions(
+                  appended.bot,
+                  getBotSessions(appended.bot).map((s) =>
+                    s.id === staticSession.id ? staticSession : s,
+                  ),
+                  now,
+                );
+                yield* persistBot(staticBot).pipe(
+                  Effect.mapError((cause) => new BotError({ message: String(cause) })),
+                );
+                yield* updateAndBroadcast((prev) =>
+                  prev.map((item) => (item.id === staticBot.id ? staticBot : item)),
+                );
+                immediateResultBot = staticBot;
+                return;
+              }
 
-              const onProgress = Effect.fn("BotService.onDirectProgress")(function* (text: string) {
-                const currentLive = liveReplies.get(liveKey);
-                if (!currentLive || currentLive.message.text === text) return;
-                liveReplies.set(liveKey, {
-                  ...currentLive,
-                  message: { ...currentLive.message, text },
-                });
-                yield* publishLiveThrottled;
-              });
-
-              const onActivity = Effect.fn("BotService.onDirectActivity")(function* (
-                activity: BotDispatchActivityUpdate,
-              ) {
-                const currentLive = liveReplies.get(liveKey);
-                if (!currentLive) return;
-                const existingMsg = currentLive.message;
-                let nextMsg: BotChatMessage;
-                if (activity.kind === "provider") {
-                  const { startupPhase: _prevPhase, ...withoutPhase } = existingMsg;
-                  nextMsg = {
-                    ...withoutPhase,
-                    providerDriver: activity.driver,
-                    ...(activity.startupPhase !== undefined
-                      ? { startupPhase: activity.startupPhase }
-                      : {}),
-                  };
-                } else if (activity.kind === "turn_item") {
-                  const { startupPhase: _prevPhase, ...withoutPhase } = existingMsg;
-                  nextMsg = {
-                    ...withoutPhase,
-                    turnItems: upsertDispatchTurnItem(existingMsg.turnItems, activity.turnItem),
-                  };
-                } else {
-                  const nextItems = appendCommandOutputDelta(
-                    existingMsg.turnItems,
-                    activity.itemId,
-                    activity.chunk,
-                  );
-                  if (nextItems === existingMsg.turnItems) return;
-                  nextMsg = { ...existingMsg, ...(nextItems ? { turnItems: nextItems } : {}) };
-                }
-                liveReplies.set(liveKey, { ...currentLive, message: nextMsg });
-                yield* publishLiveThrottled;
-              });
-
-              const refreshedList = yield* SubscriptionRef.get(stateRef);
-              const refreshedTarget = refreshedList.find((b) => b.id === target.id) ?? target;
-              const refreshedSession = getBotSessions(refreshedTarget).find(
-                (session) => session.id === sessionId,
-              );
-              const execExit = yield* registeredExecutor({
-                bot: refreshedTarget,
+              const turnDone =
+                input.waitForCompletion !== false
+                  ? yield* Deferred.make<BotRecord, BotError>()
+                  : undefined;
+              const handle: ActiveSessionRunHandle = {
+                botId: target.id,
                 sessionId,
-                ...(refreshedSession ? { session: refreshedSession } : {}),
-                userText: effectiveRequestText,
-                sender,
+                done: yield* Deferred.make<void>(),
                 replyMessageId,
-                ...(attachments.length > 0 ? { attachments } : {}),
-                context,
-                onProgress,
-                onActivity,
-              }).pipe(Effect.exit);
-
-              const liveSnapshot = liveReplies.get(liveKey)?.message;
-              liveReplies.delete(liveKey);
-
-              if (execExit._tag === "Failure") {
-                yield* publishNow;
-                return yield* Effect.failCause(execExit.cause);
-              }
-
-              const returned = execExit.value;
-              const latestAfterExec = (yield* SubscriptionRef.get(stateRef)).find(
-                (b) => b.id === target.id,
-              );
-              const recordedByExecutor = latestAfterExec
-                ? getBotSessions(latestAfterExec)
-                    .find((session) => session.id === sessionId)
-                    ?.messages.find((m) => m.id === replyMessageId)
-                : undefined;
-              const finalText =
-                typeof returned === "string" && returned.trim().length > 0
-                  ? returned
-                  : liveSnapshot?.text.trim().length
-                    ? liveSnapshot.text
-                    : (recordedByExecutor?.text ?? "");
-              const settledAt = yield* DateTime.now;
-              const completedAt = DateTime.formatIso(settledAt) as IsoDateTime;
-              const failedReply = finalText.startsWith("⚠️ ");
-              const finalStatus: BotChatMessageStatus = failedReply ? "failed" : "completed";
-              const settledItems = settleDispatchTurnItems(
-                liveSnapshot?.turnItems,
-                finalStatus,
-                settledAt,
-              );
-
-              if (finalText.trim().length > 0 || (settledItems && settledItems.length > 0)) {
-                yield* recordMessage({
-                  botId: target.id,
-                  sessionId,
-                  messageId: replyMessageId,
-                  role: "bot",
-                  sender: target.name,
-                  text: finalText,
-                  status: finalStatus,
-                  ...(liveSnapshot?.providerDriver
-                    ? { providerDriver: liveSnapshot.providerDriver }
-                    : {}),
-                  startedAt: liveSnapshot?.startedAt ?? startedAt,
-                  completedAt,
-                  ...(settledItems && settledItems.length > 0 ? { turnItems: settledItems } : {}),
-                });
-              } else {
-                yield* publishNow;
-              }
-
-              yield* markReplyFinished(target.id, sessionId, replyMessageId);
-              if (reflectionRunner) yield* reflectionRunner.notify({ botId: target.id, sessionId });
-              const finalList = yield* SubscriptionRef.get(stateRef);
-              const finalBot = finalList.find((b) => b.id === target.id) ?? refreshedTarget;
-              return { bot: finalBot };
+                startedAt: now,
+                interruptRequested: false,
+                userStopRequested: false,
+                pendingSteerRestarts: [],
+              };
+              activeSessionRuns.set(sessionKey, handle);
+              seedLiveReply(appended.bot, sessionId, replyMessageId, now);
+              yield* publishNow;
+              yield* startSessionLoop(handle, {
+                rawText: trimmedText,
+                text: effectiveRequestText,
+                sender,
+                attachments,
+                mentions: [],
+                userMessageId: userMsgId,
+                ...(turnDone ? { turnDone } : {}),
+              });
+              waitForTurnDone = turnDone;
+              immediateResultBot = appended.bot;
             }),
           );
+
+          if (interruptHandleToTrigger) {
+            yield* interruptHandleExecution(interruptHandleToTrigger);
+          }
+
+          if (waitForTurnDone) {
+            const completedBot = yield* Deferred.await(waitForTurnDone);
+            return { bot: mergeLiveReplies(completedBot) };
+          }
+
+          const latestList = yield* SubscriptionRef.get(stateRef);
+          const latestBot = latestList.find((b) => b.id === input.botId) ?? immediateResultBot!;
+          return { bot: mergeLiveReplies(latestBot) };
         },
       );
+
+      const interruptSession: BotServiceShape["interruptSession"] = Effect.fn(
+        "BotService.interruptSession",
+      )(function* (input) {
+        const handle = yield* stateLock.withPermit(
+          Effect.gen(function* () {
+            const current = yield* SubscriptionRef.get(stateRef);
+            const target = current.find((b) => b.id === input.botId);
+            if (!target) {
+              return yield* new BotError({ message: `Bot not found: ${input.botId}` });
+            }
+            const session = getBotSessions(target).find((s) => s.id === input.sessionId);
+            if (!session) {
+              return yield* new BotError({ message: `Bot session not found: ${input.sessionId}` });
+            }
+            const key = `${input.botId}:${input.sessionId}`;
+            const active = activeSessionRuns.get(key);
+            if (!active) return null;
+            active.interruptRequested = true;
+            active.userStopRequested = true;
+            if (
+              active.pendingSteerRestarts.length > 0 ||
+              (session.queuedMessages ?? []).some((q) => q.held !== true)
+            ) {
+              const now = yield* nowIso();
+              const rescued: BotQueuedMessage[] = [];
+              const rescuedDeferreds: Array<Deferred.Deferred<BotRecord, BotError>> = [];
+              for (const item of active.pendingSteerRestarts.splice(0)) {
+                if (item.turnDone) rescuedDeferreds.push(item.turnDone);
+                rescued.push({
+                  id: `qmsg_${yield* random.uuidV4()}`,
+                  text: item.rawText,
+                  ...(item.attachments.length > 0 ? { attachments: item.attachments } : {}),
+                  sender: item.sender,
+                  ...(item.mentions.length > 0 ? { mentions: item.mentions } : {}),
+                  held: true,
+                  createdAt: now,
+                });
+              }
+              const nextQueued = [
+                ...rescued,
+                ...(session.queuedMessages ?? []).map((q) =>
+                  q.held === true ? q : { ...q, held: true },
+                ),
+              ];
+              const nextSession: BotSession = {
+                ...session,
+                queuedMessages: nextQueued,
+                updatedAt: now,
+              };
+              const updated = withSyncedSessions(
+                target,
+                getBotSessions(target).map((s) => (s.id === session.id ? nextSession : s)),
+                now,
+              );
+              yield* persistBot(updated).pipe(
+                Effect.mapError((cause) => new BotError({ message: String(cause) })),
+              );
+              yield* updateAndBroadcast((prev) =>
+                prev.map((item) => (item.id === updated.id ? updated : item)),
+              );
+              for (const deferred of rescuedDeferreds) {
+                yield* Deferred.succeed(deferred, updated).pipe(Effect.ignore);
+              }
+            }
+            return active;
+          }),
+        );
+
+        if (!handle) {
+          return { interrupted: false };
+        }
+        yield* stopActiveRunHandle(handle);
+        yield* Deferred.await(handle.done);
+        return { interrupted: true };
+      });
+
+      const promoteQueuedMessage: BotServiceShape["promoteQueuedMessage"] = Effect.fn(
+        "BotService.promoteQueuedMessage",
+      )(function* (input) {
+        const sessionKey = `${input.botId}:${input.sessionId}`;
+        const preCheck = yield* stateLock.withPermit(
+          Effect.gen(function* () {
+            const current = yield* SubscriptionRef.get(stateRef);
+            const target = current.find((b) => b.id === input.botId);
+            if (!target) {
+              return yield* new BotError({ message: `Bot not found: ${input.botId}` });
+            }
+            const session = getBotSessions(target).find((s) => s.id === input.sessionId);
+            if (!session) {
+              return yield* new BotError({ message: `Bot session not found: ${input.sessionId}` });
+            }
+            if (session.archivedAt) {
+              return yield* new BotError({
+                message: "Restore this conversation before sending a message.",
+              });
+            }
+            const item = (session.queuedMessages ?? []).find(
+              (candidate) => candidate.id === input.queuedMessageId,
+            );
+            if (!item) {
+              return yield* new BotError({ message: "Queued message not found." });
+            }
+            const running = activeSessionRuns.get(sessionKey);
+            if (running && item.mentions && item.mentions.length > 0) {
+              return yield* new BotError({
+                message: "Cannot steer a message that mentions another Bot into an active turn.",
+              });
+            }
+            return { item, running };
+          }),
+        );
+
+        let nativeSteered = false;
+        if (
+          preCheck.running?.controller &&
+          !preCheck.running.userStopRequested &&
+          !preCheck.item.mentions?.length
+        ) {
+          const itemAttachments = preCheck.item.attachments ?? [];
+          nativeSteered = yield* preCheck.running.controller
+            .trySteer({
+              text: makeEffectiveRequestText(preCheck.item.text.trim(), itemAttachments),
+              sender: preCheck.item.sender,
+              attachments: itemAttachments,
+            })
+            .pipe(Effect.orElseSucceed(() => false));
+        }
+
+        let interruptHandleToTrigger: ActiveSessionRunHandle | undefined;
+        let resultBot: StoredBotRecord | undefined;
+
+        yield* stateLock.withPermit(
+          Effect.gen(function* () {
+            const current = yield* SubscriptionRef.get(stateRef);
+            const target = current.find((b) => b.id === input.botId);
+            if (!target) {
+              return yield* new BotError({ message: `Bot not found: ${input.botId}` });
+            }
+            const session = getBotSessions(target).find((s) => s.id === input.sessionId);
+            if (!session) {
+              return yield* new BotError({ message: `Bot session not found: ${input.sessionId}` });
+            }
+            const item = (session.queuedMessages ?? []).find(
+              (candidate) => candidate.id === input.queuedMessageId,
+            );
+            if (!item) {
+              return yield* new BotError({ message: "Queued message not found." });
+            }
+            const remainingQueue = (session.queuedMessages ?? []).filter(
+              (candidate) => candidate.id !== input.queuedMessageId,
+            );
+            const now = yield* nowIso();
+            const itemAttachments = item.attachments ?? [];
+            const trimmedText = item.text.trim();
+            const effectiveRequestText = makeEffectiveRequestText(trimmedText, itemAttachments);
+            const running = activeSessionRuns.get(sessionKey);
+
+            if (running) {
+              if (running.userStopRequested) {
+                return yield* new BotError({
+                  message: "This conversation is stopping.",
+                });
+              }
+              if (item.mentions && item.mentions.length > 0) {
+                return yield* new BotError({
+                  message: "Cannot steer a message that mentions another Bot into an active turn.",
+                });
+              }
+              if (nativeSteered && running === preCheck.running) {
+                const res = yield* appendUserAndSessionUpdatesUnlocked({
+                  bot: target,
+                  session,
+                  now,
+                  userMessage: {
+                    id: `msg_${yield* random.uuidV4()}`,
+                    sender: item.sender,
+                    text: trimmedText,
+                    attachments: itemAttachments,
+                  },
+                  queuedMessages: remainingQueue,
+                });
+                resultBot = res.bot;
+                return;
+              }
+              const { queuedMessages: _q, ...restSession } = session;
+              const nextSession: BotSession = {
+                ...restSession,
+                ...(remainingQueue.length > 0 ? { queuedMessages: remainingQueue } : {}),
+                updatedAt: now,
+              };
+              const updated = withSyncedSessions(
+                target,
+                getBotSessions(target).map((s) => (s.id === session.id ? nextSession : s)),
+                now,
+              );
+              yield* persistBot(updated).pipe(
+                Effect.mapError((cause) => new BotError({ message: String(cause) })),
+              );
+              yield* updateAndBroadcast((prev) =>
+                prev.map((b) => (b.id === updated.id ? updated : b)),
+              );
+              running.pendingSteerRestarts.push({
+                rawText: trimmedText,
+                text: effectiveRequestText,
+                sender: item.sender,
+                attachments: itemAttachments,
+                mentions: [],
+              });
+              running.interruptRequested = true;
+              interruptHandleToTrigger = running;
+              resultBot = updated;
+              return;
+            }
+
+            if (target.paused && !(item.mentions && item.mentions.length > 0)) {
+              return yield* new BotError({
+                message: "Resume this Bot before sending a queued message.",
+              });
+            }
+
+            const userMsgId = `msg_${yield* random.uuidV4()}`;
+            const res = yield* appendUserAndSessionUpdatesUnlocked({
+              bot: target,
+              session,
+              now,
+              userMessage: {
+                id: userMsgId,
+                sender: item.sender,
+                text: trimmedText,
+                attachments: itemAttachments,
+              },
+              queuedMessages: remainingQueue,
+            });
+            if (item.mentions && item.mentions.length > 0) {
+              yield* dispatchMentionsInSession({
+                bot: res.bot,
+                session: res.session,
+                userMsgId,
+                rawText: trimmedText,
+                effectiveRequestText,
+                sender: item.sender,
+                attachments: itemAttachments,
+                mentions: item.mentions,
+              }).pipe(Effect.forkIn(scope));
+              resultBot = res.bot;
+              return;
+            }
+            if (!registeredExecutor) {
+              resultBot = res.bot;
+              return;
+            }
+            const replyMessageId = `msg_${yield* random.uuidV4()}`;
+            const handle: ActiveSessionRunHandle = {
+              botId: target.id,
+              sessionId: session.id,
+              done: yield* Deferred.make<void>(),
+              replyMessageId,
+              startedAt: now,
+              interruptRequested: false,
+              userStopRequested: false,
+              pendingSteerRestarts: [],
+            };
+            activeSessionRuns.set(sessionKey, handle);
+            seedLiveReply(res.bot, session.id, replyMessageId, now);
+            yield* publishNow;
+            yield* startSessionLoop(handle, {
+              rawText: trimmedText,
+              text: effectiveRequestText,
+              sender: item.sender,
+              attachments: itemAttachments,
+              mentions: [],
+              userMessageId: userMsgId,
+            });
+            resultBot = mergeLiveReplies(res.bot);
+          }),
+        );
+
+        if (interruptHandleToTrigger) {
+          yield* interruptHandleExecution(interruptHandleToTrigger);
+        }
+        return { bot: resultBot! };
+      });
+
+      const updateQueuedMessage: BotServiceShape["updateQueuedMessage"] = Effect.fn(
+        "BotService.updateQueuedMessage",
+      )(function* (input) {
+        const trimmedText = input.text.trim();
+        const incomingAttachments = input.attachments ?? [];
+        if (!trimmedText && incomingAttachments.length === 0) {
+          return yield* new BotError({
+            message: "Message text or attachments are required.",
+          });
+        }
+        const rawMentions = input.mentions ?? [];
+        if (rawMentions.length > 0) {
+          yield* resolveMentions(rawMentions);
+        }
+
+        // Validate existing non-pending attachments before claiming new pending uploads.
+        yield* stateLock.withPermit(
+          Effect.gen(function* () {
+            const current = yield* SubscriptionRef.get(stateRef);
+            const target = current.find((b) => b.id === input.botId);
+            if (!target) {
+              return yield* new BotError({ message: `Bot not found: ${input.botId}` });
+            }
+            const session = getBotSessions(target).find((s) => s.id === input.sessionId);
+            if (!session) {
+              return yield* new BotError({ message: `Bot session not found: ${input.sessionId}` });
+            }
+            const existingItem = (session.queuedMessages ?? []).find(
+              (candidate) => candidate.id === input.queuedMessageId,
+            );
+            if (!existingItem) {
+              return yield* new BotError({ message: "Queued message not found." });
+            }
+            const existingIds = new Set((existingItem.attachments ?? []).map((a) => a.id));
+            for (const attachment of incomingAttachments) {
+              if (!existingIds.has(attachment.id) && !attachmentIsPendingUpload(attachment)) {
+                return yield* new BotError({
+                  message: `Attachment '${attachment.name}' cannot be attached to this queued message.`,
+                });
+              }
+            }
+          }),
+        );
+
+        const claimed = yield* claimPendingAttachments({
+          threadId: botSessionAttachmentThreadId(input.sessionId),
+          attachments: incomingAttachments,
+        }).pipe(
+          Effect.provideService(ServerConfig, config),
+          Effect.provideService(FileSystem.FileSystem, fs),
+          (effect) =>
+            Option.isSome(documentTextOption)
+              ? Effect.provideService(effect, DocumentText.DocumentText, documentTextOption.value)
+              : effect,
+          Effect.mapError((cause) => new BotError({ message: cause.message })),
+        );
+
+        return yield* stateLock.withPermit(
+          Effect.gen(function* () {
+            const current = yield* SubscriptionRef.get(stateRef);
+            const target = current.find((b) => b.id === input.botId);
+            if (!target) {
+              yield* releaseClaimedAttachments(claimed.claimedPaths).pipe(
+                Effect.provideService(FileSystem.FileSystem, fs),
+              );
+              return yield* new BotError({ message: `Bot not found: ${input.botId}` });
+            }
+            const session = getBotSessions(target).find((s) => s.id === input.sessionId);
+            if (!session) {
+              yield* releaseClaimedAttachments(claimed.claimedPaths).pipe(
+                Effect.provideService(FileSystem.FileSystem, fs),
+              );
+              return yield* new BotError({ message: `Bot session not found: ${input.sessionId}` });
+            }
+            const existingItem = (session.queuedMessages ?? []).find(
+              (candidate) => candidate.id === input.queuedMessageId,
+            );
+            if (!existingItem) {
+              yield* releaseClaimedAttachments(claimed.claimedPaths).pipe(
+                Effect.provideService(FileSystem.FileSystem, fs),
+              );
+              return yield* new BotError({ message: "Queued message not found." });
+            }
+            const now = yield* nowIso();
+            const updatedItem: BotQueuedMessage = {
+              id: existingItem.id,
+              text: trimmedText,
+              ...(claimed.attachments.length > 0 ? { attachments: claimed.attachments } : {}),
+              sender: existingItem.sender,
+              ...(rawMentions.length > 0 ? { mentions: rawMentions } : {}),
+              ...(existingItem.held ? { held: true } : {}),
+              createdAt: existingItem.createdAt,
+              updatedAt: now,
+            };
+            const nextQueued = (session.queuedMessages ?? []).map((candidate) =>
+              candidate.id === input.queuedMessageId ? updatedItem : candidate,
+            );
+            const nextSession: BotSession = {
+              ...session,
+              queuedMessages: nextQueued,
+              updatedAt: now,
+            };
+            const keptIds = new Set(claimed.attachments.map((a) => a.id));
+            const removedAttachments = (existingItem.attachments ?? []).filter(
+              (a) => !keptIds.has(a.id),
+            );
+            const updated = withSyncedSessions(
+              target,
+              getBotSessions(target).map((s) => (s.id === session.id ? nextSession : s)),
+              now,
+            );
+            yield* persistBot(updated).pipe(
+              Effect.mapError((cause) => new BotError({ message: String(cause) })),
+            );
+            yield* releaseRemovedQueuedAttachments(nextSession, removedAttachments);
+            yield* updateAndBroadcast((prev) =>
+              prev.map((item) => (item.id === updated.id ? updated : item)),
+            );
+            return { bot: updated };
+          }),
+        );
+      });
+
+      const cancelQueuedMessage: BotServiceShape["cancelQueuedMessage"] = Effect.fn(
+        "BotService.cancelQueuedMessage",
+      )(function* (input) {
+        return yield* stateLock.withPermit(
+          Effect.gen(function* () {
+            const current = yield* SubscriptionRef.get(stateRef);
+            const target = current.find((b) => b.id === input.botId);
+            if (!target) {
+              return yield* new BotError({ message: `Bot not found: ${input.botId}` });
+            }
+            const session = getBotSessions(target).find((s) => s.id === input.sessionId);
+            if (!session) {
+              return yield* new BotError({ message: `Bot session not found: ${input.sessionId}` });
+            }
+            const existingItem = (session.queuedMessages ?? []).find(
+              (candidate) => candidate.id === input.queuedMessageId,
+            );
+            if (!existingItem) {
+              return yield* new BotError({ message: "Queued message not found." });
+            }
+            const now = yield* nowIso();
+            const remaining = (session.queuedMessages ?? []).filter(
+              (candidate) => candidate.id !== input.queuedMessageId,
+            );
+            const { queuedMessages: _q, ...restSession } = session;
+            const nextSession: BotSession = {
+              ...restSession,
+              ...(remaining.length > 0 ? { queuedMessages: remaining } : {}),
+              updatedAt: now,
+            };
+            const updated = withSyncedSessions(
+              target,
+              getBotSessions(target).map((s) => (s.id === session.id ? nextSession : s)),
+              now,
+            );
+            yield* persistBot(updated).pipe(
+              Effect.mapError((cause) => new BotError({ message: String(cause) })),
+            );
+            yield* releaseRemovedQueuedAttachments(nextSession, existingItem.attachments);
+            yield* updateAndBroadcast((prev) =>
+              prev.map((item) => (item.id === updated.id ? updated : item)),
+            );
+            return { bot: updated };
+          }),
+        );
+      });
 
       const addKnowledge: BotServiceShape["addKnowledge"] = Effect.fn("BotService.addKnowledge")(
         function* (input) {
@@ -1897,42 +3137,40 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           return;
         }
         const { sessionId } = conversation;
-        const result = yield* getSessionLock(botId, sessionId).withPermitsIfAvailable(1)(
-          stateLock.withPermit(
-            Effect.gen(function* () {
-              const current = yield* SubscriptionRef.get(stateRef);
-              const target = current.find((bot) => bot.id === botId);
-              const sessions = target ? getBotSessions(target) : [];
-              const session = sessions.find((entry) => entry.id === sessionId);
-              if (!target || !session) {
-                return yield* new BotError({ message: "Bot session not found." });
-              }
-              if (Boolean(session.archivedAt) === archived) return;
-              const now = yield* nowIso();
-              const { archivedAt: _archivedAt, ...active } = session;
-              const updated = withSyncedSessions(
-                target,
-                sessions.map((entry) =>
-                  entry.id === sessionId
-                    ? archived
-                      ? { ...active, archivedAt: now }
-                      : active
-                    : entry,
-                ),
-                now,
-              );
-              yield* persistBot(updated).pipe(
-                Effect.mapError((cause) => new BotError({ message: String(cause) })),
-              );
-              yield* updateAndBroadcast((prev) =>
-                prev.map((item) => (item.id === updated.id ? updated : item)),
-              );
-            }),
-          ),
+        yield* stateLock.withPermit(
+          Effect.gen(function* () {
+            if (activeSessionRuns.has(`${botId}:${sessionId}`)) {
+              return yield* new BotError({ message: "This conversation is still running." });
+            }
+            const current = yield* SubscriptionRef.get(stateRef);
+            const target = current.find((bot) => bot.id === botId);
+            const sessions = target ? getBotSessions(target) : [];
+            const session = sessions.find((entry) => entry.id === sessionId);
+            if (!target || !session) {
+              return yield* new BotError({ message: "Bot session not found." });
+            }
+            if (Boolean(session.archivedAt) === archived) return;
+            const now = yield* nowIso();
+            const { archivedAt: _archivedAt, ...active } = session;
+            const updated = withSyncedSessions(
+              target,
+              sessions.map((entry) =>
+                entry.id === sessionId
+                  ? archived
+                    ? { ...active, archivedAt: now }
+                    : active
+                  : entry,
+              ),
+              now,
+            );
+            yield* persistBot(updated).pipe(
+              Effect.mapError((cause) => new BotError({ message: String(cause) })),
+            );
+            yield* updateAndBroadcast((prev) =>
+              prev.map((item) => (item.id === updated.id ? updated : item)),
+            );
+          }),
         );
-        if (Option.isNone(result)) {
-          return yield* new BotError({ message: "This conversation is still running." });
-        }
         if (archived && reflectionRunner)
           yield* reflectionRunner.notify({ botId, sessionId }, true);
       });
@@ -1955,6 +3193,10 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         getStoredBot,
         commitReflection,
         sendMessage,
+        interruptSession,
+        promoteQueuedMessage,
+        updateQueuedMessage,
+        cancelQueuedMessage,
         createSession,
         renameSession,
         deleteSession,

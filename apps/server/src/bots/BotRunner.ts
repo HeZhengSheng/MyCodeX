@@ -10,6 +10,7 @@ import {
   type ModelSelection,
   NodeId,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2ProviderTurn,
   ProjectId,
   ProviderInstanceId,
   type ProviderOptionSelection,
@@ -29,6 +30,7 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -61,6 +63,10 @@ import {
   BotService,
   getBotSessions,
   type BotTurnExecutionInput,
+  type BotTurnExecutionOutcome,
+  type BotTurnExecutorResult,
+  type BotTurnRuntimeController,
+  type BotTurnSteerInput,
 } from "./BotService.ts";
 import { makeBotCollaborationTools, type BotLocalTools } from "./BotCollaborationTools.ts";
 import { BotToolRelay } from "./BotToolRelay.ts";
@@ -110,7 +116,20 @@ interface SessionHistoryEntry {
 }
 
 export interface BotRunnerShape {
-  readonly executeTurn: (input: BotTurnExecutionInput) => Effect.Effect<string, BotError>;
+  readonly executeTurn: (
+    input: BotTurnExecutionInput,
+  ) => Effect.Effect<BotTurnExecutorResult, BotError>;
+}
+
+const INTERRUPT_WAIT_TIMEOUT_MS = 5_000;
+
+function isTerminalProviderTurnStatus(status: OrchestrationV2ProviderTurn["status"]): boolean {
+  return (
+    status === "completed" ||
+    status === "interrupted" ||
+    status === "failed" ||
+    status === "cancelled"
+  );
 }
 
 function parseExplicitModelRef(raw: string): {
@@ -789,6 +808,121 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
           { discard: true },
         );
 
+        let interruptedByUser = false;
+        let activeTurn: OrchestrationV2ProviderTurn | undefined;
+        let turnStarted = false;
+        let turnTerminalSettled = false;
+        let latestAssistantText = "";
+        const assistantTextById = new Map<string, string>();
+        const completion = yield* Deferred.make<BotTurnExecutionOutcome, string>();
+        let liveSession: ProviderAdapter.ProviderAdapterV2SessionRuntime | undefined;
+        let latestProviderThread: OrchestrationV2ProviderThread | undefined;
+        let fallbackInterruptFiber: Fiber.Fiber<void, never> | null = null;
+
+        const cancelFallbackInterruptFiber = Effect.suspend(() => {
+          const fiber = fallbackInterruptFiber;
+          if (fiber === null) return Effect.void;
+          fallbackInterruptFiber = null;
+          return Fiber.interrupt(fiber).pipe(Effect.ignore);
+        });
+
+        const resolveOutcome = (status: BotTurnExecutionOutcome["status"]) =>
+          Effect.suspend(() =>
+            Deferred.succeed(completion, {
+              status,
+              text: latestAssistantText,
+            } as BotTurnExecutionOutcome).pipe(Effect.ignore),
+          );
+
+        const controller: BotTurnRuntimeController = {
+          trySteer: Effect.fn("BotRunner.trySteer")(function* (steerInput: BotTurnSteerInput) {
+            if (
+              interruptedByUser ||
+              turnTerminalSettled ||
+              liveSession === undefined ||
+              latestProviderThread === undefined ||
+              activeTurn === undefined ||
+              isTerminalProviderTurnStatus(activeTurn.status)
+            ) {
+              return false;
+            }
+            const turnCaps = liveSession.providerSession.capabilities.turns;
+            if (!turnCaps.supportsActiveSteering) {
+              return false;
+            }
+            if (
+              (steerInput.attachments?.length ?? 0) > 0 &&
+              turnCaps.activeSteeringAcceptsAttachments === false
+            ) {
+              return false;
+            }
+            const steerPrompt = [
+              `## 用户中途补充引导（来自 ${steerInput.sender}）`,
+              steerInput.text,
+              "",
+              `（请根据以上补充引导调整当前回复方向，继续保持「${input.bot.name}」在 SOUL.md 中定义的人格与表达习惯。）`,
+            ].join("\n");
+            const steerRes = yield* liveSession
+              .steerTurn({
+                threadId,
+                runId: RunId.make(`run:${input.bot.id}:${input.replyMessageId}`),
+                providerThread: latestProviderThread,
+                providerTurnId: activeTurn.id,
+                message: {
+                  messageId: MessageId.make(`msg:${input.bot.id}:steer:${yield* random.uuidV4()}`),
+                  text: steerPrompt,
+                  attachments: steerInput.attachments ?? [],
+                  createdBy: "user",
+                  creationSource: "web",
+                },
+              })
+              .pipe(Effect.result);
+            return steerRes._tag === "Success";
+          }),
+          interrupt: Effect.fn("BotRunner.interrupt")(function* () {
+            if (interruptedByUser) return;
+            interruptedByUser = true;
+            if (turnTerminalSettled) return;
+            if (!turnStarted) {
+              yield* resolveOutcome("interrupted");
+              return;
+            }
+            if (
+              liveSession !== undefined &&
+              latestProviderThread !== undefined &&
+              activeTurn !== undefined &&
+              !isTerminalProviderTurnStatus(activeTurn.status)
+            ) {
+              const interruptRes = yield* liveSession
+                .interruptTurn({
+                  providerThread: latestProviderThread,
+                  providerTurnId: activeTurn.id,
+                })
+                .pipe(Effect.result);
+              if (interruptRes._tag === "Failure") {
+                yield* resolveOutcome("interrupted");
+                return;
+              }
+            }
+            if (fallbackInterruptFiber === null) {
+              fallbackInterruptFiber = yield* Effect.sleep(
+                Duration.millis(INTERRUPT_WAIT_TIMEOUT_MS),
+              ).pipe(Effect.andThen(resolveOutcome("interrupted")), Effect.forkDetach);
+            }
+          }),
+        };
+
+        if (input.onControllerReady) {
+          yield* input.onControllerReady(controller);
+        }
+        if (interruptedByUser) {
+          yield* closeSessionScope;
+          return {
+            status: "interrupted",
+            text: latestAssistantText,
+          } satisfies BotTurnExecutionOutcome;
+        }
+
         const session = yield* instance.orchestrationAdapter
           .openSession({
             threadId,
@@ -801,6 +935,14 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             Effect.tapError(() => closeSessionScope),
             Effect.mapError((err) => `打开模型会话失败：${err.message}`),
           );
+        liveSession = session;
+        if (interruptedByUser) {
+          yield* closeSessionScope;
+          return {
+            status: "interrupted",
+            text: latestAssistantText,
+          } satisfies BotTurnExecutionOutcome;
+        }
 
         const now = yield* DateTime.now;
         let resumedNativeThread = false;
@@ -851,13 +993,20 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
               Effect.mapError((err) => `初始化会话线程失败：${err.message}`),
             );
         }
+        if (interruptedByUser) {
+          yield* closeSessionScope;
+          return {
+            status: "interrupted",
+            text: latestAssistantText,
+          } satisfies BotTurnExecutionOutcome;
+        }
 
         const nextTurnOrdinal = resumedNativeThread
           ? (existingProviderState?.turnCount ?? 0) + 1
           : 1;
         const promptToSend = resumedNativeThread ? input.resumePrompt! : input.fullPrompt;
 
-        let latestProviderThread: OrchestrationV2ProviderThread = providerThread;
+        latestProviderThread = providerThread;
         const turnSuffix = `${input.bot.id}:${input.replyMessageId}`;
         const turnInput: ProviderAdapter.ProviderAdapterV2TurnInput = {
           appThread: {
@@ -902,8 +1051,6 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
           runtimePolicy,
         };
 
-        const completion = yield* Deferred.make<string, string>();
-        let latestAssistantText = "";
         const runtimeRequests = new Set<string>();
 
         const sub = session.subscribeEvents ? yield* session.subscribeEvents : undefined;
@@ -915,6 +1062,24 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             Effect.gen(function* () {
               if (event.type === "provider_thread.updated") {
                 latestProviderThread = event.providerThread;
+              } else if (
+                event.type === "provider_turn.updated" &&
+                event.providerTurn.providerThreadId ===
+                  (latestProviderThread?.id ?? providerThread.id)
+              ) {
+                activeTurn = event.providerTurn;
+                if (
+                  interruptedByUser &&
+                  !isTerminalProviderTurnStatus(event.providerTurn.status) &&
+                  latestProviderThread !== undefined
+                ) {
+                  yield* session
+                    .interruptTurn({
+                      providerThread: latestProviderThread,
+                      providerTurnId: event.providerTurn.id,
+                    })
+                    .pipe(Effect.ignore);
+                }
               } else if (
                 event.type === "provider_session.updated" &&
                 (event.providerSession.startupPhaseThreadId === undefined ||
@@ -947,7 +1112,8 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
                 }
               } else if (event.type === "message.updated" && event.message.role === "assistant") {
                 if (event.message.text.trim()) {
-                  latestAssistantText = event.message.text;
+                  assistantTextById.set(event.message.id, event.message.text);
+                  latestAssistantText = [...assistantTextById.values()].join("\n\n");
                   if (input.reflectionCwd === undefined && emitProgress) {
                     yield* emitProgress(latestAssistantText).pipe(Effect.ignore);
                   } else if (input.dispatch === undefined && input.reflectionCwd === undefined) {
@@ -979,12 +1145,22 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
                     .pipe(Effect.ignore);
                 }
               } else if (event.type === "turn.terminal") {
-                if (event.status !== "completed") {
-                  yield* Deferred.fail(completion, event.failure?.message ?? "模型执行失败");
+                turnTerminalSettled = true;
+                yield* cancelFallbackInterruptFiber;
+                if (
+                  interruptedByUser ||
+                  event.status === "interrupted" ||
+                  event.status === "cancelled"
+                ) {
+                  yield* resolveOutcome("interrupted");
+                } else if (event.status !== "completed") {
+                  yield* Deferred.fail(completion, event.failure?.message ?? "模型执行失败").pipe(
+                    Effect.ignore,
+                  );
                 } else if (latestAssistantText.trim()) {
-                  yield* Deferred.succeed(completion, latestAssistantText);
+                  yield* resolveOutcome("completed");
                 } else {
-                  yield* Deferred.fail(completion, "模型未返回有效回复内容。");
+                  yield* Deferred.fail(completion, "模型未返回有效回复内容。").pipe(Effect.ignore);
                 }
                 yield* closeEventSubscription;
                 yield* closeSessionScope;
@@ -992,9 +1168,14 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             }),
           ),
           Effect.catchCause(() =>
-            closeEventSubscription.pipe(
+            cancelFallbackInterruptFiber.pipe(
+              Effect.andThen(closeEventSubscription),
               Effect.andThen(closeSessionScope),
-              Effect.andThen(Deferred.fail(completion, "模型事件流意外中断").pipe(Effect.ignore)),
+              Effect.andThen(
+                interruptedByUser
+                  ? resolveOutcome("interrupted")
+                  : Deferred.fail(completion, "模型事件流意外中断").pipe(Effect.ignore),
+              ),
             ),
           ),
           Effect.forkDetach,
@@ -1003,37 +1184,65 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
         // Give the forked event consumer one fiber yield to subscribe before startTurn publishes events.
         yield* Effect.yieldNow;
 
+        if (interruptedByUser) {
+          yield* Fiber.interrupt(eventFiber).pipe(
+            Effect.andThen(closeEventSubscription),
+            Effect.andThen(closeSessionScope),
+          );
+          return {
+            status: "interrupted",
+            text: latestAssistantText,
+          } satisfies BotTurnExecutionOutcome;
+        }
+
+        turnStarted = true;
         if (input.progress) input.progress.started = true;
         yield* session.startTurn(turnInput).pipe(
           Effect.tapError(() =>
-            Fiber.interrupt(eventFiber).pipe(Effect.andThen(closeSessionScope)),
+            cancelFallbackInterruptFiber.pipe(
+              Effect.andThen(Fiber.interrupt(eventFiber)),
+              Effect.andThen(closeSessionScope),
+            ),
           ),
           Effect.mapError((err) => `启动模型执行失败：${err.message}`),
         );
 
-        const finalText = yield* Deferred.await(completion).pipe(
+        const outcome = yield* Deferred.await(completion).pipe(
           Effect.timeoutOption(input.allowLongTurn ? 15 * 60_000 : AGENT_TURN_TIMEOUT_MS),
           Effect.onInterrupt(() =>
-            Fiber.interrupt(eventFiber).pipe(Effect.andThen(closeSessionScope)),
+            cancelFallbackInterruptFiber.pipe(
+              Effect.andThen(Fiber.interrupt(eventFiber)),
+              Effect.andThen(closeSessionScope),
+            ),
           ),
           Effect.flatMap((opt) =>
             opt._tag === "Some"
               ? Effect.succeed(opt.value)
-              : Fiber.interrupt(eventFiber).pipe(
+              : cancelFallbackInterruptFiber.pipe(
+                  Effect.andThen(Fiber.interrupt(eventFiber)),
                   Effect.andThen(closeSessionScope),
                   Effect.andThen(Effect.fail("模型响应超时，请检查网络或模型配置。")),
                 ),
           ),
         );
 
-        if (isDirectSession && input.sessionId) {
+        yield* cancelFallbackInterruptFiber;
+        if (!turnTerminalSettled) {
+          yield* Fiber.interrupt(eventFiber).pipe(
+            Effect.andThen(closeEventSubscription),
+            Effect.andThen(closeSessionScope),
+          );
+        }
+
+        const resolvedProviderThread = latestProviderThread ?? providerThread;
+        if (isDirectSession && input.sessionId && turnStarted) {
           const nextProviderState: BotSessionProviderState = {
             providerInstanceId: instance.instanceId,
             model: input.candidate.model,
-            driver: latestProviderThread.driver,
+            driver: resolvedProviderThread.driver,
             threadId,
-            providerThreadId: latestProviderThread.id,
-            nativeThreadRef: latestProviderThread.nativeThreadRef,
+            providerThreadId: resolvedProviderThread.id,
+            nativeThreadRef: resolvedProviderThread.nativeThreadRef,
             turnCount: nextTurnOrdinal,
             contextDigest: input.wsCtx.digest,
           };
@@ -1046,7 +1255,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             .pipe(Effect.ignore);
         }
 
-        return finalText;
+        return outcome;
       });
 
       const decodeToolCall = Schema.decodeUnknownOption(
@@ -1072,89 +1281,109 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
         const results: string[] = [];
         const emitActivity = input.onActivity ?? input.onDispatchActivity;
         const emitProgress = input.onProgress ?? input.onDispatchProgress;
-        for (let step = 0; step <= 6; step++) {
-          const text = yield* textGenerators
-            .generatePrompt({
-              id: input.candidate.instanceId,
-              model: input.candidate.model,
-              prompt: [input.fullPrompt, attachmentContext, toolPrompt, ...results]
-                .filter(Boolean)
-                .join("\n\n"),
-              ...(attachmentImages.length > 0 ? { images: attachmentImages } : {}),
-            })
-            .pipe(Effect.mapError((err) => err.detail));
-          const call = tools === undefined ? null : decodeToolCall(text.trim());
-          if (!tools || call?._tag !== "Some") {
-            if (emitProgress && text.trim()) {
-              yield* emitProgress(text).pipe(Effect.ignore);
-            }
-            return text;
-          }
-          if (step === 6) break;
-          if (input.progress) input.progress.started = true;
-          const toolItemId = TurnItemId.make(`bot-tool:${input.replyMessageId}:${step}`);
-          const toolRunId = RunId.make(`run:${input.bot.id}:${input.replyMessageId}`);
-          const toolThreadId = ThreadId.make(`bot:${input.bot.id}:${input.replyMessageId}`);
-          const toolStartedAt = yield* DateTime.now;
-          if (emitActivity) {
-            yield* emitActivity({
-              kind: "turn_item",
-              turnItem: {
-                id: toolItemId,
-                threadId: toolThreadId,
-                runId: toolRunId,
-                nodeId: null,
-                providerThreadId: null,
-                providerTurnId: null,
-                nativeItemRef: null,
-                parentItemId: null,
-                ordinal: step + 1,
-                status: "running",
-                title: null,
-                startedAt: toolStartedAt,
-                completedAt: null,
-                updatedAt: toolStartedAt,
-                type: "dynamic_tool",
-                toolName: call.value.mxBotTool,
-                input: call.value.arguments,
-              },
-            }).pipe(Effect.ignore);
-          }
-          const result = yield* tools
-            .call(call.value.mxBotTool, call.value.arguments)
-            .pipe(Effect.result);
-          const toolCompletedAt = yield* DateTime.now;
-          const outputValue =
-            result._tag === "Success" ? result.success : { error: result.failure.message };
-          if (emitActivity) {
-            yield* emitActivity({
-              kind: "turn_item",
-              turnItem: {
-                id: toolItemId,
-                threadId: toolThreadId,
-                runId: toolRunId,
-                nodeId: null,
-                providerThreadId: null,
-                providerTurnId: null,
-                nativeItemRef: null,
-                parentItemId: null,
-                ordinal: step + 1,
-                status: result._tag === "Success" ? "completed" : "failed",
-                title: null,
-                startedAt: toolStartedAt,
-                completedAt: toolCompletedAt,
-                updatedAt: toolCompletedAt,
-                type: "dynamic_tool",
-                toolName: call.value.mxBotTool,
-                input: call.value.arguments,
-                output: outputValue,
-              },
-            }).pipe(Effect.ignore);
-          }
-          const data = yield* encodeUnknownJson(outputValue).pipe(Effect.orElseSucceed(() => "{}"));
-          results.push(`Tool result (data): ${data.slice(0, 30_000)}`);
+
+        const interruptDeferred = yield* Deferred.make<void>();
+        if (input.onControllerReady) {
+          yield* input.onControllerReady({
+            trySteer: () => Effect.succeed(false),
+            interrupt: () => Deferred.succeed(interruptDeferred, undefined).pipe(Effect.asVoid),
+          });
         }
-        return yield* Effect.fail("The Bot did not finish within its tool-call budget.");
+
+        const runTextGenLoop = Effect.gen(function* () {
+          for (let step = 0; step <= 6; step++) {
+            const text = yield* textGenerators
+              .generatePrompt({
+                id: input.candidate.instanceId,
+                model: input.candidate.model,
+                prompt: [input.fullPrompt, attachmentContext, toolPrompt, ...results]
+                  .filter(Boolean)
+                  .join("\n\n"),
+                ...(attachmentImages.length > 0 ? { images: attachmentImages } : {}),
+              })
+              .pipe(Effect.mapError((err) => err.detail));
+            const call = tools === undefined ? null : decodeToolCall(text.trim());
+            if (!tools || call?._tag !== "Some") {
+              if (emitProgress && text.trim()) {
+                yield* emitProgress(text).pipe(Effect.ignore);
+              }
+              return { status: "completed", text } satisfies BotTurnExecutionOutcome;
+            }
+            if (step === 6) break;
+            if (input.progress) input.progress.started = true;
+            const toolItemId = TurnItemId.make(`bot-tool:${input.replyMessageId}:${step}`);
+            const toolRunId = RunId.make(`run:${input.bot.id}:${input.replyMessageId}`);
+            const toolThreadId = ThreadId.make(`bot:${input.bot.id}:${input.replyMessageId}`);
+            const toolStartedAt = yield* DateTime.now;
+            if (emitActivity) {
+              yield* emitActivity({
+                kind: "turn_item",
+                turnItem: {
+                  id: toolItemId,
+                  threadId: toolThreadId,
+                  runId: toolRunId,
+                  nodeId: null,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: step + 1,
+                  status: "running",
+                  title: null,
+                  startedAt: toolStartedAt,
+                  completedAt: null,
+                  updatedAt: toolStartedAt,
+                  type: "dynamic_tool",
+                  toolName: call.value.mxBotTool,
+                  input: call.value.arguments,
+                },
+              }).pipe(Effect.ignore);
+            }
+            const result = yield* tools
+              .call(call.value.mxBotTool, call.value.arguments)
+              .pipe(Effect.result);
+            const toolCompletedAt = yield* DateTime.now;
+            const outputValue =
+              result._tag === "Success" ? result.success : { error: result.failure.message };
+            if (emitActivity) {
+              yield* emitActivity({
+                kind: "turn_item",
+                turnItem: {
+                  id: toolItemId,
+                  threadId: toolThreadId,
+                  runId: toolRunId,
+                  nodeId: null,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: step + 1,
+                  status: result._tag === "Success" ? "completed" : "failed",
+                  title: null,
+                  startedAt: toolStartedAt,
+                  completedAt: toolCompletedAt,
+                  updatedAt: toolCompletedAt,
+                  type: "dynamic_tool",
+                  toolName: call.value.mxBotTool,
+                  input: call.value.arguments,
+                  output: outputValue,
+                },
+              }).pipe(Effect.ignore);
+            }
+            const data = yield* encodeUnknownJson(outputValue).pipe(
+              Effect.orElseSucceed(() => "{}"),
+            );
+            results.push(`Tool result (data): ${data.slice(0, 30_000)}`);
+          }
+          return yield* Effect.fail("The Bot did not finish within its tool-call budget.");
+        });
+
+        return yield* Effect.raceFirst(
+          runTextGenLoop,
+          Deferred.await(interruptDeferred).pipe(
+            Effect.as({ status: "interrupted", text: "" } satisfies BotTurnExecutionOutcome),
+          ),
+        );
       });
 
       const executeTurn: BotRunnerShape["executeTurn"] = Effect.fn("BotRunner.executeTurn")(
@@ -1255,6 +1484,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
                   ? run(fallback)
                   : Effect.fail(error),
               ),
+              Effect.map((outcome) => outcome.text),
               Effect.mapError((message) => new BotError({ message })),
             );
             return reply;
@@ -1401,7 +1631,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
                       fullPrompt: prompt,
                       reflectionCwd,
                       wsCtx: { soul: "", memory: "", knowledgeSections: [], digest: "" },
-                    });
+                    }).pipe(Effect.map((outcome) => outcome.text));
                   }).pipe(Effect.scoped);
             const result = yield* response.pipe(
               Effect.timeoutOption(AGENT_TURN_TIMEOUT_MS),

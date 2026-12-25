@@ -91,6 +91,35 @@ export function botMentionsAsText(text: string): string {
   );
 }
 
+export function hydrateBotMentionsInText(
+  text: string,
+  mentions: ReadonlyArray<BotMentionReference> | undefined,
+  bots: ReadonlyArray<BotMentionCandidate>,
+): string {
+  if (!mentions?.length || !text.includes("@")) return text;
+  const targets = mentions
+    .map((mention) => {
+      const bot = bots.find(
+        (candidate) => candidate.id === mention.botId && candidate.mentionToken,
+      );
+      return bot && bot.mentionToken
+        ? {
+            name: bot.name,
+            token: formatBotMention({ name: bot.name, mentionToken: bot.mentionToken }),
+          }
+        : null;
+    })
+    .filter((entry): entry is { readonly name: string; readonly token: string } => entry !== null)
+    .toSorted((a, b) => b.name.length - a.name.length);
+  if (targets.length === 0) return text;
+  const pattern = new RegExp(
+    `(${targets.map((target) => `@${target.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).join("|")})(?=$|[\\s,.;:!?，。；：！？、])`,
+    "g",
+  );
+  const byHandle = new Map(targets.map((target) => [`@${target.name}`, target.token]));
+  return text.replace(pattern, (match) => byHandle.get(match) ?? match);
+}
+
 export function matchBotMentions(
   bots: ReadonlyArray<BotMentionCandidate>,
   query: string,

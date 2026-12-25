@@ -87,6 +87,7 @@ export function BotComposerAttachmentStrip({
   images,
   preparingImages,
   files,
+  existingAttachments = [],
   environmentId,
   resolvedTheme,
   disabled,
@@ -94,10 +95,12 @@ export function BotComposerAttachmentStrip({
   onPreviewFile,
   onRemoveImage,
   onRemoveFile,
+  onRemoveExistingAttachment,
 }: {
   readonly images: ReadonlyArray<ComposerImageAttachment>;
   readonly preparingImages: ReadonlyArray<BotPreparingImage>;
   readonly files: ReadonlyArray<ComposerFileAttachment>;
+  readonly existingAttachments?: ReadonlyArray<ChatAttachment>;
   readonly environmentId: EnvironmentId;
   readonly resolvedTheme: "light" | "dark";
   readonly disabled: boolean;
@@ -105,19 +108,83 @@ export function BotComposerAttachmentStrip({
   readonly onPreviewFile: (target: BotFilePreviewTarget) => void;
   readonly onRemoveImage: (imageId: string) => void;
   readonly onRemoveFile: (fileId: string) => void;
+  readonly onRemoveExistingAttachment?: (attachmentId: string) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
+  const existingImages = existingAttachments.filter(isImageAttachment);
+  const existingFiles = existingAttachments.filter(isFileAttachment);
+  const existingImageResources = selectMessageImageResources(existingImages);
+  const existingPreviewUrls = useAssetUrls(environmentId, existingImageResources);
+  const existingPreviewById = new Map(
+    existingImageResources.flatMap((resource, index) => {
+      const url = existingPreviewUrls[index];
+      return url ? [[resource.attachmentId, url] as const] : [];
+    }),
+  );
 
-  if (images.length === 0 && preparingImages.length === 0 && files.length === 0) {
+  if (
+    images.length === 0 &&
+    preparingImages.length === 0 &&
+    files.length === 0 &&
+    existingImages.length === 0 &&
+    existingFiles.length === 0
+  ) {
     return null;
   }
 
+  const resolvedExistingImages: ChatImageAttachment[] = existingImages.map((attachment) => {
+    const previewUrl = existingPreviewById.get(attachment.id);
+    return previewUrl ? { ...attachment, previewUrl } : attachment;
+  });
+
   return (
     <div className="mb-3 flex flex-col gap-2">
-      {images.length > 0 || preparingImages.length > 0 ? (
+      {resolvedExistingImages.length > 0 || images.length > 0 || preparingImages.length > 0 ? (
         <div className="flex max-w-full flex-wrap gap-2">
+          {resolvedExistingImages.map((image) => (
+            <div
+              key={image.id}
+              className="relative h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-border/80 bg-background"
+            >
+              {image.previewUrl ? (
+                <button
+                  type="button"
+                  className="h-full w-full cursor-zoom-in"
+                  aria-label={gt("预览 {name}", { name: image.name })}
+                  onClick={() => {
+                    const preview = buildExpandedImagePreview(resolvedExistingImages, image.id);
+                    if (preview) onExpandImage(preview);
+                  }}
+                >
+                  <AttachmentImage
+                    src={image.previewUrl}
+                    alt={image.name}
+                    name={image.name}
+                    mimeType={image.mimeType}
+                    className="h-full w-full object-cover"
+                  />
+                </button>
+              ) : (
+                <span className="flex size-full items-center justify-center text-muted-foreground">
+                  <ImageIcon aria-hidden="true" className="size-4" />
+                </span>
+              )}
+              {onRemoveExistingAttachment ? (
+                <Button
+                  variant="media-close"
+                  size="icon-xs"
+                  className="absolute top-1 right-1"
+                  disabled={disabled}
+                  aria-label={gt("移除 {name}", { name: image.name })}
+                  onClick={() => onRemoveExistingAttachment(image.id)}
+                >
+                  <XIcon />
+                </Button>
+              ) : null}
+            </div>
+          ))}
           {[
             ...images.map((image) => ({ image, ready: image })),
             ...preparingImages.map((image) => ({ image, ready: null })),
@@ -205,8 +272,44 @@ export function BotComposerAttachmentStrip({
         </div>
       ) : null}
 
-      {files.length > 0 ? (
+      {existingFiles.length > 0 || files.length > 0 ? (
         <div className="flex flex-wrap gap-1.5">
+          {existingFiles.map((file) => (
+            <div
+              key={file.id}
+              className="flex max-w-full min-w-0 items-center gap-2 rounded-lg border border-border/80 bg-background/80 px-2.5 py-1.5 text-xs text-foreground"
+            >
+              <PierreEntryIcon pathValue={file.name} kind="file" theme={resolvedTheme} />
+              <button
+                type="button"
+                className="max-w-44 min-w-0 truncate text-left font-medium hover:underline"
+                onClick={() =>
+                  onPreviewFile({
+                    name: file.name,
+                    mimeType: file.mimeType,
+                    sizeBytes: file.sizeBytes,
+                    attachmentId: file.id,
+                  })
+                }
+              >
+                {file.name}
+              </button>
+              <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
+                {formatAttachmentSize(file.sizeBytes, messages)}
+              </span>
+              {onRemoveExistingAttachment ? (
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  disabled={disabled}
+                  aria-label={gt("移除 {name}", { name: file.name })}
+                  onClick={() => onRemoveExistingAttachment(file.id)}
+                >
+                  <XIcon />
+                </Button>
+              ) : null}
+            </div>
+          ))}
           {files.map((file) => {
             const upload = uploadsByImageId[file.id];
             return (

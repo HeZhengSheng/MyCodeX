@@ -2140,6 +2140,22 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:bot:send-message",
       tag: WS_METHODS.botsSendMessage,
     }),
+    interruptBotSession: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:interrupt-session",
+      tag: WS_METHODS.botsInterruptSession,
+    }),
+    promoteBotQueuedMessage: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:promote-queued-message",
+      tag: WS_METHODS.botsPromoteQueuedMessage,
+    }),
+    updateBotQueuedMessage: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:update-queued-message",
+      tag: WS_METHODS.botsUpdateQueuedMessage,
+    }),
+    cancelBotQueuedMessage: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot:cancel-queued-message",
+      tag: WS_METHODS.botsCancelQueuedMessage,
+    }),
     createBotSession: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:bot:create-session",
       tag: WS_METHODS.botsCreateSession,

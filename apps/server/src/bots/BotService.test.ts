@@ -1,7 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ChatAttachmentId, type ChatAttachment } from "@t3tools/contracts";
+import {
+  ChatAttachmentId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+  type ChatAttachment,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -653,6 +660,393 @@ it.effect(
           primaryModelOptions: null,
         });
         assert.isUndefined(cleared.bot.primaryModelOptions);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "interrupts an active session preserving partial text/items, holds queued messages, and supports promote/update/cancel",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-stop-queue-test-" });
+      const layer = BotService.layer.pipe(
+        Layer.provide(
+          ServerConfig.layerTest(baseDir, baseDir).pipe(Layer.provide(NodeServices.layer)),
+        ),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(NodeServices.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* BotService;
+        const created = yield* service.upsert({
+          name: "Ethan",
+          soul: "研发工程师",
+          primaryModel: "mock",
+        });
+        const mainSessionId = created.bot.sessions![0]!.id;
+        const sideCreated = yield* service.createSession({
+          botId: created.bot.id,
+          title: "支线 A",
+        });
+        const sideSessionId = sideCreated.sessionId;
+
+        const turn1Started = yield* Deferred.make<void>();
+        const turn1Gate = yield* Deferred.make<void>();
+        const promptsSeen: string[] = [];
+
+        yield* service.registerTurnExecutor((execInput) =>
+          Effect.gen(function* () {
+            promptsSeen.push(execInput.userText);
+            if (execInput.userText === "第一轮任务") {
+              const interruptGate = yield* Deferred.make<void>();
+              if (execInput.onControllerReady) {
+                yield* execInput.onControllerReady({
+                  trySteer: () => Effect.succeed(false),
+                  interrupt: () => Deferred.succeed(interruptGate, undefined).pipe(Effect.asVoid),
+                });
+              }
+              const startedAt = yield* DateTime.now;
+              if (execInput.onActivity) {
+                yield* execInput.onActivity({
+                  kind: "turn_item",
+                  turnItem: {
+                    id: TurnItemId.make("item_partial_1"),
+                    threadId: ThreadId.make("bot:test:1"),
+                    runId: RunId.make("run_1"),
+                    nodeId: null,
+                    providerThreadId: null,
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: 1,
+                    status: "running",
+                    title: null,
+                    startedAt,
+                    completedAt: null,
+                    updatedAt: startedAt,
+                    type: "reasoning",
+                    text: "正在分析源码",
+                    streaming: true,
+                  },
+                });
+              }
+              if (execInput.onProgress) {
+                yield* execInput.onProgress("已经写了一半的方案");
+              }
+              yield* Deferred.succeed(turn1Started, undefined);
+              const raced = yield* Effect.raceFirst(
+                Deferred.await(turn1Gate).pipe(Effect.as("completed" as const)),
+                Deferred.await(interruptGate).pipe(Effect.as("interrupted" as const)),
+              );
+              if (raced === "interrupted") {
+                return { status: "interrupted", text: "已经写了一半的方案" } as const;
+              }
+              return { status: "completed", text: "完整回复" } as const;
+            }
+            return { status: "completed", text: `完成：${execInput.userText}` } as const;
+          }),
+        );
+
+        // Start turn 1 on main session without blocking.
+        yield* service.sendMessage({
+          botId: created.bot.id,
+          sessionId: mainSessionId,
+          text: "第一轮任务",
+          waitForCompletion: false,
+        });
+        yield* Deferred.await(turn1Started);
+
+        // Queue two follow-ups on main session while turn 1 is running.
+        const queued1 = yield* service.sendMessage({
+          botId: created.bot.id,
+          sessionId: mainSessionId,
+          text: "排队的第二条",
+          dispatchMode: "queue",
+          waitForCompletion: false,
+        });
+        const queued2 = yield* service.sendMessage({
+          botId: created.bot.id,
+          sessionId: mainSessionId,
+          text: "排队的第三条",
+          dispatchMode: "queue",
+          waitForCompletion: false,
+        });
+        const mainBeforeStop = queued2.bot.sessions?.find((s) => s.id === mainSessionId);
+        assert.strictEqual(mainBeforeStop?.queuedMessages?.length, 2);
+        assert.isUndefined(mainBeforeStop?.queuedMessages?.[0]?.held);
+
+        // Running a turn in side session remains completely isolated from main session.
+        const sideRes = yield* service.sendMessage({
+          botId: created.bot.id,
+          sessionId: sideSessionId,
+          text: "支线独立任务",
+        });
+        const sideSession = sideRes.bot.sessions?.find((s) => s.id === sideSessionId);
+        assert.strictEqual(sideSession?.messages.at(-1)?.text, "完成：支线独立任务");
+        assert.isUndefined(sideSession?.queuedMessages);
+
+        // Stop main session: partial text + settled interrupted turnItem remain, queued items become held and do NOT auto-run.
+        const stopRes = yield* service.interruptSession({
+          botId: created.bot.id,
+          sessionId: mainSessionId,
+        });
+        assert.strictEqual(stopRes.interrupted, true);
+        assert.deepStrictEqual(promptsSeen, ["第一轮任务", "支线独立任务"]);
+
+        const afterStopBot = yield* service.getStoredBot(created.bot.id);
+        assert.isFalse(afterStopBot.paused);
+        const afterStopMain = afterStopBot.sessions?.find((s) => s.id === mainSessionId);
+        const stoppedMsg = afterStopMain?.messages.at(-1);
+        assert.strictEqual(stoppedMsg?.status, "interrupted");
+        assert.strictEqual(stoppedMsg?.text, "已经写了一半的方案");
+        assert.strictEqual(stoppedMsg?.turnItems?.[0]?.status, "interrupted");
+        assert.strictEqual(afterStopMain?.queuedMessages?.length, 2);
+        assert.isTrue(afterStopMain?.queuedMessages?.every((q) => q.held === true));
+
+        // Sending a new idle message runs that message while keeping held queued items paused.
+        const idleFollowUp = yield* service.sendMessage({
+          botId: created.bot.id,
+          sessionId: mainSessionId,
+          text: "先只回答这个新问题",
+        });
+        const afterIdleFollowUp = idleFollowUp.bot.sessions?.find((s) => s.id === mainSessionId);
+        assert.strictEqual(afterIdleFollowUp?.messages.at(-1)?.text, "完成：先只回答这个新问题");
+        assert.strictEqual(afterIdleFollowUp?.queuedMessages?.length, 2);
+        assert.isTrue(afterIdleFollowUp?.queuedMessages?.every((q) => q.held === true));
+
+        // Update first held queued message, cancel second, then manually promote first.
+        const q1Id = afterStopMain!.queuedMessages![0]!.id;
+        const q2Id = afterStopMain!.queuedMessages![1]!.id;
+        const updatedQueueRes = yield* service.updateQueuedMessage({
+          botId: created.bot.id,
+          sessionId: mainSessionId,
+          queuedMessageId: q1Id,
+          text: "修改后的第二条",
+        });
+        assert.strictEqual(
+          updatedQueueRes.bot.sessions?.find((s) => s.id === mainSessionId)?.queuedMessages?.[0]
+            ?.text,
+          "修改后的第二条",
+        );
+
+        const cancelledQueueRes = yield* service.cancelQueuedMessage({
+          botId: created.bot.id,
+          sessionId: mainSessionId,
+          queuedMessageId: q2Id,
+        });
+        assert.strictEqual(
+          cancelledQueueRes.bot.sessions?.find((s) => s.id === mainSessionId)?.queuedMessages
+            ?.length,
+          1,
+        );
+
+        const promotedSettled = yield* service.subscribeList().pipe(
+          Stream.filter(
+            (list) =>
+              list.bots
+                .find((b) => b.id === created.bot.id)
+                ?.sessions?.find((s) => s.id === mainSessionId)
+                ?.messages.some((m) => m.role === "bot" && m.text === "完成：修改后的第二条") ??
+              false,
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* service.promoteQueuedMessage({
+          botId: created.bot.id,
+          sessionId: mainSessionId,
+          queuedMessageId: q1Id,
+        });
+        yield* Fiber.join(promotedSettled);
+        const finalBot = yield* service.getStoredBot(created.bot.id);
+        const finalMain = finalBot.sessions?.find((s) => s.id === mainSessionId);
+        assert.isUndefined(finalMain?.queuedMessages);
+        assert.strictEqual(finalMain?.messages.at(-1)?.text, "完成：修改后的第二条");
+        assert.strictEqual(queued1.bot.id, created.bot.id);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "supports native steer, fallback graceful-interrupt-then-steer, failure queue hold, and @mention forced queue",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-steer-test-" });
+      const layer = BotService.layer.pipe(
+        Layer.provide(
+          ServerConfig.layerTest(baseDir, baseDir).pipe(Layer.provide(NodeServices.layer)),
+        ),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(NodeServices.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* BotService;
+        const mainBot = (yield* service.upsert({
+          name: "Ethan",
+          soul: "研发",
+          primaryModel: "mock",
+        })).bot;
+        const otherBot = (yield* service.upsert({
+          name: "Daisy",
+          soul: "产品",
+          primaryModel: "mock",
+        })).bot;
+        const sessionId = mainBot.sessions![0]!.id;
+
+        const nativeTurnStarted = yield* Deferred.make<void>();
+        const nativeTurnRelease = yield* Deferred.make<void>();
+        const fallbackTurnStarted = yield* Deferred.make<void>();
+        const failTurnStarted = yield* Deferred.make<void>();
+        const failTurnRelease = yield* Deferred.make<void>();
+        const nativeSteersSeen: string[] = [];
+
+        yield* service.registerTurnExecutor((execInput) =>
+          Effect.gen(function* () {
+            if (execInput.userText === "原生引导主轮") {
+              if (execInput.onControllerReady) {
+                yield* execInput.onControllerReady({
+                  trySteer: (steerInput) =>
+                    Effect.sync(() => {
+                      nativeSteersSeen.push(steerInput.text);
+                      return true;
+                    }),
+                  interrupt: () => Effect.void,
+                });
+              }
+              yield* Deferred.succeed(nativeTurnStarted, undefined);
+              yield* Deferred.await(nativeTurnRelease);
+              return { status: "completed", text: "已结合原生引导完成" } as const;
+            }
+            if (execInput.userText === "不支持原生引导的轮次") {
+              const interruptGate = yield* Deferred.make<void>();
+              if (execInput.onControllerReady) {
+                yield* execInput.onControllerReady({
+                  trySteer: () => Effect.succeed(false),
+                  interrupt: () => Deferred.succeed(interruptGate, undefined).pipe(Effect.asVoid),
+                });
+              }
+              if (execInput.onProgress) {
+                yield* execInput.onProgress("旧方向的半截输出");
+              }
+              yield* Deferred.succeed(fallbackTurnStarted, undefined);
+              yield* Deferred.await(interruptGate);
+              return { status: "interrupted", text: "旧方向的半截输出" } as const;
+            }
+            if (execInput.userText === "触发失败保底的轮次") {
+              if (execInput.onControllerReady) {
+                yield* execInput.onControllerReady({
+                  trySteer: () => Effect.succeed(false),
+                  interrupt: () => Effect.void,
+                });
+              }
+              yield* Deferred.succeed(failTurnStarted, undefined);
+              yield* Deferred.await(failTurnRelease);
+              return "⚠️ 模拟模型失败";
+            }
+            return { status: "completed", text: `新轮完成：${execInput.userText}` } as const;
+          }),
+        );
+
+        // 1. Native steer + @mention forced queue while running.
+        const nativeTurn = yield* service
+          .sendMessage({
+            botId: mainBot.id,
+            sessionId,
+            text: "原生引导主轮",
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(nativeTurnStarted);
+
+        yield* service.sendMessage({
+          botId: mainBot.id,
+          sessionId,
+          text: "请优先检查安全边界",
+          dispatchMode: "steer",
+          waitForCompletion: false,
+        });
+        assert.deepStrictEqual(nativeSteersSeen, ["请优先检查安全边界"]);
+
+        // @otherBot even with dispatchMode="steer" MUST queue instead of steering!
+        const mentionQueuedRes = yield* service.sendMessage({
+          botId: mainBot.id,
+          sessionId,
+          text: "@Daisy 请核对需求",
+          mentions: [{ botId: otherBot.id, token: otherBot.mentionToken! }],
+          dispatchMode: "steer",
+          waitForCompletion: false,
+        });
+        assert.deepStrictEqual(nativeSteersSeen, ["请优先检查安全边界"]);
+        const queuedMentionId = mentionQueuedRes.bot.sessions?.find((s) => s.id === sessionId)
+          ?.queuedMessages?.[0]?.id;
+        assert.isDefined(queuedMentionId);
+
+        // Promoting an @mention queued item while a turn is running is rejected.
+        const promoteMentionErr = yield* service
+          .promoteQueuedMessage({
+            botId: mainBot.id,
+            sessionId,
+            queuedMessageId: queuedMentionId!,
+          })
+          .pipe(Effect.flip);
+        assert.include(promoteMentionErr.message, "Cannot steer");
+
+        // Complete native turn; queued @mention item drains after turn settles.
+        yield* Deferred.succeed(nativeTurnRelease, undefined);
+        const afterNative = yield* Fiber.join(nativeTurn);
+        const afterNativeSession = afterNative.bot.sessions?.find((s) => s.id === sessionId);
+        assert.isUndefined(afterNativeSession?.queuedMessages);
+
+        // 2. Fallback steer (trySteer=false) interrupts current turn preserving partial text, then runs steer prompt.
+        yield* service.sendMessage({
+          botId: mainBot.id,
+          sessionId,
+          text: "不支持原生引导的轮次",
+          waitForCompletion: false,
+        });
+        yield* Deferred.await(fallbackTurnStarted);
+
+        const fallbackSteerRes = yield* service.sendMessage({
+          botId: mainBot.id,
+          sessionId,
+          text: "改用方案 B",
+          dispatchMode: "steer",
+          waitForCompletion: true,
+        });
+        const fallbackMessages =
+          fallbackSteerRes.bot.sessions?.find((s) => s.id === sessionId)?.messages ?? [];
+        const interruptedMsg = fallbackMessages.find(
+          (m) => m.role === "bot" && m.text === "旧方向的半截输出",
+        );
+        assert.strictEqual(interruptedMsg?.status, "interrupted");
+        assert.strictEqual(fallbackMessages.at(-1)?.text, "新轮完成：改用方案 B");
+        assert.strictEqual(fallbackMessages.at(-1)?.status, "completed");
+
+        // 3. Failed turn automatically holds queued items instead of auto-sending them.
+        const failTurn = yield* service
+          .sendMessage({
+            botId: mainBot.id,
+            sessionId,
+            text: "触发失败保底的轮次",
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(failTurnStarted);
+        yield* service.sendMessage({
+          botId: mainBot.id,
+          sessionId,
+          text: "失败后不应自动发出的消息",
+          dispatchMode: "queue",
+          waitForCompletion: false,
+        });
+        yield* Deferred.succeed(failTurnRelease, undefined);
+        const failedRes = yield* Fiber.join(failTurn);
+        const failedSession = failedRes.bot.sessions?.find((s) => s.id === sessionId);
+        assert.strictEqual(failedSession?.messages.at(-1)?.status, "failed");
+        assert.strictEqual(failedSession?.queuedMessages?.length, 1);
+        assert.isTrue(failedSession?.queuedMessages?.[0]?.held);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(NodeServices.layer)),
 );

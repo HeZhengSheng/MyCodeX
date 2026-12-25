@@ -1,6 +1,7 @@
 import {
   BotId,
   BotSessionId,
+  DEFAULT_UNIFIED_SETTINGS,
   EnvironmentId,
   IsoDateTime,
   ProjectId,
@@ -11,6 +12,7 @@ import {
   TurnItemId,
   type BotChatMessage,
   type BotDispatchRequest,
+  type BotQueuedMessage,
   type BotRecord,
   type BotSession,
   type ServerProvider,
@@ -32,18 +34,37 @@ const mockDirectory = vi.fn<
 >();
 
 const mockSendMessage = vi.fn();
+const mockInterruptSession = vi.fn(async () => ({
+  _tag: "Success" as const,
+  value: { interrupted: true },
+}));
+const mockPromoteQueued = vi.fn(async () => ({ _tag: "Success" as const, value: {} }));
+const mockUpdateQueued = vi.fn(async () => ({ _tag: "Success" as const, value: {} }));
+const mockCancelQueued = vi.fn(async () => ({ _tag: "Success" as const, value: {} }));
 const mockUpsertBot = vi.fn(async () => ({ _tag: "Success" as const, value: {} }));
 const mockDeleteSession = vi.fn(async () => ({ _tag: "Success" as const, value: {} }));
 const mockSetConversationArchived = vi.fn(async () => ({ _tag: "Success" as const, value: {} }));
 const mockNavigate = vi.fn();
 const mockProviders = vi.fn<() => ReadonlyArray<ServerProvider>>(() => []);
 let mockCanArchive = true;
+let mockFollowUpBehavior: "queue" | "steer" = "steer";
 
 vi.mock("./botMentions", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./botMentions")>();
   return {
     ...actual,
     useBotDirectory: () => mockDirectory(),
+  };
+});
+
+vi.mock("../../hooks/useSettings", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../hooks/useSettings")>();
+  return {
+    ...actual,
+    useEnvironmentSettings: () => ({
+      ...DEFAULT_UNIFIED_SETTINGS,
+      followUpBehavior: mockFollowUpBehavior,
+    }),
   };
 });
 
@@ -64,6 +85,26 @@ vi.mock("../../state/server", async (importOriginal) => {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
+      sendBotMessage: {
+        ...actual.serverEnvironment.sendBotMessage,
+        permissionAtom: () => allow,
+      },
+      interruptBotSession: {
+        ...actual.serverEnvironment.interruptBotSession,
+        permissionAtom: () => allow,
+      },
+      promoteBotQueuedMessage: {
+        ...actual.serverEnvironment.promoteBotQueuedMessage,
+        permissionAtom: () => allow,
+      },
+      updateBotQueuedMessage: {
+        ...actual.serverEnvironment.updateBotQueuedMessage,
+        permissionAtom: () => allow,
+      },
+      cancelBotQueuedMessage: {
+        ...actual.serverEnvironment.cancelBotQueuedMessage,
+        permissionAtom: () => allow,
+      },
       setBotConversationArchived: {
         ...actual.serverEnvironment.setBotConversationArchived,
         permissionAtom: () => (mockCanArchive ? allow : deny),
@@ -76,6 +117,18 @@ vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (cmd: { label?: string }) => {
     if (cmd?.label === "environment-data:server:bot:send-message") {
       return mockSendMessage;
+    }
+    if (cmd?.label === "environment-data:server:bot:interrupt-session") {
+      return mockInterruptSession;
+    }
+    if (cmd?.label === "environment-data:server:bot:promote-queued-message") {
+      return mockPromoteQueued;
+    }
+    if (cmd?.label === "environment-data:server:bot:update-queued-message") {
+      return mockUpdateQueued;
+    }
+    if (cmd?.label === "environment-data:server:bot:cancel-queued-message") {
+      return mockCancelQueued;
     }
     if (cmd?.label === "environment-data:server:bot:upsert") {
       return mockUpsertBot;
@@ -141,13 +194,29 @@ function makeBot(messages: BotRecord["messages"]): BotRecord {
   };
 }
 
-function createProfileScope(options?: { canArchive?: boolean }) {
+function createProfileScope(options?: {
+  canArchive?: boolean;
+  followUpBehavior?: "queue" | "steer";
+}) {
   mockCanArchive = options?.canArchive ?? true;
+  mockFollowUpBehavior = options?.followUpBehavior ?? "steer";
   return {
     [Symbol.dispose]() {
       mockCanArchive = true;
+      mockFollowUpBehavior = "steer";
       setUserProfile(null);
       mockSendMessage.mockReset();
+      mockInterruptSession.mockReset();
+      mockInterruptSession.mockImplementation(async () => ({
+        _tag: "Success" as const,
+        value: { interrupted: true },
+      }));
+      mockPromoteQueued.mockReset();
+      mockPromoteQueued.mockImplementation(async () => ({ _tag: "Success" as const, value: {} }));
+      mockUpdateQueued.mockReset();
+      mockUpdateQueued.mockImplementation(async () => ({ _tag: "Success" as const, value: {} }));
+      mockCancelQueued.mockReset();
+      mockCancelQueued.mockImplementation(async () => ({ _tag: "Success" as const, value: {} }));
       mockUpsertBot.mockClear();
       mockDeleteSession.mockClear();
       mockSetConversationArchived.mockClear();
@@ -278,7 +347,7 @@ it("clears the composer immediately and keeps editing responsive while the Bot i
   await userEvent.click(editor!);
   await userEvent.type(editor!, "帮我查一下数据");
 
-  const sendBtn = screen.getByRole("button", { name: "发送" });
+  const sendBtn = screen.getByRole("button", { name: "Submit message" });
   await userEvent.click(sendBtn);
 
   // Composer clears immediately without waiting for the server turn to complete.
@@ -649,6 +718,8 @@ it("renders minimap and segmented windowing in read-only collaboration view", as
   const minimap = screen.container.querySelector('[data-testid="timeline-minimap"]');
   expect(minimap).not.toBeNull();
   expect(minimap?.querySelectorAll("[data-minimap-strip]").length).toBe(40);
+  expect(screen.container.querySelector('[data-bot-composer-root="true"]')).toBeNull();
+  expect(screen.container.querySelector('[data-bot-queue="true"]')).toBeNull();
 });
 
 it("caps top side tabs and supports search, clear, keyboard navigation, and collapsible archived group in the all-conversations menu", async () => {
@@ -870,4 +941,356 @@ it("still allows deleting an empty side tab even when archive permission is disa
     input: { botId: BOT_ID, sessionId: BotSessionId.make("sess_empty_no_perm") },
   });
   expect(mockSetConversationArchived).not.toHaveBeenCalled();
+});
+
+it("shows red stop button while running with empty composer, guards double clicks, and gently marks interrupted replies", async () => {
+  using _scope = createProfileScope();
+  const nowIso = IsoDateTime.make("2026-12-24T09:02:00.000Z");
+  const stopDeferred = Promise.withResolvers<{
+    _tag: "Success";
+    value: { interrupted: boolean };
+  }>();
+  mockInterruptSession.mockImplementation(() => stopDeferred.promise);
+
+  mockDirectory.mockReturnValue({
+    bots: [
+      makeBot([
+        {
+          id: "msg_user_1",
+          role: "user",
+          sender: "我 (主人)",
+          text: "长任务",
+          createdAt: nowIso,
+        },
+        {
+          id: "msg_bot_running",
+          role: "bot",
+          sender: "Alam",
+          text: "正在输出一半的内容",
+          status: "running",
+          startedAt: nowIso,
+          createdAt: nowIso,
+        },
+      ]),
+    ],
+    dispatches: [],
+  });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={SESSION_ID} />
+    </SidebarProvider>,
+  );
+
+  const stopBtn = screen.getByRole("button", { name: "Stop generation" });
+  await expect.element(stopBtn).toBeVisible();
+  await userEvent.click(stopBtn);
+
+  expect(mockInterruptSession).toHaveBeenCalledTimes(1);
+  expect(mockInterruptSession).toHaveBeenCalledWith({
+    environmentId: ENV_ID,
+    input: { botId: BOT_ID, sessionId: SESSION_ID },
+  });
+
+  // Anti-double-click pending state disables Stop button until settled.
+  const stoppingBtn = screen.getByRole("button", { name: "Stopping" });
+  await expect.element(stoppingBtn).toBeDisabled();
+
+  stopDeferred.resolve({ _tag: "Success", value: { interrupted: true } });
+  mockDirectory.mockReturnValue({
+    bots: [
+      makeBot([
+        {
+          id: "msg_user_1",
+          role: "user",
+          sender: "我 (主人)",
+          text: "长任务",
+          createdAt: nowIso,
+        },
+        {
+          id: "msg_bot_running",
+          role: "bot",
+          sender: "Alam",
+          text: "正在输出一半的内容",
+          status: "interrupted",
+          startedAt: nowIso,
+          completedAt: nowIso,
+          createdAt: nowIso,
+        },
+      ]),
+    ],
+    dispatches: [],
+  });
+
+  await screen.rerender(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={SESSION_ID} />
+    </SidebarProvider>,
+  );
+
+  await expect.element(screen.getByText("正在输出一半的内容")).toBeVisible();
+  const interruptedTag = screen.container.querySelector('[data-bot-message-interrupted="true"]');
+  expect(interruptedTag).not.toBeNull();
+  expect(interruptedTag?.textContent).toContain("Interrupted");
+});
+
+it("switches between steer and queue per settings, supports modifier override, and forces queue on @Bot mentions", async () => {
+  using _scope = createProfileScope({ followUpBehavior: "steer" });
+  const nowIso = IsoDateTime.make("2026-12-24T09:02:00.000Z");
+  mockSendMessage.mockImplementation(async () => ({ _tag: "Success" as const, value: {} }));
+
+  const reviewerBot: BotRecord = {
+    ...makeBot([]),
+    id: BotId.make("bot_daisy"),
+    name: "Daisy",
+    mentionToken: "bmn_00000000-0000-0000-0000-000000000002",
+    sessions: [
+      {
+        id: BotSessionId.make("sess_daisy"),
+        title: "主对话",
+        messages: [],
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+    ],
+  };
+
+  const runningBot = makeBot([
+    {
+      id: "msg_user_1",
+      role: "user",
+      sender: "我 (主人)",
+      text: "进行中任务",
+      createdAt: nowIso,
+    },
+    {
+      id: "msg_bot_live",
+      role: "bot",
+      sender: "Alam",
+      text: "",
+      status: "running",
+      startedAt: nowIso,
+      createdAt: nowIso,
+    },
+  ]);
+
+  mockDirectory.mockReturnValue({
+    bots: [runningBot, reviewerBot],
+    dispatches: [],
+  });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={SESSION_ID} />
+    </SidebarProvider>,
+  );
+
+  const editor = screen.container.querySelector('[contenteditable="true"]') as HTMLElement;
+  await userEvent.click(editor);
+  await userEvent.type(editor, "   ");
+  await expect.element(screen.getByRole("button", { name: "Stop generation" })).toBeVisible();
+  await userEvent.clear(editor);
+  await userEvent.type(editor, "改用方案 B");
+
+  // Default followUpBehavior is "steer".
+  const steerBtn = screen.getByRole("button", { name: "Steer message" });
+  await expect.element(steerBtn).toBeVisible();
+  await userEvent.click(steerBtn);
+  expect(mockSendMessage).toHaveBeenLastCalledWith({
+    environmentId: ENV_ID,
+    input: expect.objectContaining({
+      botId: BOT_ID,
+      sessionId: SESSION_ID,
+      text: "改用方案 B",
+      dispatchMode: "steer",
+      waitForCompletion: false,
+    }),
+  });
+
+  // Holding Ctrl/Cmd+Enter sends alternate ("queue" when default is "steer").
+  await userEvent.click(editor);
+  await userEvent.type(editor, "先排进队列");
+  await userEvent.keyboard(
+    navigator.platform.toLowerCase().includes("mac")
+      ? "{Meta>}{Enter}{/Meta}"
+      : "{Control>}{Enter}{/Control}",
+  );
+  expect(mockSendMessage).toHaveBeenLastCalledWith({
+    environmentId: ENV_ID,
+    input: expect.objectContaining({
+      text: "先排进队列",
+      dispatchMode: "queue",
+      waitForCompletion: false,
+    }),
+  });
+
+  // Mentioning @Daisy while running forces queue mode even though followUpBehavior is "steer".
+  await userEvent.click(editor);
+  await userEvent.type(editor, "@Dai");
+  await expect.element(screen.getByText("@Daisy", { exact: true })).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await userEvent.type(editor, "协同一下");
+  await expect.element(screen.getByRole("button", { name: "Queue message" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Queue message" }));
+  expect(mockSendMessage).toHaveBeenLastCalledWith({
+    environmentId: ENV_ID,
+    input: expect.objectContaining({
+      text: "@Daisy 协同一下",
+      mentions: [{ botId: reviewerBot.id, token: reviewerBot.mentionToken }],
+      dispatchMode: "queue",
+      waitForCompletion: false,
+    }),
+  });
+});
+
+it("renders queued messages with collapse, paused badge, send now, edit in composer, remove, and isolates per session", async () => {
+  using _scope = createProfileScope();
+  const nowIso = IsoDateTime.make("2026-12-24T09:02:00.000Z");
+  const sideSessionId = BotSessionId.make("sess_side_isolated");
+  const queuedItems: BotQueuedMessage[] = [
+    {
+      id: "q_1",
+      text: "第一条暂挂消息",
+      sender: "我 (主人)",
+      held: true,
+      createdAt: nowIso,
+    },
+    {
+      id: "q_2",
+      text: "第二条消息",
+      sender: "我 (主人)",
+      held: true,
+      createdAt: nowIso,
+    },
+    {
+      id: "q_3",
+      text: "第三条消息",
+      sender: "我 (主人)",
+      held: true,
+      createdAt: nowIso,
+    },
+    {
+      id: "q_4",
+      text: "第四条消息",
+      sender: "我 (主人)",
+      held: true,
+      createdAt: nowIso,
+    },
+  ];
+
+  const mainSession: BotSession = {
+    id: SESSION_ID,
+    title: "主对话",
+    messages: [
+      {
+        id: "msg_user_1",
+        role: "user",
+        sender: "我 (主人)",
+        text: "前一条",
+        createdAt: nowIso,
+      },
+      {
+        id: "msg_bot_int",
+        role: "bot",
+        sender: "Alam",
+        text: "半截回复",
+        status: "interrupted",
+        createdAt: nowIso,
+      },
+    ],
+    queuedMessages: queuedItems,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+  const sideSession: BotSession = {
+    id: sideSessionId,
+    title: "支线对话",
+    messages: [
+      {
+        id: "msg_side_u",
+        role: "user",
+        sender: "我 (主人)",
+        text: "支线问题",
+        createdAt: nowIso,
+      },
+    ],
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  mockDirectory.mockReturnValue({
+    bots: [
+      {
+        ...makeBot(mainSession.messages),
+        sessions: [mainSession, sideSession],
+      },
+    ],
+    dispatches: [],
+  });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={SESSION_ID} />
+    </SidebarProvider>,
+  );
+
+  // Dashed queue container sits above composer and collapses >3 items.
+  const queueSection = screen.container.querySelector('[data-bot-queue="true"]');
+  expect(queueSection).not.toBeNull();
+  await expect.element(screen.getByText("第一条暂挂消息")).toBeVisible();
+  await expect.element(screen.getByText("Paused").first()).toBeVisible();
+  expect(screen.container.textContent).not.toContain("第四条消息");
+
+  await userEvent.click(screen.getByRole("button", { name: /Show all 4 queued/ }));
+  await expect.element(screen.getByText("第四条消息")).toBeVisible();
+
+  // Edit first queued message in composer, cancel with Escape, then edit and save.
+  await userEvent.click(screen.getByRole("button", { name: "Edit queued message" }).first());
+  await expect.element(screen.getByText("Editing in the composer")).toBeVisible();
+  const editor = screen.container.querySelector('[contenteditable="true"]') as HTMLElement;
+  await expect.poll(() => editor.textContent ?? "").toContain("第一条暂挂消息");
+
+  await userEvent.keyboard("{Escape}");
+  await expect.poll(() => editor.textContent?.trim() ?? "").toBe("");
+
+  await userEvent.click(screen.getByRole("button", { name: "Edit queued message" }).first());
+  await expect.poll(() => editor.textContent ?? "").toContain("第一条暂挂消息");
+  await userEvent.click(editor);
+  await userEvent.type(editor, "·已修订");
+  await userEvent.click(screen.getByRole("button", { name: "Update queued message" }));
+  expect(mockUpdateQueued).toHaveBeenCalledWith({
+    environmentId: ENV_ID,
+    input: {
+      botId: BOT_ID,
+      sessionId: SESSION_ID,
+      queuedMessageId: "q_1",
+      text: "第一条暂挂消息·已修订",
+      attachments: [],
+    },
+  });
+
+  // Send now and Remove from queue trigger promote/cancel RPCs.
+  const sendNowButtons = screen.getByRole("button", { name: "Send now" }).all();
+  await userEvent.click(sendNowButtons[0]!);
+  expect(mockPromoteQueued).toHaveBeenCalledWith({
+    environmentId: ENV_ID,
+    input: { botId: BOT_ID, sessionId: SESSION_ID, queuedMessageId: "q_1" },
+  });
+
+  const removeButtons = screen.container.querySelectorAll(
+    'button[aria-label="Remove queued message"]',
+  );
+  await userEvent.click(removeButtons[1]!);
+  expect(mockCancelQueued).toHaveBeenCalledWith({
+    environmentId: ENV_ID,
+    input: { botId: BOT_ID, sessionId: SESSION_ID, queuedMessageId: "q_2" },
+  });
+
+  // Switching to side session isolates queue state (side session shows no queue strip).
+  await screen.rerender(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={sideSessionId} />
+    </SidebarProvider>,
+  );
+  expect(screen.container.querySelector('[data-bot-queue="true"]')).toBeNull();
 });

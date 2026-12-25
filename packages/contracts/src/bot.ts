@@ -173,8 +173,28 @@ export const BotDispatchActionInput = Schema.Struct({
 });
 export type BotDispatchActionInput = typeof BotDispatchActionInput.Type;
 
-export const BotChatMessageStatus = Schema.Literals(["running", "completed", "failed"]);
+export const BotChatMessageStatus = Schema.Literals([
+  "running",
+  "completed",
+  "failed",
+  "interrupted",
+]);
 export type BotChatMessageStatus = typeof BotChatMessageStatus.Type;
+
+export const BotMessageDispatchMode = Schema.Literals(["auto", "queue", "steer"]);
+export type BotMessageDispatchMode = typeof BotMessageDispatchMode.Type;
+
+export const BotQueuedMessage = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  text: Schema.String,
+  attachments: Schema.optional(Schema.Array(ChatAttachment)),
+  sender: TrimmedNonEmptyString,
+  mentions: Schema.optional(Schema.Array(BotMentionReference).check(Schema.isMaxLength(8))),
+  held: Schema.optional(Schema.Boolean),
+  createdAt: IsoDateTime,
+  updatedAt: Schema.optional(IsoDateTime),
+});
+export type BotQueuedMessage = typeof BotQueuedMessage.Type;
 
 export const BotChatMessage = Schema.Struct({
   id: TrimmedNonEmptyString,
@@ -218,6 +238,7 @@ export const BotSession = Schema.Struct({
   id: BotSessionId,
   title: TrimmedNonEmptyString,
   messages: Schema.Array(BotChatMessage),
+  queuedMessages: Schema.optional(Schema.Array(BotQueuedMessage)),
   compactedSummary: Schema.optional(Schema.String),
   lastReflectedMessageId: Schema.optional(TrimmedNonEmptyString),
   lastReflectedAt: Schema.optional(IsoDateTime),
@@ -363,8 +384,47 @@ export const BotSendMessageInput = Schema.Struct({
   ),
   sender: Schema.optional(TrimmedNonEmptyString),
   mentions: Schema.optional(Schema.Array(BotMentionReference).check(Schema.isMaxLength(8))),
+  dispatchMode: Schema.optional(BotMessageDispatchMode),
+  waitForCompletion: Schema.optional(Schema.Boolean),
 });
 export type BotSendMessageInput = typeof BotSendMessageInput.Type;
+
+export const BotInterruptSessionInput = Schema.Struct({
+  botId: BotId,
+  sessionId: BotSessionId,
+});
+export type BotInterruptSessionInput = typeof BotInterruptSessionInput.Type;
+
+export const BotInterruptSessionResult = Schema.Struct({
+  interrupted: Schema.Boolean,
+});
+export type BotInterruptSessionResult = typeof BotInterruptSessionResult.Type;
+
+export const BotPromoteQueuedMessageInput = Schema.Struct({
+  botId: BotId,
+  sessionId: BotSessionId,
+  queuedMessageId: TrimmedNonEmptyString,
+});
+export type BotPromoteQueuedMessageInput = typeof BotPromoteQueuedMessageInput.Type;
+
+export const BotUpdateQueuedMessageInput = Schema.Struct({
+  botId: BotId,
+  sessionId: BotSessionId,
+  queuedMessageId: TrimmedNonEmptyString,
+  text: Schema.String,
+  attachments: Schema.optional(
+    Schema.Array(ChatAttachment).check(Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS)),
+  ),
+  mentions: Schema.optional(Schema.Array(BotMentionReference).check(Schema.isMaxLength(8))),
+});
+export type BotUpdateQueuedMessageInput = typeof BotUpdateQueuedMessageInput.Type;
+
+export const BotCancelQueuedMessageInput = Schema.Struct({
+  botId: BotId,
+  sessionId: BotSessionId,
+  queuedMessageId: TrimmedNonEmptyString,
+});
+export type BotCancelQueuedMessageInput = typeof BotCancelQueuedMessageInput.Type;
 
 export const BotCreateSessionInput = Schema.Struct({
   botId: BotId,

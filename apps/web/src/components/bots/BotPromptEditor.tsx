@@ -1,8 +1,14 @@
-import type { BotId } from "@t3tools/contracts";
+import type { BotId, ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { ClientSettings } from "@t3tools/contracts/settings";
 import { useGT } from "gt-react";
 import { type ComponentProps, type RefObject, useId, useRef, useState } from "react";
 
-import { collapseExpandedComposerCursor, detectComposerTrigger } from "../../composer-logic";
+import {
+  collapseExpandedComposerCursor,
+  composerSubmissionIntentForKey,
+  type ComposerSubmissionIntent,
+  detectComposerTrigger,
+} from "../../composer-logic";
 import {
   ComposerPromptEditorTiptap,
   type ComposerPromptEditorHandle,
@@ -23,11 +29,17 @@ export function BotPromptEditor(props: {
   readonly bots: ReadonlyArray<BotMentionCandidate>;
   readonly value: string;
   readonly onChange: (value: string) => void;
-  readonly onSend: () => void;
+  readonly onSend: (intent?: ComposerSubmissionIntent) => void;
   readonly onPaste?: ComponentProps<typeof ComposerPromptEditorTiptap>["onPaste"];
   readonly editorRef?: RefObject<ComposerPromptEditorHandle | null>;
   readonly disabled: boolean;
   readonly embedded?: boolean;
+  readonly isRunning?: boolean;
+  readonly sendShortcut?: ClientSettings["sendShortcut"];
+  readonly keybindings?: ResolvedKeybindingsConfig;
+  readonly isEditingQueued?: boolean;
+  readonly onCancelEdit?: () => void;
+  readonly onEditLatestQueued?: () => boolean;
 }) {
   const gt = useGT();
   const internalEditorRef = useRef<ComposerPromptEditorHandle>(null);
@@ -138,9 +150,38 @@ export function BotPromptEditor(props: {
               setDismissed(true);
               return true;
             }
-            if (key === "Enter" && !event.shiftKey) {
+            if (key === "Escape" && props.isEditingQueued && props.onCancelEdit) {
+              props.onCancelEdit();
+              return true;
+            }
+            if (
+              key === "ArrowUp" &&
+              props.onEditLatestQueued &&
+              editor.current?.readSelectionRange().start === 0 &&
+              editor.current?.readSelectionRange().end === 0 &&
+              props.onEditLatestQueued()
+            ) {
+              return true;
+            }
+            if (props.keybindings) {
+              const intent = composerSubmissionIntentForKey({
+                event,
+                keybindings: props.keybindings,
+                context: { modelPickerOpen: false },
+                isSoftwareKeyboardOpen: false,
+                isDraftThread: false,
+                isRunning: props.isRunning === true,
+                ...(props.sendShortcut === undefined ? {} : { sendShortcut: props.sendShortcut }),
+                prompt: props.value,
+              });
+              if (intent !== null) {
+                if (selected && intent === "foreground") pick(selected);
+                else props.onSend(intent);
+                return true;
+              }
+            } else if (key === "Enter" && !event.shiftKey) {
               if (selected) pick(selected);
-              else props.onSend();
+              else props.onSend(event.metaKey || event.ctrlKey ? "alternate" : "foreground");
               return true;
             }
             return false;
