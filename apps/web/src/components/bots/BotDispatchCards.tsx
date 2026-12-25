@@ -5,7 +5,6 @@ import type {
   BotSessionId,
   EnvironmentId,
 } from "@t3tools/contracts";
-import { deriveItemWorkStatus, formatBotWorkStatusText } from "@t3tools/shared/botWorkStatus";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import {
@@ -26,7 +25,6 @@ import { useBotDirectory } from "./botMentions";
 import { BotAvatar } from "./BotAvatar";
 import { BotDispatchWorkLog } from "./BotDispatchWorkLog";
 import { resolveBotAccentColor } from "./botTheme";
-import { useBotThinkingTick } from "./useBotThinkingTick";
 
 export function BotDispatchCards(props: {
   readonly environmentId: EnvironmentId;
@@ -165,26 +163,6 @@ export function BotDispatchCard({
           : undefined))
       : undefined;
   const displayResult = card.result ?? (liveReplyText?.trim() ? liveReplyText : undefined);
-  const liveWorkStatus =
-    card.status === "running"
-      ? deriveItemWorkStatus({
-          status: card.status,
-          startupPhase: card.startupPhase,
-          turnItems: card.turnItems,
-          streamingText: liveReplyText,
-          startedAt: card.startedAt,
-          updatedAt: card.updatedAt,
-          createdAt: card.createdAt,
-        })
-      : null;
-  const thinkingTick = useBotThinkingTick(liveWorkStatus?.phase === "thinking");
-  const runningLabel = liveWorkStatus
-    ? formatBotWorkStatusText({
-        bot: target ?? { name: card.botName },
-        workStatus: liveWorkStatus,
-        rotationIndex: thinkingTick,
-      })
-    : gt("正在回复");
   const queuedLabel = card.held
     ? card.heldReason === "bot_paused"
       ? gt("排队中（Bot 已暂停）")
@@ -194,7 +172,7 @@ export function BotDispatchCard({
       : gt("排队中");
   const label = {
     queued: queuedLabel,
-    running: runningLabel,
+    running: gt("执行中"),
     paused: gt("已暂停"),
     needs_confirmation: gt("已达协作层数上限"),
     completed: gt("已回复"),

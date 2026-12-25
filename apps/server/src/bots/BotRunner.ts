@@ -42,7 +42,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -81,7 +80,6 @@ import {
   type StoredBotRecord,
 } from "./BotEvolution.ts";
 import { buildReflectionPrompt, startBotEvolution } from "./BotEvolutionService.ts";
-import { buildStatusPhrasesPrompt, parseGeneratedStatusPhrases } from "./BotStatusPhrases.ts";
 import { BOT_MEMORY_INSTRUCTIONS, makeBotMemoryTools } from "./BotMemoryTools.ts";
 import { BOT_MCP_RELAY_ROUTE_PREFIX } from "./BotToolRelayHttp.ts";
 
@@ -1904,19 +1902,6 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
         }
         return yield* new BotError({ message: failure });
       });
-
-      const statusPhraseSlots = Semaphore.makeUnsafe(2);
-      yield* botService.registerStatusPhraseGenerator((bot, options) =>
-        statusPhraseSlots.withPermit(
-          generateAuxiliaryJson(bot, buildStatusPhrasesPrompt(bot), parseGeneratedStatusPhrases, {
-            timeoutMs: 60_000,
-            missingModelMessage: "没有可用的模型来生成工作状态文案。",
-            senderLabel: "StatusPhrases",
-            replyPrefix: "status-phrases",
-            textGeneratorOnly: options.mode === "auto",
-          }),
-        ),
-      );
 
       yield* startBotEvolution(botService, (bot, batch) =>
         generateAuxiliaryJson(

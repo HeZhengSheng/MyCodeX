@@ -430,6 +430,7 @@ it("displays exact failure classifications and allows stopping a running dispatc
     />,
   );
 
+  await expect.element(screen.getByRole("status").filter({ hasText: /^执行中$/ })).toBeVisible();
   await expect
     .element(screen.getByRole("status").filter({ hasText: "服务在执行期间重启" }))
     .toBeVisible();

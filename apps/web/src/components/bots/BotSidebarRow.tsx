@@ -36,7 +36,6 @@ import {
   type BotConversation,
 } from "./botConversations";
 import type { BotSidebarGroup } from "./botSidebarPrefs";
-import { useBotThinkingTick } from "./useBotThinkingTick";
 
 interface VirtualPointAnchor {
   getBoundingClientRect: () => DOMRect;
@@ -98,22 +97,13 @@ export function BotSidebarRow({
   const [menuOpen, setMenuOpen] = useState(false);
   const [contextAnchor, setContextAnchor] = useState<VirtualPointAnchor | null>(null);
 
-  const initialSidebarStatus = deriveBotSidebarStatus({
+  const sidebarStatus = deriveBotSidebarStatus({
     bot,
     dispatches,
     summary: summary || gt("暂无消息"),
+    directory,
+    projects,
   });
-  const isThinking =
-    initialSidebarStatus.kind === "running" && initialSidebarStatus.phase === "thinking";
-  const thinkingTick = useBotThinkingTick(isThinking);
-  const sidebarStatus = isThinking
-    ? deriveBotSidebarStatus({
-        bot,
-        dispatches,
-        summary: summary || gt("暂无消息"),
-        rotationIndex: thinkingTick,
-      })
-    : initialSidebarStatus;
   const needsConfirmation = sidebarStatus.kind === "needs_confirmation";
   const status =
     sidebarStatus.kind === "needs_confirmation"

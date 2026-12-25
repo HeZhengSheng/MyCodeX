@@ -251,10 +251,8 @@ it("opens a growth diff and requests rollback", async () => {
   expect(onRevert).toHaveBeenCalledWith(event.id);
 });
 
-it("keeps status phrases collapsed by default, saves manual edits, and triggers regenerate", async () => {
+it("no longer renders the removed status phrases editor inside the persona card", async () => {
   const bot = createTestBot();
-  const onUpdateBot = vi.fn(async () => true);
-  const onRegenerateStatusPhrases = vi.fn(async () => ({ ok: true }));
 
   await using _screen = await render(
     <BotDetailsDrawer
@@ -264,32 +262,12 @@ it("keeps status phrases collapsed by default, saves manual edits, and triggers 
       dispatches={[]}
       onAddKnowledge={async () => false}
       onUndoMemory={async () => {}}
-      onUpdateBot={onUpdateBot}
-      onRegenerateStatusPhrases={onRegenerateStatusPhrases}
+      onUpdateBot={async () => true}
       animationDurationMs={0}
     />,
   );
 
-  // Collapsed by default: phase inputs are not visible yet.
-  await expect.element(page.getByLabelText("思考推演")).not.toBeVisible();
-  await page.getByText("工作状态文案").click();
-
-  const thinkingInput = page.getByLabelText("思考推演");
-  await expect.element(thinkingInput).toBeVisible();
-  await userEvent.clear(thinkingInput.element());
-  await userEvent.type(thinkingInput.element(), "核对口径来源…、查验字段一致性…");
-  await page.getByRole("button", { name: "保存文案" }).click();
-
-  expect(onUpdateBot).toHaveBeenCalledWith(
-    expect.objectContaining({
-      statusPhrases: expect.objectContaining({
-        thinking: ["核对口径来源…", "查验字段一致性…"],
-      }),
-    }),
-  );
-
-  await page.getByRole("button", { name: "按当前人设重新生成" }).click();
-  expect(onRegenerateStatusPhrases).toHaveBeenCalledTimes(1);
+  await expect.element(page.getByText("工作状态文案")).not.toBeInTheDocument();
 });
 
 it("aligns effort and Fast controls for primary model in the details drawer and clears options on switch", async () => {

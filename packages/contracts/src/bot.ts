@@ -291,24 +291,13 @@ export const BotAvatarValue = TrimmedNonEmptyString.check(
 );
 export type BotAvatarValue = typeof BotAvatarValue.Type;
 
-export const BOT_WORK_PHASES = [
-  "starting",
-  "reading",
-  "editing",
-  "running_command",
-  "thinking",
-  "writing",
-] as const;
-export const BotWorkPhase = Schema.Literals(BOT_WORK_PHASES);
-export type BotWorkPhase = typeof BotWorkPhase.Type;
+const MAX_BOT_STATUS_PHRASE_LENGTH = 20;
+const MAX_BOT_STATUS_PHRASES_PER_PHASE = 5;
 
-export const MAX_BOT_STATUS_PHRASE_LENGTH = 20;
-export const MAX_BOT_STATUS_PHRASES_PER_PHASE = 5;
-
-export const BotStatusPhasePhrase = TrimmedNonEmptyString.check(
+const BotStatusPhasePhrase = TrimmedNonEmptyString.check(
   Schema.isMaxLength(MAX_BOT_STATUS_PHRASE_LENGTH),
 );
-export const BotStatusPhasePhrases = Schema.Array(BotStatusPhasePhrase).check(
+const BotStatusPhasePhrases = Schema.Array(BotStatusPhasePhrase).check(
   Schema.isMaxLength(MAX_BOT_STATUS_PHRASES_PER_PHASE),
 );
 
@@ -439,9 +428,6 @@ export type BotReflectionResult = typeof BotReflectionResult.Type;
 
 export const BotClearEvolvedSoulInput = Schema.Struct({ botId: BotId });
 export type BotClearEvolvedSoulInput = typeof BotClearEvolvedSoulInput.Type;
-
-export const BotRegenerateStatusPhrasesInput = Schema.Struct({ botId: BotId });
-export type BotRegenerateStatusPhrasesInput = typeof BotRegenerateStatusPhrasesInput.Type;
 
 export const BotSendMessageInput = Schema.Struct({
   botId: BotId,

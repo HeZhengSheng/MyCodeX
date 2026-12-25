@@ -2,7 +2,6 @@ import {
   BotId,
   BotSessionId,
   IsoDateTime,
-  ProjectId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -108,9 +107,10 @@ it("caps expanded sidebar sub-list to main + 5 recent items, keeps selected expo
   await expect.element(screen.getByRole("button", { name: "展开更多（剩余 1 条）" })).toBeVisible();
 });
 
-it("renders persona-aware live phase with trailing queue count and keeps critical states factual", async () => {
+it("renders concise source-based live running status with trailing queue count and keeps critical states factual", async () => {
   const nowIso = IsoDateTime.make("2026-12-25T10:00:00.000Z");
   const nowDt = DateTime.makeUnsafe("2026-12-25T10:00:00.000Z");
+  const alam = makeBot([]);
   const ethan = {
     ...makeBot([]),
     id: BotId.make("bot_ethan"),
@@ -121,10 +121,9 @@ it("renders persona-aware live phase with trailing queue count and keeps critica
   const runningDispatch: BotDispatchRequest = {
     id: "disp_run",
     source: {
-      kind: "project",
-      projectId: ProjectId.make("proj_1"),
-      threadId: ThreadId.make("thread_1"),
-      messageId: "msg_1" as never,
+      kind: "bot",
+      botId: alam.id,
+      messageId: "msg_1",
     },
     botId: ethan.id,
     botName: "Ethan",
@@ -153,7 +152,7 @@ it("renders persona-aware live phase with trailing queue count and keeps critica
       },
     ],
     depth: 1,
-    callChain: [ethan.id],
+    callChain: [alam.id, ethan.id],
     createdAt: nowIso,
   };
   const queuedDispatch: BotDispatchRequest = {
@@ -171,7 +170,7 @@ it("renders persona-aware live phase with trailing queue count and keeps critica
         latestAt={nowIso}
         dispatches={[runningDispatch, queuedDispatch]}
         conversations={[]}
-        directory={[ethan]}
+        directory={[alam, ethan]}
         projects={new Map()}
         selectedId={undefined}
         onOpenConversation={vi.fn()}
@@ -181,7 +180,8 @@ it("renders persona-aware live phase with trailing queue count and keeps critica
     </ul>,
   );
 
-  await expect.element(screen.getByText("在跑测试验手感 · 测试（另有 1 项排队）")).toBeVisible();
+  await expect.element(screen.getByText("正在执行来自 Alam 的任务（另有 1 项排队）")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("在跑测试验手感");
   expect(screen.container.textContent).not.toContain("正在思考并执行步骤");
 
   await screen.rerender(
@@ -192,7 +192,7 @@ it("renders persona-aware live phase with trailing queue count and keeps critica
         latestAt={nowIso}
         dispatches={[{ ...runningDispatch, status: "needs_confirmation" }]}
         conversations={[]}
-        directory={[ethan]}
+        directory={[alam, ethan]}
         projects={new Map()}
         selectedId={undefined}
         onOpenConversation={vi.fn()}
@@ -211,7 +211,7 @@ it("renders persona-aware live phase with trailing queue count and keeps critica
         latestAt={nowIso}
         dispatches={[{ ...runningDispatch, status: "completed" }]}
         conversations={[]}
-        directory={[ethan]}
+        directory={[alam, ethan]}
         projects={new Map()}
         selectedId={undefined}
         onOpenConversation={vi.fn()}
