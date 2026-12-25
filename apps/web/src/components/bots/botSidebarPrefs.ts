@@ -1,4 +1,5 @@
 import type { BotDispatchRequest, BotRecord } from "@t3tools/contracts";
+import { resolveBotActiveTarget } from "@t3tools/shared/botWorkStatus";
 import { msg } from "gt-react";
 import { useSyncExternalStore } from "react";
 
@@ -305,6 +306,19 @@ export function setBotLastConversation(
   });
 }
 
+function matchActiveConversation(
+  conversations: readonly BotConversation[],
+  ref: BotLastConversationRef,
+): BotConversation | undefined {
+  return conversations.find(
+    (entry) =>
+      !botConversationArchived(entry) &&
+      (ref.kind === "direct"
+        ? entry.kind === "direct" && entry.id === ref.sessionId
+        : entry.kind === "collaboration" && entry.id === ref.collaborationId),
+  );
+}
+
 export function resolveBotLastConversationSearch(
   environmentId: string,
   botId: string,
@@ -313,14 +327,27 @@ export function resolveBotLastConversationSearch(
 ): ReturnType<typeof botConversationSearch> {
   const saved = prefs.lastConversationByKey[botConversationMemoryKey(environmentId, botId)];
   if (!saved) return {};
-  const matched = conversations.find(
-    (entry) =>
-      !botConversationArchived(entry) &&
-      (saved.kind === "direct"
-        ? entry.kind === "direct" && entry.id === saved.sessionId
-        : entry.kind === "collaboration" && entry.id === saved.collaborationId),
-  );
+  const matched = matchActiveConversation(conversations, saved);
   return matched ? botConversationSearch(matched) : {};
+}
+
+export function resolveBotOpenConversationSearch(
+  environmentId: string,
+  bot: BotRecord,
+  dispatches: readonly BotDispatchRequest[],
+  conversations: readonly BotConversation[],
+  prefs: BotSidebarPrefs,
+): ReturnType<typeof botConversationSearch> {
+  const activeTarget = resolveBotActiveTarget({
+    bot,
+    dispatches,
+    isAvailable: (target) => matchActiveConversation(conversations, target) !== undefined,
+  });
+  if (activeTarget) {
+    const matched = matchActiveConversation(conversations, activeTarget);
+    if (matched) return botConversationSearch(matched);
+  }
+  return resolveBotLastConversationSearch(environmentId, bot.id, conversations, prefs);
 }
 
 export function toggleBotUnreadFlag(botId: string, unread: boolean) {

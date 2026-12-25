@@ -17,6 +17,7 @@ import {
   getBotUnreadCount,
   markBotRead,
   resolveBotLastConversationSearch,
+  resolveBotOpenConversationSearch,
   setBotLastConversation,
   toggleBotPinned,
   toggleBotUnreadFlag,
@@ -228,6 +229,145 @@ describe("botSidebarPrefs", () => {
     ).toEqual({});
 
     setItemSpy.mockRestore();
+  });
+
+  it("opens active confirmation/running target first, ignores queued/paused, and falls back to last unarchived or main", () => {
+    const t1 = IsoDateTime.make("2026-12-25T10:00:00.000Z");
+    const t2 = IsoDateTime.make("2026-12-25T10:01:00.000Z");
+    const t3 = IsoDateTime.make("2026-12-25T10:02:00.000Z");
+    const mainSession = {
+      id: BotSessionId.make("sess_main"),
+      title: "主对话",
+      messages: [],
+      createdAt: t1,
+      updatedAt: t1,
+    };
+    const rememberedSession = {
+      id: BotSessionId.make("sess_side_remembered"),
+      title: "上次支线",
+      messages: [],
+      createdAt: t1,
+      updatedAt: t1,
+    };
+    const runningSideSession = {
+      id: BotSessionId.make("sess_side_running"),
+      title: "执行中支线",
+      messages: [
+        {
+          id: "m_run",
+          role: "bot" as const,
+          sender: "数仓小智",
+          text: "",
+          status: "running" as const,
+          createdAt: t2,
+          startedAt: t2,
+        },
+      ],
+      createdAt: t1,
+      updatedAt: t2,
+    };
+    const collabDispatch: BotDispatchRequest = {
+      id: "disp_collab",
+      source: {
+        kind: "project",
+        projectId: ProjectId.make("proj_1"),
+        threadId: ThreadId.make("thread_1"),
+        messageId: "msg_1" as never,
+      },
+      botId: BotId.make("bot_open"),
+      botName: "数仓小智",
+      mode: "ask",
+      summary: "协作任务",
+      status: "running",
+      depth: 1,
+      callChain: [BotId.make("bot_open")],
+      createdAt: t1,
+      updatedAt: t3,
+    };
+    const collabId = JSON.stringify(["project", "proj_1", "thread_1"]);
+
+    setBotLastConversation("env_a", "bot_open", {
+      kind: "direct",
+      sessionId: rememberedSession.id,
+    });
+    const prefs = JSON.parse(globalThis.localStorage.getItem("mxcode:bot-sidebar-prefs:v1")!);
+
+    // Running collaboration (t3) beats running direct session (t2) and remembered session.
+    const activeBot: BotRecord = {
+      ...makeBot("bot_open"),
+      sessions: [mainSession, rememberedSession, runningSideSession],
+    };
+    const activeConversations = botConversationList(activeBot.sessions!, [collabDispatch]);
+    expect(
+      resolveBotOpenConversationSearch(
+        "env_a",
+        activeBot,
+        [collabDispatch],
+        activeConversations,
+        prefs,
+      ),
+    ).toEqual({ collaborationId: collabId });
+
+    // Queued task is not active: opens remembered unarchived session.
+    const idleBot: BotRecord = {
+      ...makeBot("bot_open"),
+      sessions: [mainSession, rememberedSession],
+    };
+    const queuedDispatch: BotDispatchRequest = { ...collabDispatch, status: "queued" };
+    const queuedConversations = botConversationList(idleBot.sessions!, [queuedDispatch]);
+    expect(
+      resolveBotOpenConversationSearch(
+        "env_a",
+        idleBot,
+        [queuedDispatch],
+        queuedConversations,
+        prefs,
+      ),
+    ).toEqual({ sessionId: rememberedSession.id });
+
+    // Paused bot with only held queue opens remembered unarchived session.
+    const pausedBot: BotRecord = { ...idleBot, paused: true };
+    const heldDispatch: BotDispatchRequest = {
+      ...collabDispatch,
+      status: "queued",
+      held: true,
+      heldReason: "bot_paused",
+    };
+    expect(
+      resolveBotOpenConversationSearch(
+        "env_a",
+        pausedBot,
+        [heldDispatch],
+        botConversationList(pausedBot.sessions!, [heldDispatch]),
+        prefs,
+      ),
+    ).toEqual({ sessionId: rememberedSession.id });
+
+    // If remembered session is archived/deleted and nothing is active, falls back to {} (main chat).
+    const onlyMainConversations = botConversationList([mainSession], []);
+    expect(
+      resolveBotOpenConversationSearch(
+        "env_a",
+        { ...idleBot, sessions: [mainSession] },
+        [],
+        onlyMainConversations,
+        prefs,
+      ),
+    ).toEqual({});
+
+    // If the running collaboration is archived, skip it and fall back cleanly to remembered session.
+    const archivedCollab: BotDispatchRequest = { ...collabDispatch, archivedAt: t3 };
+    expect(
+      resolveBotOpenConversationSearch(
+        "env_a",
+        idleBot,
+        [archivedCollab],
+        botConversationList(idleBot.sessions!, [archivedCollab]).filter(
+          (entry) => entry.kind !== "collaboration",
+        ),
+        prefs,
+      ),
+    ).toEqual({ sessionId: rememberedSession.id });
   });
 });
 

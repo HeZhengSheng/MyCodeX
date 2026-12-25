@@ -1,4 +1,15 @@
-import type { BotChatMessage, BotDispatchRequest, BotRecord, ProjectId } from "@t3tools/contracts";
+import {
+  botCollaborationKey,
+  BotSessionId,
+  type BotChatMessage,
+  type BotDispatchRequest,
+  type BotRecord,
+  type ProjectId,
+} from "@t3tools/contracts";
+
+export type BotSidebarActivityTarget =
+  | { readonly kind: "direct"; readonly sessionId: BotSessionId }
+  | { readonly kind: "collaboration"; readonly collaborationId: string };
 
 export type BotSidebarStatus =
   | { readonly kind: "needs_confirmation"; readonly text: string }
@@ -82,26 +93,89 @@ function resolveDirectRunningText(trigger: BotChatMessage | undefined): string {
   return `正在执行来自 ${sender} 的任务`;
 }
 
-function collectRunningDirectCandidates(bot: BotRecord): Array<{
+interface BotRunningCandidate {
   readonly timestampMs: number;
   readonly text: string;
-}> {
-  const messageLists =
+  readonly target: BotSidebarActivityTarget;
+}
+
+function dispatchTimestampMs(dispatch: BotDispatchRequest): number {
+  return parseTimestampMs(dispatch.updatedAt ?? dispatch.startedAt ?? dispatch.createdAt);
+}
+
+function collectRunningDirectCandidates(bot: BotRecord): BotRunningCandidate[] {
+  const sessionLists =
     bot.sessions && bot.sessions.length > 0
-      ? bot.sessions.map((session) => session.messages)
-      : [bot.messages];
-  const candidates: Array<{ readonly timestampMs: number; readonly text: string }> = [];
-  for (const messages of messageLists) {
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      const message = messages[index];
+      ? bot.sessions.map((session) => ({ id: session.id, messages: session.messages }))
+      : [{ id: BotSessionId.make("sess_default_" + bot.id), messages: bot.messages }];
+  const candidates: BotRunningCandidate[] = [];
+  for (const session of sessionLists) {
+    for (let index = session.messages.length - 1; index >= 0; index -= 1) {
+      const message = session.messages[index];
       if (!message || message.status !== "running") continue;
       candidates.push({
         timestampMs: parseTimestampMs(message.startedAt ?? message.createdAt),
-        text: resolveDirectRunningText(findTriggerMessage(messages, index)),
+        text: resolveDirectRunningText(findTriggerMessage(session.messages, index)),
+        target: { kind: "direct", sessionId: session.id },
       });
     }
   }
   return candidates;
+}
+
+function collectBotActivity(input: {
+  readonly bot: BotRecord;
+  readonly dispatches: readonly BotDispatchRequest[];
+  readonly directory?: ReadonlyArray<Pick<BotRecord, "id" | "name">> | undefined;
+  readonly projects?: ReadonlyMap<ProjectId, string> | undefined;
+}) {
+  const { bot, dispatches, directory, projects } = input;
+  const needsConfirmation = dispatches
+    .filter((entry) => entry.status === "needs_confirmation")
+    .map((entry) => ({
+      timestampMs: dispatchTimestampMs(entry),
+      target: {
+        kind: "collaboration" as const,
+        collaborationId: botCollaborationKey(entry.source),
+      },
+    }))
+    .sort((a, b) => b.timestampMs - a.timestampMs);
+
+  const activeQueuedDispatches = dispatches.filter(
+    (entry) => entry.status === "queued" && entry.held !== true,
+  );
+  const running: BotRunningCandidate[] = [];
+
+  for (const dispatch of dispatches) {
+    if (dispatch.status !== "running") continue;
+    running.push({
+      timestampMs: dispatchTimestampMs(dispatch),
+      text: resolveDispatchRunningText(dispatch, directory, projects),
+      target: {
+        kind: "collaboration",
+        collaborationId: botCollaborationKey(dispatch.source),
+      },
+    });
+  }
+
+  running.push(...collectRunningDirectCandidates(bot));
+  running.sort((a, b) => b.timestampMs - a.timestampMs);
+
+  return { needsConfirmation, running, activeQueuedDispatches };
+}
+
+export function resolveBotActiveTarget(input: {
+  readonly bot: BotRecord;
+  readonly dispatches: readonly BotDispatchRequest[];
+  readonly isAvailable?: ((target: BotSidebarActivityTarget) => boolean) | undefined;
+}): BotSidebarActivityTarget | undefined {
+  const { isAvailable } = input;
+  const { needsConfirmation, running } = collectBotActivity(input);
+  const matches = (target: BotSidebarActivityTarget) => (isAvailable ? isAvailable(target) : true);
+  return (
+    needsConfirmation.find((entry) => matches(entry.target))?.target ??
+    running.find((entry) => matches(entry.target))?.target
+  );
 }
 
 export function deriveBotSidebarStatus(input: {
@@ -111,37 +185,22 @@ export function deriveBotSidebarStatus(input: {
   readonly directory?: ReadonlyArray<Pick<BotRecord, "id" | "name">> | undefined;
   readonly projects?: ReadonlyMap<ProjectId, string> | undefined;
 }): BotSidebarStatus {
-  const { bot, dispatches, summary, directory, projects } = input;
+  const { bot, summary } = input;
+  const { needsConfirmation, running, activeQueuedDispatches } = collectBotActivity(input);
 
-  if (dispatches.some((entry) => entry.status === "needs_confirmation")) {
+  if (needsConfirmation.length > 0) {
     return {
       kind: "needs_confirmation",
       text: "等待你确认一条协作请求",
     };
   }
 
-  const activeQueuedDispatches = dispatches.filter(
-    (entry) => entry.status === "queued" && entry.held !== true,
-  );
-  const candidates: Array<{ readonly timestampMs: number; readonly text: string }> = [];
-
-  for (const dispatch of dispatches) {
-    if (dispatch.status !== "running") continue;
-    candidates.push({
-      timestampMs: parseTimestampMs(dispatch.updatedAt ?? dispatch.startedAt ?? dispatch.createdAt),
-      text: resolveDispatchRunningText(dispatch, directory, projects),
-    });
-  }
-
-  candidates.push(...collectRunningDirectCandidates(bot));
-
-  if (candidates.length > 0) {
-    candidates.sort((a, b) => b.timestampMs - a.timestampMs);
+  if (running.length > 0) {
     const queuedCount = activeQueuedDispatches.length;
     return {
       kind: "running",
       queuedCount,
-      text: formatWithQueueTail(candidates[0]!.text, queuedCount),
+      text: formatWithQueueTail(running[0]!.text, queuedCount),
     };
   }
 

@@ -8,6 +8,7 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+  botCollaborationKey,
   type BotDispatchRequest,
   type BotRecord,
 } from "@t3tools/contracts";
@@ -552,4 +553,79 @@ it("supports queued card cancel, silent already-settled cancel, and in-place ret
     environmentId: envId,
     input: { id: "disp_cancelled_compact", action: "retry" },
   });
+});
+
+it("links both expanded and collapsed '打开 Bot' actions directly to the card's collaboration conversation", async () => {
+  const envId = EnvironmentId.make("env-link");
+  const projectId = ProjectId.make("proj-link");
+  const threadId = ThreadId.make("thread-link");
+  const messageId = MessageId.make("msg-link");
+  const botId = BotId.make("bot-link");
+  const now = IsoDateTime.make("2026-12-25T10:00:00.000Z");
+  const source: BotDispatchRequest["source"] = {
+    kind: "project",
+    projectId,
+    threadId,
+    messageId,
+  };
+  const expectedCollabKey = botCollaborationKey(source);
+
+  mockDirectory.mockReturnValue({
+    bots: [makeBot(botId, "Ethan")],
+    dispatches: [
+      {
+        id: "disp_open_running",
+        source,
+        botId,
+        botName: "Ethan",
+        mode: "handoff",
+        origin: "mention",
+        summary: "正在执行的协作任务",
+        status: "running",
+        depth: 1,
+        callChain: [botId],
+        createdAt: now,
+      },
+      {
+        id: "disp_open_completed",
+        source,
+        botId,
+        botName: "Ethan",
+        mode: "ask",
+        origin: "tool",
+        summary: "已完成的协作任务",
+        status: "completed",
+        result: "已处理",
+        depth: 1,
+        callChain: [botId],
+        createdAt: now,
+      },
+    ],
+  });
+
+  await using screen = await render(
+    <BotDispatchCards
+      environmentId={envId}
+      sourceKind="project"
+      messageId={messageId}
+      sourceId={threadId}
+    />,
+  );
+
+  // Expand compact completed card so both '打开 Bot' links are visible.
+  const compactDetails = screen.container.querySelector("details") as HTMLDetailsElement;
+  (compactDetails.querySelector("summary") as HTMLElement).click();
+  await expect.poll(() => compactDetails.open).toBe(true);
+
+  const links = Array.from(screen.container.querySelectorAll("a")).filter(
+    (anchor) => anchor.textContent?.trim() === "打开 Bot",
+  );
+  expect(links).toHaveLength(2);
+  for (const link of links) {
+    const url = new URL(link.href, "http://localhost");
+    expect(url.pathname).toBe(`/bots/${botId}`);
+    expect(url.searchParams.get("environmentId")).toBe(envId);
+    const rawCollaborationId = url.searchParams.get("collaborationId");
+    expect(rawCollaborationId ? JSON.parse(rawCollaborationId) : null).toBe(expectedCollabKey);
+  }
 });

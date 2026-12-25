@@ -52,7 +52,7 @@ import {
   deleteBotSidebarGroup,
   getBotUnreadCount,
   markBotRead,
-  resolveBotLastConversationSearch,
+  resolveBotOpenConversationSearch,
   setBotLastConversation,
   setBotSidebarFilterMode,
   toggleBotGroupCollapsed,
@@ -317,16 +317,17 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
         onOpen={() => {
           markBotRead(bot.id, latestAt);
           if (isMobile) setOpenMobile(false);
-          const rememberedSearch = resolveBotLastConversationSearch(
+          const targetSearch = resolveBotOpenConversationSearch(
             environmentId,
-            bot.id,
+            bot,
+            entries,
             conversations,
             prefs,
           );
           void navigate({
             to: "/bots/$botId",
             params: { botId: bot.id },
-            search: { environmentId, ...rememberedSearch },
+            search: { environmentId, ...targetSearch },
           });
         }}
         onTogglePin={() => toggleBotPinned(bot.id)}

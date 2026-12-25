@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  BotDispatchRequest,
-  BotRecord,
-  BotSessionId,
-  EnvironmentId,
+import {
+  botCollaborationKey,
+  type BotDispatchRequest,
+  type BotRecord,
+  type BotSessionId,
+  type EnvironmentId,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
@@ -278,7 +279,7 @@ export function BotDispatchCard({
                 <Link
                   to="/bots/$botId"
                   params={{ botId: card.botId }}
-                  search={{ environmentId }}
+                  search={{ environmentId, collaborationId: botCollaborationKey(card.source) }}
                   className="shrink-0 text-xs text-muted-foreground underline hover:text-foreground"
                 >
                   <T>打开 Bot</T>
@@ -401,7 +402,7 @@ export function BotDispatchCard({
               <Link
                 to="/bots/$botId"
                 params={{ botId: card.botId }}
-                search={{ environmentId }}
+                search={{ environmentId, collaborationId: botCollaborationKey(card.source) }}
                 className="shrink-0 text-xs text-muted-foreground underline hover:text-foreground"
               >
                 <T>打开 Bot</T>
