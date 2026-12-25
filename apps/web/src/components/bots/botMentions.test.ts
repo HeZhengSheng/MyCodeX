@@ -16,6 +16,7 @@ import {
   getBotComposerQueueNotices,
   matchBotMentions,
   selectedBotMentions,
+  toBotComposerCommandItem,
 } from "./botMentions";
 
 function makeBot(
@@ -23,10 +24,12 @@ function makeBot(
   name: string,
   mentionToken: string,
   paused = false,
+  roleTitle?: string,
 ): BotRecord & { readonly mentionToken: string } {
   return {
     id: BotId.make(id),
     name,
+    roleTitle,
     avatarColor: "#0f766e",
     soul: "",
     primaryModel: "mock",
@@ -43,9 +46,10 @@ function makeBot(
 }
 
 describe("botMentions", () => {
-  const botA = makeBot("bot_a", "数据产品经理", "bmn_token_a");
-  const botB = makeBot("bot_b", "数据开发工程师", "bmn_token_b", true);
-  const botC = makeBot("bot_c", "Platform Ops", "bmn_token_c");
+  const botA = makeBot("bot_a", "数据产品经理", "bmn_token_a", false, "数据产品");
+  const botB = makeBot("bot_b", "Cody", "bmn_token_b", true, "权限管理员");
+  const botC = makeBot("bot_c", "Ethan", "bmn_token_c", false, "开发工程师");
+  const botNoRole = makeBot("bot_d", "Helper", "bmn_token_d", false);
 
   it("formats, extracts, deduplicates, and renders visible text for bot mentions", () => {
     const tokenA = formatBotMention(botA);
@@ -58,18 +62,38 @@ describe("botMentions", () => {
       { botId: botB.id, token: "bmn_token_b" },
     ]);
     expect(botMentionsAsText(prompt)).toBe(
-      "@数据产品经理 请与 @数据开发工程师 和 @数据产品经理 协同，忽略 @Old",
+      "@数据产品经理 请与 @Cody 和 @数据产品经理 协同，忽略 @Old",
     );
   });
 
-  it("matches bots by query case-insensitively while excluding the active bot", () => {
-    const bots = [botA, botB, botC];
-    expect(matchBotMentions(bots, "数据", botA.id).map((entry) => entry.id)).toEqual([botB.id]);
-    expect(matchBotMentions(bots, "ops").map((entry) => entry.id)).toEqual([botC.id]);
+  it("matches bots by name or roleTitle case-insensitively while excluding the active bot", () => {
+    const bots = [botA, botB, botC, botNoRole];
+    expect(matchBotMentions(bots, "数据", botA.id)).toEqual([]);
+    expect(matchBotMentions(bots, "开发", botA.id).map((entry) => entry.id)).toEqual([botC.id]);
+    expect(matchBotMentions(bots, "权限").map((entry) => entry.id)).toEqual([botB.id]);
+    expect(matchBotMentions(bots, "cod").map((entry) => entry.id)).toEqual([botB.id]);
     expect(matchBotMentions(bots, "", botC.id).map((entry) => entry.id)).toEqual([
       botA.id,
       botB.id,
+      botNoRole.id,
     ]);
+  });
+
+  it("builds unified composer menu items without fallback Bot copy and preserving paused roleTitle", () => {
+    expect(toBotComposerCommandItem(botB)).toMatchObject({
+      id: `bot:${botB.id}`,
+      type: "bot",
+      label: "@Cody",
+      description: "权限管理员",
+      paused: true,
+    });
+    expect(toBotComposerCommandItem(botNoRole)).toMatchObject({
+      id: `bot:${botNoRole.id}`,
+      type: "bot",
+      label: "@Helper",
+      description: "",
+      paused: false,
+    });
   });
 
   it("reports busy, paused, and unretried last_failed notices cleanly", () => {

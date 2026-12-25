@@ -21,6 +21,7 @@ import {
   type BotMentionCandidate,
   formatBotMention,
   matchBotMentions,
+  toBotComposerCommandItem,
 } from "./botMentions";
 
 export function BotPromptEditor(props: {
@@ -54,7 +55,8 @@ export function BotPromptEditor(props: {
     !dismissed && trigger?.kind === "path"
       ? matchBotMentions(props.bots, trigger.query, props.botId)
       : [];
-  const selected = matches.find((bot) => bot.id === highlight) ?? matches[0];
+  const menuItems = matches.map(toBotComposerCommandItem);
+  const selectedItem = menuItems.find((item) => item.id === highlight) ?? menuItems[0];
   const pick = (bot: { readonly name: string; readonly mentionToken: string }) => {
     if (!trigger || trigger.kind !== "path") return;
     const prefix = props.value.slice(0, trigger.rangeStart);
@@ -76,32 +78,19 @@ export function BotPromptEditor(props: {
           : "relative min-w-0 flex-1 rounded-lg border bg-background"
       }
     >
-      {matches.length !== 0 && (
+      {menuItems.length !== 0 && (
         <div
           className={
             props.embedded
-              ? "absolute inset-x-0 bottom-full z-30 mb-3"
-              : "absolute inset-x-0 bottom-full z-10 mb-1"
+              ? "absolute inset-x-0 bottom-full z-40 mb-5 sm:mb-6"
+              : "absolute inset-x-0 bottom-full z-40 mb-2"
           }
         >
           <ComposerCommandMenu
             listId={listId}
             triggerKind="path"
-            items={matches.map((bot) => ({
-              id: bot.id,
-              mentionToken: bot.mentionToken,
-              type: "bot",
-              name: bot.name,
-              avatar: bot.avatar,
-              avatarColor: bot.avatarColor,
-              label: `@${bot.name}`,
-              description: bot.paused
-                ? bot.roleTitle
-                  ? gt("{role} · 已暂停", { role: bot.roleTitle })
-                  : gt("已暂停")
-                : bot.roleTitle || gt("Bot"),
-            }))}
-            activeItemId={selected?.id ?? null}
+            items={menuItems}
+            activeItemId={selectedItem?.id ?? null}
             resolvedTheme={resolvedTheme}
             isLoading={false}
             emptyStateText={gt("没有匹配的 Bot")}
@@ -126,9 +115,9 @@ export function BotPromptEditor(props: {
               : gt("输入消息、粘贴或拖拽图片与文件，使用 @ 提及 Bot")
           }
           ariaLabel={gt("Bot 消息")}
-          suggestionListId={selected ? listId : undefined}
+          suggestionListId={selectedItem ? listId : undefined}
           activeSuggestionId={
-            selected ? composerSuggestionOptionId(listId, selected.id) : undefined
+            selectedItem ? composerSuggestionOptionId(listId, selectedItem.id) : undefined
           }
           {...(props.embedded ? {} : { className: "min-h-14 px-3 py-2 text-sm" })}
           onChange={(value, collapsed, expanded) => {
@@ -139,14 +128,16 @@ export function BotPromptEditor(props: {
           onPaste={props.onPaste ?? (() => {})}
           onCommandKeyDown={(key, event) => {
             if (event.isComposing) return false;
-            if (selected && (key === "ArrowDown" || key === "ArrowUp")) {
-              const index = matches.indexOf(selected);
+            if (selectedItem && (key === "ArrowDown" || key === "ArrowUp")) {
+              const index = menuItems.indexOf(selectedItem);
               const next =
-                matches[(index + (key === "ArrowUp" ? -1 : 1) + matches.length) % matches.length];
+                menuItems[
+                  (index + (key === "ArrowUp" ? -1 : 1) + menuItems.length) % menuItems.length
+                ];
               if (next) setHighlight(next.id);
               return true;
             }
-            if (selected && key === "Escape") {
+            if (selectedItem && key === "Escape") {
               setDismissed(true);
               return true;
             }
@@ -175,12 +166,12 @@ export function BotPromptEditor(props: {
                 prompt: props.value,
               });
               if (intent !== null) {
-                if (selected && intent === "foreground") pick(selected);
+                if (selectedItem && intent === "foreground") pick(selectedItem);
                 else props.onSend(intent);
                 return true;
               }
             } else if (key === "Enter" && !event.shiftKey) {
-              if (selected) pick(selected);
+              if (selectedItem) pick(selectedItem);
               else props.onSend(event.metaKey || event.ctrlKey ? "alternate" : "foreground");
               return true;
             }

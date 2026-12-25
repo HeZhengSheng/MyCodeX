@@ -240,6 +240,22 @@ export function getBotComposerQueueNotices(input: {
   return notices;
 }
 
+export function toBotComposerCommandItem(
+  bot: BotMentionCandidate & { readonly mentionToken: string },
+) {
+  return {
+    id: `bot:${bot.id}`,
+    type: "bot" as const,
+    mentionToken: bot.mentionToken,
+    name: bot.name,
+    avatar: bot.avatar,
+    avatarColor: bot.avatarColor,
+    label: `@${bot.name}`,
+    description: bot.roleTitle?.trim() ?? "",
+    paused: bot.paused,
+  };
+}
+
 export function matchBotMentions(
   bots: ReadonlyArray<BotMentionCandidate>,
   query: string,
@@ -247,10 +263,11 @@ export function matchBotMentions(
 ) {
   const normalized = query.trim().toLocaleLowerCase();
   return bots
-    .flatMap((bot) =>
-      bot.mentionToken && bot.id !== exclude && bot.name.toLocaleLowerCase().includes(normalized)
-        ? [{ ...bot, mentionToken: bot.mentionToken }]
-        : [],
-    )
+    .flatMap((bot) => {
+      if (!bot.mentionToken || bot.id === exclude) return [];
+      const matchesName = bot.name.toLocaleLowerCase().includes(normalized);
+      const matchesRole = bot.roleTitle?.toLocaleLowerCase().includes(normalized) ?? false;
+      return matchesName || matchesRole ? [{ ...bot, mentionToken: bot.mentionToken }] : [];
+    })
     .slice(0, 8);
 }

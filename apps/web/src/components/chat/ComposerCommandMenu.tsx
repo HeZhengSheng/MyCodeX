@@ -25,6 +25,7 @@ import {
 import { msg, useGT, useMessages } from "gt-react";
 import { memo, useLayoutEffect, useRef, useState } from "react";
 
+import { cn } from "~/lib/utils";
 import type { ComposerSlashCommand, ComposerTriggerKind } from "../../composer-logic";
 import { Badge } from "../ui/badge";
 import { Command, CommandGroup, CommandGroupLabel, CommandItem, CommandList } from "../ui/command";
@@ -32,7 +33,6 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
-import { ComposerBanner } from "./ComposerBanner";
 import { BotAvatar, type BotAvatarIdentity } from "../bots/BotAvatar";
 
 export type ComposerCommandItem =
@@ -42,6 +42,7 @@ export type ComposerCommandItem =
       mentionToken: string;
       label: string;
       description: string;
+      paused: boolean;
     })
   | {
       id: string;
@@ -168,9 +169,9 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
         );
       }}
     >
-      <ComposerBanner.Surface
+      <div
         ref={listRef}
-        className="flex min-h-0 w-full flex-col overflow-hidden pb-(--chat-composer-attachment-overlap) **:data-[slot=scroll-area-scrollbar]:data-[orientation=vertical]:my-4"
+        className="flex min-h-0 w-full flex-col overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-lg [-webkit-app-region:no-drag] not-dark:bg-clip-padding dark:shadow-composer-dark **:data-[slot=scroll-area-scrollbar]:data-[orientation=vertical]:my-2"
         data-composer-command-drawer="true"
         onScrollCapture={(event) => {
           // Keeping the highlighted row in view must not close the tooltip it just opened.
@@ -189,7 +190,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             aria-label={
               props.triggerKind ? m(LISTBOX_LABEL_BY_TRIGGER[props.triggerKind]) : undefined
             }
-            className="min-h-0 scroll-pb-6"
+            className="min-h-0"
             scrollAreaClassName="max-h-72"
           >
             {[
@@ -225,7 +226,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
               ))}
           </CommandList>
         ) : (
-          <div className="px-5 pt-3.5 pb-7">
+          <div className="px-4 py-3">
             <p className="text-secondary-label text-xs">
               {props.isLoading
                 ? props.triggerKind === "skill"
@@ -238,7 +239,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             </p>
           </div>
         )}
-      </ComposerBanner.Surface>
+      </div>
     </Command>
   );
 });
@@ -253,6 +254,8 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   onHighlight: (itemId: string | null) => void;
   onSelect: (item: ComposerCommandItem) => void;
 }) {
+  const gt = useGT();
+  const isPausedBot = props.item.type === "bot" && props.item.paused;
   const skillSourceKind =
     props.item.type === "skill" ? resolveProviderSkillSourceKind(props.item.skill) : null;
   const descriptionRef = useRef<HTMLSpanElement>(null);
@@ -285,7 +288,13 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         props.onSelect(props.item);
       }}
     >
-      {props.item.type === "bot" ? <BotAvatar {...props.item} size="compact" /> : null}
+      {props.item.type === "bot" ? (
+        <BotAvatar
+          {...props.item}
+          size="compact"
+          {...(isPausedBot ? { className: "grayscale-65 opacity-60" } : {})}
+        />
+      ) : null}
       {props.item.type === "path" ? (
         <PierreEntryIcon
           pathValue={props.item.path}
@@ -314,7 +323,12 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         />
       ) : null}
       <span className="flex min-w-0 flex-1 items-center gap-2">
-        <span className="min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium">
+        <span
+          className={cn(
+            "min-w-0 max-w-[45%] shrink-0 truncate whitespace-nowrap font-sans text-xs font-medium",
+            isPausedBot && "text-secondary-label",
+          )}
+        >
           {props.item.label}
           {props.item.type === "mcp" ? "：" : null}
         </span>
@@ -332,9 +346,13 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           </TooltipTrigger>
           <TooltipPopup>{props.item.description}</TooltipPopup>
         </Tooltip>
-        {props.item.type === "mcp" ? (
-          <span className="shrink-0 text-right text-xs text-secondary-label">
-            {props.item.status}
+        {props.item.type === "mcp" || props.item.type === "bot" ? (
+          <span className="shrink-0 whitespace-nowrap text-right text-xs text-secondary-label">
+            {props.item.type === "mcp"
+              ? props.item.status
+              : props.item.paused
+                ? gt("已暂停")
+                : gt("已启用")}
           </span>
         ) : null}
         {skillSourceKind ? (

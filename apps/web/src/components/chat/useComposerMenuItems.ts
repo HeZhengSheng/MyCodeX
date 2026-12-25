@@ -7,7 +7,7 @@ import type { ComposerTrigger } from "../../composer-logic";
 import type { DraftId } from "../../composerDraftStore";
 import { searchProviderSkills } from "../../providerSkillSearch";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
-import { useBotDirectory } from "../bots/botMentions";
+import { toBotComposerCommandItem, useBotDirectory } from "../bots/botMentions";
 import { matchChatMentions, type McpMentionCandidate } from "./matchChatMentions";
 import {
   searchSlashCommandItems,
@@ -53,16 +53,7 @@ export function useComposerMenuItems({
       if (questionAttachmentTarget !== null) return [];
       const matches = matchChatMentions(bots, mcpServers, composerTrigger.query);
       return [
-        ...matches.bots.map((bot) => ({
-          id: `bot:${bot.id}`,
-          type: "bot" as const,
-          mentionToken: bot.mentionToken,
-          name: bot.name,
-          avatar: bot.avatar,
-          avatarColor: bot.avatarColor,
-          label: `@${bot.name}`,
-          description: bot.paused ? gt("已暂停") : gt("Bot"),
-        })),
+        ...matches.bots.map(toBotComposerCommandItem),
         ...matches.servers.map(({ name, enabled, description }) => ({
           id: `mcp:${name}`,
           type: "mcp" as const,

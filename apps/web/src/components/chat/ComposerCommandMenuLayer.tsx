@@ -32,8 +32,10 @@ export function ComposerCommandMenuLayer(props: {
   children: ReactNode;
   /** Keeps the 96px floor past the window top: the stash then loses its header, not its entries. */
   canOverflowTop?: boolean;
+  /** Floats as a standalone card above the composer instead of tucking under its top edge. */
+  detached?: boolean;
 }) {
-  const { anchor, canOverflowTop = false } = props;
+  const { anchor, canOverflowTop = false, detached = false } = props;
   const [position, setPosition] = useState<ComposerCommandMenuPosition | null>(null);
 
   // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- positions the menu from the composer's DOM rect, tracking window resize, scroll and ancestor resizes
@@ -57,8 +59,7 @@ export function ComposerCommandMenuLayer(props: {
         setPosition(null);
         return;
       }
-      const composerOverlap = rootFontSizePx + 1;
-      const spaceAbove = rect.top + composerOverlap;
+      const spaceAbove = detached ? rect.top - 8 : rect.top + rootFontSizePx + 1;
       const bottom = window.innerHeight - spaceAbove;
       const floorHeight = Math.max(96, spaceAbove - 24);
       const maxHeight = canOverflowTop ? floorHeight : Math.min(floorHeight, window.innerHeight);
@@ -89,7 +90,7 @@ export function ComposerCommandMenuLayer(props: {
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", updatePosition, true);
     };
-  }, [anchor, canOverflowTop]);
+  }, [anchor, canOverflowTop, detached]);
 
   if (!anchor || !position) return null;
 
