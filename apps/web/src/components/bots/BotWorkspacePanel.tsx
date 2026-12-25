@@ -195,7 +195,7 @@ import {
   useBotDirectory,
 } from "./botMentions";
 import { PauseBotConfirmDialog, usePauseBotAction } from "./PauseBotConfirmDialog";
-import { markBotRead } from "./botSidebarPrefs";
+import { markBotRead, setBotLastConversation } from "./botSidebarPrefs";
 import { resolveBotGreeting, resolveBotStarterPrompts } from "./botTemplates";
 import { botUserBubbleStyle, buildBotUpsertInput, resolveBotAccentColor } from "./botTheme";
 
@@ -736,7 +736,7 @@ export function BotWorkspacePanel({
   const activeConversations = conversations.filter((entry) => !botConversationArchived(entry));
   const archivedConversations = conversations.filter(botConversationArchived);
 
-  // Main Chat is always anchored on the header-bot-tab; side threads appear in thread-tabs-strip
+  // header-bot-tab toggles the inspector drawer; main chat gets an on-demand fixed tab in the strip
   const activeDirectSessions = sessions
     .filter((session) => !session.archivedAt)
     .toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
@@ -764,6 +764,30 @@ export function BotWorkspacePanel({
   const collaboration =
     selectedConversation?.kind === "collaboration" ? selectedConversation : undefined;
   const isMainChatSelected = Boolean(activeSession && activeSession.id === mainSessionId);
+  const showMainTab =
+    Boolean(mainSessionId) &&
+    (sideSessions.length > 0 ||
+      collaboration !== undefined ||
+      activeSession?.archivedAt !== undefined);
+
+  const activeConversationMemoryId =
+    selectedConversation && !botConversationArchived(selectedConversation)
+      ? selectedConversation.id
+      : undefined;
+  const activeConversationMemoryKind = selectedConversation?.kind;
+  // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- persist active non-archived conversation to localStorage for sidebar click recall
+  useEffect(() => {
+    if (!primaryEnvironmentId || !activeConversationMemoryId || !activeConversationMemoryKind) {
+      return;
+    }
+    setBotLastConversation(
+      primaryEnvironmentId,
+      botId,
+      activeConversationMemoryKind === "direct"
+        ? { kind: "direct", sessionId: activeConversationMemoryId }
+        : { kind: "collaboration", collaborationId: activeConversationMemoryId },
+    );
+  }, [primaryEnvironmentId, botId, activeConversationMemoryKind, activeConversationMemoryId]);
 
   const latestActivityAt = conversations[0]?.updatedAt ?? bot?.updatedAt;
   // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- mark active bot conversation read when opened or receiving live messages while focused
@@ -1466,6 +1490,29 @@ export function BotWorkspacePanel({
   };
 
   const selectConversation = (search: ReturnType<typeof botConversationSearch>) => {
+    if (primaryEnvironmentId && bot) {
+      if (search.collaborationId) {
+        const isArchived = archivedConversations.some(
+          (entry) => entry.kind === "collaboration" && entry.id === search.collaborationId,
+        );
+        if (!isArchived) {
+          setBotLastConversation(primaryEnvironmentId, bot.id, {
+            kind: "collaboration",
+            collaborationId: search.collaborationId,
+          });
+        }
+      } else if (search.sessionId) {
+        const isArchived = archivedConversations.some(
+          (entry) => entry.kind === "direct" && entry.id === search.sessionId,
+        );
+        if (!isArchived) {
+          setBotLastConversation(primaryEnvironmentId, bot.id, {
+            kind: "direct",
+            sessionId: search.sessionId,
+          });
+        }
+      }
+    }
     setSendError(null);
     void navigate({
       to: "/bots/$botId",
@@ -2152,22 +2199,17 @@ export function BotWorkspacePanel({
           className="h-12.5 justify-between gap-2.5 border-b border-border/70 bg-background px-3.5"
         >
           <div className="flex min-w-0 flex-1 items-center gap-1">
-            {/* header-bot-tab: Main Chat Anchor / Inspector Trigger */}
+            {/* header-bot-tab: Inspector Toggle */}
             <SharedTooltipTrigger
               render={
                 <button
                   type="button"
-                  onClick={() => {
-                    if (isMainChatSelected || !mainSessionId) {
-                      setDrawerOpen((prev) => !prev);
-                    } else {
-                      selectConversation({ sessionId: mainSessionId });
-                    }
-                  }}
+                  aria-expanded={drawerOpen}
+                  onClick={() => setDrawerOpen((prev) => !prev)}
                   className="flex h-8.5 max-w-60 min-w-0 shrink-0 cursor-pointer items-center gap-2 pr-2.5 pl-1.5 text-left hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 />
               }
-              label={isMainChatSelected ? <T>点击打开右侧 Bot 配置</T> : <T>切回主对话</T>}
+              label={drawerOpen ? <T>收起右侧 Bot 配置</T> : <T>打开右侧 Bot 配置</T>}
             >
               <BotAvatar
                 name={bot.name}
@@ -2185,8 +2227,24 @@ export function BotWorkspacePanel({
 
             <span aria-hidden className="mx-1 h-4.5 w-px shrink-0 bg-border/80" />
 
-            {/* Side Thread Tabs Strip (capped recent active side threads + active collab/archived) */}
+            {/* Side Thread Tabs Strip (on-demand fixed main tab + capped recent side threads + active collab/archived) */}
             <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {showMainTab && mainSessionId ? (
+                <button
+                  type="button"
+                  aria-current={isMainChatSelected ? "page" : undefined}
+                  onClick={() => selectConversation({ sessionId: mainSessionId })}
+                  className={cn(
+                    "flex h-7.5 shrink-0 cursor-pointer items-center rounded-lg px-2.5 text-xs whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]",
+                    isMainChatSelected
+                      ? "bg-card font-medium text-foreground ring-1 ring-inset ring-border/80"
+                      : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+                  )}
+                >
+                  {gt("主对话")}
+                </button>
+              ) : null}
+
               {visibleSideSessions.map((session) => {
                 const isSelected = activeSession?.id === session.id;
                 const isRenaming = renamingSessionId === session.id;

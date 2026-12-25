@@ -52,6 +52,8 @@ import {
   deleteBotSidebarGroup,
   getBotUnreadCount,
   markBotRead,
+  resolveBotLastConversationSearch,
+  setBotLastConversation,
   setBotSidebarFilterMode,
   toggleBotGroupCollapsed,
   toggleBotPinned,
@@ -291,6 +293,15 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
         }
         onOpenConversation={(entry) => {
           markBotRead(bot.id, latestAt);
+          if (!botConversationArchived(entry)) {
+            setBotLastConversation(
+              environmentId,
+              bot.id,
+              entry.kind === "direct"
+                ? { kind: "direct", sessionId: entry.id }
+                : { kind: "collaboration", collaborationId: entry.id },
+            );
+          }
           if (isMobile) setOpenMobile(false);
           void navigate({
             to: "/bots/$botId",
@@ -306,10 +317,16 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
         onOpen={() => {
           markBotRead(bot.id, latestAt);
           if (isMobile) setOpenMobile(false);
+          const rememberedSearch = resolveBotLastConversationSearch(
+            environmentId,
+            bot.id,
+            conversations,
+            prefs,
+          );
           void navigate({
             to: "/bots/$botId",
             params: { botId: bot.id },
-            search: { environmentId },
+            search: { environmentId, ...rememberedSearch },
           });
         }}
         onTogglePin={() => toggleBotPinned(bot.id)}
@@ -329,6 +346,10 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
           });
           if (result._tag === "Success") {
             markBotRead(bot.id);
+            setBotLastConversation(environmentId, bot.id, {
+              kind: "direct",
+              sessionId: result.value.sessionId,
+            });
             if (isMobile) setOpenMobile(false);
             void navigate({
               to: "/bots/$botId",

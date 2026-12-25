@@ -270,8 +270,25 @@ it("keeps empty topbar space draggable while each interactive control opts out i
     },
   });
 
-  // Clicking avatar switches back to main session; clicking + creates a new side session.
+  // Fixed main tab appears before side tabs and opts out of drag.
+  const mainTabButton = screen.getByRole("button", { name: "主对话" }).element();
+  expect(getAppRegion(mainTabButton)).toBe("no-drag");
+  expect(
+    Boolean(mainTabButton.compareDocumentPosition(tabPill) & Node.DOCUMENT_POSITION_FOLLOWING),
+  ).toBe(true);
+
+  // Clicking avatar toggles the right Inspector drawer without navigating; clicking main tab switches back.
+  mockNavigate.mockClear();
+  expect(avatarButton.getAttribute("aria-expanded")).toBe("false");
   await userEvent.click(avatarButton);
+  expect(avatarButton.getAttribute("aria-expanded")).toBe("true");
+  expect(mockNavigate).not.toHaveBeenCalled();
+
+  await userEvent.click(avatarButton);
+  expect(avatarButton.getAttribute("aria-expanded")).toBe("false");
+  expect(mockNavigate).not.toHaveBeenCalled();
+
+  await userEvent.click(mainTabButton);
   expect(mockNavigate).toHaveBeenCalledWith({
     to: "/bots/$botId",
     params: { botId: BOT_ID },
@@ -343,6 +360,9 @@ it("keeps overflowed tabs scrollable, clickable, and renamable while topbar gaps
     const tabsStrip = newestTabBtn.parentElement!.parentElement as HTMLElement;
     expect(tabsStrip.scrollWidth).toBeGreaterThan(tabsStrip.clientWidth);
 
+    // Fixed main tab is visible and opts out of drag in archived view.
+    expect(getAppRegion(screen.getByRole("button", { name: "主对话" }).element())).toBe("no-drag");
+
     // Archived badge pill opts out of drag.
     const archivedText = screen.getByText("已归档旧对话").element();
     expect(getAppRegion(archivedText.parentElement!)).toBe("no-drag");
@@ -389,6 +409,8 @@ it("keeps overflowed tabs scrollable, clickable, and renamable while topbar gaps
       />
     </SidebarProvider>,
   );
+  const mainCollabTab = collabScreen.getByRole("button", { name: "主对话" }).element();
+  expect(getAppRegion(mainCollabTab)).toBe("no-drag");
   const closeCollabBtn = collabScreen.getByRole("button", { name: "关闭协作标签" }).element();
   expect(getAppRegion(closeCollabBtn.parentElement!)).toBe("no-drag");
   expect(getAppRegion(closeCollabBtn)).toBe("no-drag");

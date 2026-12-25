@@ -1439,3 +1439,151 @@ it("renders queued messages with collapse, paused badge, send now, edit in compo
   );
   expect(screen.container.querySelector('[data-bot-queue="true"]')).toBeNull();
 });
+
+it("splits header inspector toggle from the on-demand main tab and remembers active non-archived conversations", async () => {
+  using _scope = createProfileScope();
+  await page.viewport(1280, 720);
+  globalThis.localStorage.removeItem("mxcode:bot-sidebar-prefs:v1");
+
+  const main = makeTestSession("sess_main", "主对话", 0, []);
+  const side = makeTestSession("sess_side_1", "支线讨论", 5, []);
+  const archived = makeTestSession(
+    "sess_arch_1",
+    "已归档历史",
+    10,
+    [],
+    IsoDateTime.make("2026-12-24T11:00:00.000Z"),
+  );
+  const collabDispatch: BotDispatchRequest = {
+    id: "disp_header_1",
+    source: {
+      kind: "project",
+      projectId: ProjectId.make("proj_1"),
+      threadId: ThreadId.make("thread_header_1"),
+      messageId: "msg_src_1" as never,
+    },
+    botId: BOT_ID,
+    botName: "Alam",
+    mode: "ask",
+    origin: "tool",
+    summary: "协作核对",
+    request: "确认界面拆分",
+    sourceTitle: "协作核对",
+    sourceName: "MyCodeX",
+    status: "completed",
+    depth: 1,
+    callChain: [BOT_ID],
+    createdAt: IsoDateTime.make("2026-12-24T10:20:00.000Z"),
+    updatedAt: IsoDateTime.make("2026-12-24T10:20:00.000Z"),
+  };
+  const collabId = JSON.stringify(["project", "proj_1", "thread_header_1"]);
+
+  // Only main chat: header stays minimal with no extra 主对话 tab.
+  mockDirectory.mockReturnValue({
+    bots: [{ ...makeBot([]), sessions: [main, archived] }],
+    dispatches: [],
+  });
+  await using screen = await render(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={SESSION_ID} />
+    </SidebarProvider>,
+  );
+  expect(screen.container.querySelector("header")?.textContent).not.toContain("主对话");
+
+  const avatarBtn = screen.getByRole("button", { name: /Alam/ });
+  expect(avatarBtn.element().getAttribute("aria-expanded")).toBe("false");
+  await userEvent.click(avatarBtn);
+  expect(avatarBtn.element().getAttribute("aria-expanded")).toBe("true");
+  await userEvent.click(avatarBtn);
+  expect(avatarBtn.element().getAttribute("aria-expanded")).toBe("false");
+
+  // With a side session active: 主对话 tab appears, avatar still toggles inspector, memory stores side session.
+  mockDirectory.mockReturnValue({
+    bots: [{ ...makeBot([]), sessions: [main, side, archived] }],
+    dispatches: [collabDispatch],
+  });
+  await screen.rerender(
+    <SidebarProvider>
+      <BotWorkspacePanel
+        botId={BOT_ID}
+        environmentId={ENV_ID}
+        sessionId={BotSessionId.make("sess_side_1")}
+      />
+    </SidebarProvider>,
+  );
+  const mainTab = screen.getByRole("button", { name: "主对话" });
+  await expect.element(mainTab).toBeVisible();
+  expect(mainTab.element().getAttribute("aria-current")).toBeNull();
+
+  await userEvent.click(avatarBtn);
+  expect(avatarBtn.element().getAttribute("aria-expanded")).toBe("true");
+  expect(mockNavigate).not.toHaveBeenCalled();
+
+  await expect
+    .poll(() => {
+      const prefs = JSON.parse(globalThis.localStorage.getItem("mxcode:bot-sidebar-prefs:v1")!);
+      return prefs.lastConversationByKey?.[`${ENV_ID}:${BOT_ID}`];
+    })
+    .toEqual({ kind: "direct", sessionId: "sess_side_1" });
+
+  // Viewing an archived session shows 主对话 tab and does NOT overwrite active memory.
+  await screen.rerender(
+    <SidebarProvider>
+      <BotWorkspacePanel
+        botId={BOT_ID}
+        environmentId={ENV_ID}
+        sessionId={BotSessionId.make("sess_arch_1")}
+      />
+    </SidebarProvider>,
+  );
+  await expect.element(screen.getByRole("button", { name: "主对话" })).toBeVisible();
+  const prefsAfterArchiveView = JSON.parse(
+    globalThis.localStorage.getItem("mxcode:bot-sidebar-prefs:v1")!,
+  );
+  expect(prefsAfterArchiveView.lastConversationByKey[`${ENV_ID}:${BOT_ID}`]).toEqual({
+    kind: "direct",
+    sessionId: "sess_side_1",
+  });
+
+  // Viewing collaboration with no side sessions still shows 主对话 tab and persists collaboration memory.
+  mockDirectory.mockReturnValue({
+    bots: [{ ...makeBot([]), sessions: [main] }],
+    dispatches: [collabDispatch],
+  });
+  await screen.rerender(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} collaborationId={collabId} />
+    </SidebarProvider>,
+  );
+  await expect.element(screen.getByRole("button", { name: "主对话" })).toBeVisible();
+  await expect
+    .poll(() => {
+      const prefs = JSON.parse(globalThis.localStorage.getItem("mxcode:bot-sidebar-prefs:v1")!);
+      return prefs.lastConversationByKey?.[`${ENV_ID}:${BOT_ID}`];
+    })
+    .toEqual({ kind: "collaboration", collaborationId: collabId });
+
+  // Clicking 主对话 navigates back and updates memory; when back on sole main chat, tab collapses cleanly.
+  await userEvent.click(screen.getByRole("button", { name: "主对话" }));
+  expect(mockNavigate).toHaveBeenCalledWith({
+    to: "/bots/$botId",
+    params: { botId: BOT_ID },
+    search: { environmentId: ENV_ID, sessionId: SESSION_ID },
+  });
+  mockDirectory.mockReturnValue({
+    bots: [{ ...makeBot([]), sessions: [main] }],
+    dispatches: [],
+  });
+  await screen.rerender(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={SESSION_ID} />
+    </SidebarProvider>,
+  );
+  expect(screen.container.querySelector("header")?.textContent).not.toContain("主对话");
+  await expect
+    .poll(() => {
+      const prefs = JSON.parse(globalThis.localStorage.getItem("mxcode:bot-sidebar-prefs:v1")!);
+      return prefs.lastConversationByKey?.[`${ENV_ID}:${BOT_ID}`];
+    })
+    .toEqual({ kind: "direct", sessionId: "sess_main" });
+});

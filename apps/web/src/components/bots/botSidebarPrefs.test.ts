@@ -1,12 +1,23 @@
-import { BotId, IsoDateTime, type BotDispatchRequest, type BotRecord } from "@t3tools/contracts";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import {
+  BotId,
+  BotSessionId,
+  IsoDateTime,
+  ProjectId,
+  ThreadId,
+  type BotDispatchRequest,
+  type BotRecord,
+} from "@t3tools/contracts";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { botConversationList } from "./botConversations";
 import {
   assignBotToSidebarGroup,
   createBotSidebarGroup,
   deleteBotSidebarGroup,
   getBotUnreadCount,
   markBotRead,
+  resolveBotLastConversationSearch,
+  setBotLastConversation,
   toggleBotPinned,
   toggleBotUnreadFlag,
 } from "./botSidebarPrefs";
@@ -122,6 +133,101 @@ describe("botSidebarPrefs", () => {
       globalThis.localStorage.getItem("mxcode:bot-sidebar-prefs:v1")!,
     );
     expect(getBotUnreadCount(bot, dispatches, flaggedPrefs)).toBe(1);
+  });
+
+  it("remembers last conversation per environment and bot, skips redundant writes, and falls back when deleted or archived", () => {
+    const ts = IsoDateTime.make("2026-12-25T10:00:00.000Z");
+    const mainSession = {
+      id: BotSessionId.make("sess_main"),
+      title: "主对话",
+      messages: [],
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    const sideSession = {
+      id: BotSessionId.make("sess_side"),
+      title: "支线讨论",
+      messages: [],
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    const archivedSession = {
+      id: BotSessionId.make("sess_archived"),
+      title: "已归档支线",
+      messages: [],
+      archivedAt: ts,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    const collabDispatch: BotDispatchRequest = {
+      id: "disp_1",
+      source: {
+        kind: "project",
+        projectId: ProjectId.make("proj_1"),
+        threadId: ThreadId.make("thread_1"),
+        messageId: "msg_1" as never,
+      },
+      botId: BotId.make("bot_mem"),
+      botName: "数仓小智",
+      mode: "ask",
+      summary: "协作任务",
+      status: "completed",
+      depth: 1,
+      callChain: [BotId.make("bot_mem")],
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    const collabId = JSON.stringify(["project", "proj_1", "thread_1"]);
+    const conversations = botConversationList(
+      [mainSession, sideSession, archivedSession],
+      [collabDispatch],
+    );
+
+    const setItemSpy = vi.spyOn(globalThis.localStorage, "setItem");
+
+    setBotLastConversation("env_a", "bot_mem", { kind: "direct", sessionId: "sess_side" });
+    setBotLastConversation("env_b", "bot_mem", {
+      kind: "collaboration",
+      collaborationId: collabId,
+    });
+    const writesAfterInitial = setItemSpy.mock.calls.length;
+    setBotLastConversation("env_a", "bot_mem", { kind: "direct", sessionId: "sess_side" });
+    expect(setItemSpy).toHaveBeenCalledTimes(writesAfterInitial);
+
+    const prefs = JSON.parse(globalThis.localStorage.getItem("mxcode:bot-sidebar-prefs:v1")!);
+    expect(resolveBotLastConversationSearch("env_a", "bot_mem", conversations, prefs)).toEqual({
+      sessionId: "sess_side",
+    });
+    expect(resolveBotLastConversationSearch("env_b", "bot_mem", conversations, prefs)).toEqual({
+      collaborationId: collabId,
+    });
+    expect(resolveBotLastConversationSearch("env_c", "bot_mem", conversations, prefs)).toEqual({});
+
+    setBotLastConversation("env_a", "bot_mem", { kind: "direct", sessionId: "sess_archived" });
+    const archivedPrefs = JSON.parse(
+      globalThis.localStorage.getItem("mxcode:bot-sidebar-prefs:v1")!,
+    );
+    expect(
+      resolveBotLastConversationSearch("env_a", "bot_mem", conversations, archivedPrefs),
+    ).toEqual({});
+
+    setBotLastConversation("env_a", "bot_mem", { kind: "direct", sessionId: "sess_deleted" });
+    const deletedPrefs = JSON.parse(
+      globalThis.localStorage.getItem("mxcode:bot-sidebar-prefs:v1")!,
+    );
+    expect(
+      resolveBotLastConversationSearch("env_a", "bot_mem", conversations, deletedPrefs),
+    ).toEqual({});
+
+    const archivedCollabList = botConversationList(
+      [mainSession],
+      [{ ...collabDispatch, archivedAt: ts }],
+    );
+    expect(
+      resolveBotLastConversationSearch("env_b", "bot_mem", archivedCollabList, deletedPrefs),
+    ).toEqual({});
+
+    setItemSpy.mockRestore();
   });
 });
 

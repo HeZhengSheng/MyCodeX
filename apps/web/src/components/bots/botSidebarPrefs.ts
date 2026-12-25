@@ -3,6 +3,15 @@ import { msg } from "gt-react";
 import { useSyncExternalStore } from "react";
 
 import { m } from "../../i18n/messages";
+import {
+  botConversationArchived,
+  botConversationSearch,
+  type BotConversation,
+} from "./botConversations";
+
+export type BotLastConversationRef =
+  | { readonly kind: "direct"; readonly sessionId: string }
+  | { readonly kind: "collaboration"; readonly collaborationId: string };
 
 export interface BotSidebarGroup {
   readonly id: string;
@@ -15,6 +24,7 @@ export interface BotSidebarPrefs {
   readonly groups: readonly BotSidebarGroup[];
   readonly collapsedGroupIds: readonly string[];
   readonly lastReadAtByBotId: Readonly<Record<string, string>>;
+  readonly lastConversationByKey: Readonly<Record<string, BotLastConversationRef>>;
   readonly unreadFlagIds: readonly string[];
   readonly filterMode: "all" | "unread";
   readonly baselineIso: string;
@@ -27,6 +37,7 @@ const DEFAULT_PREFS: BotSidebarPrefs = {
   groups: [],
   collapsedGroupIds: [],
   lastReadAtByBotId: {},
+  lastConversationByKey: {},
   unreadFlagIds: [],
   filterMode: "all",
   baselineIso: new Date().toISOString(),
@@ -71,6 +82,25 @@ function normalizePrefs(parsed: unknown): BotSidebarPrefs {
       if (typeof val === "string") lastReadAtByBotId[key] = val;
     }
   }
+  const lastConversationByKey: Record<string, BotLastConversationRef> = {};
+  if (obj.lastConversationByKey && typeof obj.lastConversationByKey === "object") {
+    for (const [key, val] of Object.entries(obj.lastConversationByKey)) {
+      if (!val || typeof val !== "object") continue;
+      const entry = val as Record<string, unknown>;
+      if (entry.kind === "direct" && typeof entry.sessionId === "string" && entry.sessionId) {
+        lastConversationByKey[key] = { kind: "direct", sessionId: entry.sessionId };
+      } else if (
+        entry.kind === "collaboration" &&
+        typeof entry.collaborationId === "string" &&
+        entry.collaborationId
+      ) {
+        lastConversationByKey[key] = {
+          kind: "collaboration",
+          collaborationId: entry.collaborationId,
+        };
+      }
+    }
+  }
   const unreadFlagIds = Array.isArray(obj.unreadFlagIds)
     ? obj.unreadFlagIds.filter((v): v is string => typeof v === "string")
     : [];
@@ -83,6 +113,7 @@ function normalizePrefs(parsed: unknown): BotSidebarPrefs {
     groups,
     collapsedGroupIds,
     lastReadAtByBotId,
+    lastConversationByKey,
     unreadFlagIds,
     filterMode,
     baselineIso,
@@ -117,6 +148,7 @@ function readPrefs(): BotSidebarPrefs {
 function writePrefs(updater: (prev: BotSidebarPrefs) => BotSidebarPrefs) {
   const prev = readPrefs();
   const next = updater(prev);
+  if (next === prev) return;
   cachedSnapshot = next;
   const storage = getStorage();
   if (storage) {
@@ -240,6 +272,55 @@ export function markBotRead(botId: string, timestamp?: string) {
       },
     };
   });
+}
+
+function botConversationMemoryKey(environmentId: string, botId: string): string {
+  return `${environmentId}:${botId}`;
+}
+
+export function setBotLastConversation(
+  environmentId: string,
+  botId: string,
+  ref: BotLastConversationRef,
+) {
+  const key = botConversationMemoryKey(environmentId, botId);
+  writePrefs((prev) => {
+    const current = prev.lastConversationByKey[key];
+    if (
+      current &&
+      current.kind === ref.kind &&
+      (current.kind === "direct"
+        ? ref.kind === "direct" && current.sessionId === ref.sessionId
+        : ref.kind === "collaboration" && current.collaborationId === ref.collaborationId)
+    ) {
+      return prev;
+    }
+    return {
+      ...prev,
+      lastConversationByKey: {
+        ...prev.lastConversationByKey,
+        [key]: ref,
+      },
+    };
+  });
+}
+
+export function resolveBotLastConversationSearch(
+  environmentId: string,
+  botId: string,
+  conversations: readonly BotConversation[],
+  prefs: BotSidebarPrefs,
+): ReturnType<typeof botConversationSearch> {
+  const saved = prefs.lastConversationByKey[botConversationMemoryKey(environmentId, botId)];
+  if (!saved) return {};
+  const matched = conversations.find(
+    (entry) =>
+      !botConversationArchived(entry) &&
+      (saved.kind === "direct"
+        ? entry.kind === "direct" && entry.id === saved.sessionId
+        : entry.kind === "collaboration" && entry.id === saved.collaborationId),
+  );
+  return matched ? botConversationSearch(matched) : {};
 }
 
 export function toggleBotUnreadFlag(botId: string, unread: boolean) {
