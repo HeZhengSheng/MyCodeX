@@ -148,6 +148,7 @@ export const BotDispatchRequest = Schema.Struct({
   botName: TrimmedNonEmptyString,
   mode: BotDispatchMode,
   origin: Schema.optional(BotDispatchOrigin),
+  wakeOnSettle: Schema.optional(Schema.Boolean),
   replyMessageId: Schema.optional(TrimmedNonEmptyString),
   summary: Schema.String,
   request: Schema.optional(Schema.String),

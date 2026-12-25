@@ -635,6 +635,13 @@ function BotTimelineMessageRow({
                   ) : null}
                 </div>
               ) : null}
+              <BotDispatchCards
+                environmentId={primaryEnvironmentId}
+                sourceKind="bot"
+                messageId={msg.id}
+                sourceId={bot.id}
+                sessionId={activeSessionId}
+              />
               {growthNotices}
             </div>
           </div>
@@ -1888,10 +1895,9 @@ export function BotWorkspacePanel({
             alternateModifier: intent === "alternate",
           })
         : null;
-    const dispatchMode: "auto" | "queue" | "steer" = !wasRunning
-      ? "auto"
-      : mentions.length > 0
-        ? "queue"
+    const dispatchMode: "auto" | "queue" | "steer" =
+      !wasRunning || mentions.length > 0
+        ? "auto"
         : resolvedRunningMode === "steer"
           ? "steer"
           : "queue";
@@ -3450,7 +3456,7 @@ export function BotWorkspacePanel({
                               compact={false}
                               canOperateThread={canOperateBot}
                               pendingAction={null}
-                              isRunning={isSessionBusy}
+                              isRunning={isSessionBusy && !hasComposerMentions}
                               canInterrupt={isSessionBusy && canInterruptBotSession}
                               isInterrupting={isStoppingCurrentSession}
                               runId={

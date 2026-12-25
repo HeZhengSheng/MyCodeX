@@ -71,7 +71,11 @@ import {
   type BotTurnRuntimeController,
   type BotTurnSteerInput,
 } from "./BotService.ts";
-import { makeBotCollaborationTools, type BotLocalTools } from "./BotCollaborationTools.ts";
+import {
+  BOT_COLLABORATION_INSTRUCTIONS,
+  makeBotCollaborationTools,
+  type BotLocalTools,
+} from "./BotCollaborationTools.ts";
 import { BotToolRelay } from "./BotToolRelay.ts";
 import {
   ReflectionPlan,
@@ -119,6 +123,8 @@ interface SessionHistoryEntry {
   readonly sender: string;
   readonly text: string;
   readonly fromDispatch?: boolean;
+  readonly createdAt?: string;
+  readonly settledAt?: string;
 }
 
 export interface BotRunnerShape {
@@ -421,7 +427,16 @@ function extractEntriesAfterLastOwnBotReply(
     }
   }
   if (lastOwnBotIdx < 0) return [];
-  return entries.slice(lastOwnBotIdx + 1).filter((entry) => entry.fromDispatch === true);
+  const lastOwnBotCreatedAt = entries[lastOwnBotIdx]?.createdAt;
+  return entries.filter((entry, idx) => {
+    if (entry.fromDispatch !== true) return false;
+    if (idx > lastOwnBotIdx) return true;
+    return (
+      lastOwnBotCreatedAt !== undefined &&
+      entry.settledAt !== undefined &&
+      entry.settledAt > lastOwnBotCreatedAt
+    );
+  });
 }
 
 export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/bots/BotRunner") {
@@ -1629,8 +1644,16 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
           )
             ? BOT_MEMORY_INSTRUCTIONS
             : "";
+          const collaborationInstruction = localTools?.definitions.some(
+            ({ name }) => name === "dispatch_bots",
+          )
+            ? BOT_COLLABORATION_INSTRUCTIONS
+            : "";
+          const systemInstructions = [memoryInstruction, collaborationInstruction]
+            .filter(Boolean)
+            .join("\n\n");
           const withMemoryInstruction = (prompt: string) =>
-            memoryInstruction ? [memoryInstruction, prompt].join("\n\n") : prompt;
+            systemInstructions ? [systemInstructions, prompt].join("\n\n") : prompt;
           const wsCtx = yield* loadBotWorkspaceContext(fs, path, bot);
           const primary = yield* resolveCandidate(bot.primaryModel);
           const fallback = yield* resolveCandidate(bot.fallbackModel);

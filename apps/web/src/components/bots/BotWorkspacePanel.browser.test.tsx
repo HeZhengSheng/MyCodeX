@@ -1269,22 +1269,23 @@ it("switches between steer and queue per settings, supports modifier override, a
     }),
   });
 
-  // Mentioning @Daisy while running forces queue mode even though followUpBehavior is "steer".
+  // Mentioning @Daisy while running dispatches directly right away instead of forcing queue mode.
   await userEvent.click(editor);
   await userEvent.type(editor, "@Dai");
   await expect.element(screen.getByText("@Daisy", { exact: true })).toBeVisible();
   await userEvent.keyboard("{Enter}");
   await userEvent.type(editor, "协同一下");
-  await expect.element(screen.getByRole("button", { name: "Queue message" })).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: "Queue message" }));
+  await expect.element(screen.getByRole("button", { name: "Submit message" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Submit message" }));
   expect(mockSendMessage).toHaveBeenLastCalledWith({
     environmentId: ENV_ID,
-    input: expect.objectContaining({
+    input: {
+      botId: BOT_ID,
+      sessionId: SESSION_ID,
       text: "@Daisy 协同一下",
       mentions: [{ botId: reviewerBot.id, token: reviewerBot.mentionToken }],
-      dispatchMode: "queue",
       waitForCompletion: false,
-    }),
+    },
   });
 });
 
@@ -1794,4 +1795,104 @@ it("shows fallback reason, collapsible long error details, and in-place retry fo
   for (const btn of screen.getByRole("button", { name: "重试" }).all()) {
     await expect.element(btn).toBeDisabled();
   }
+});
+
+it("mounts delegated dispatch cards under the Bot reply message while keeping legacy user-anchored cards visible", async () => {
+  using _scope = createProfileScope();
+  const nowIso = IsoDateTime.make("2026-12-25T08:00:00.000Z");
+  const ethanBot: BotRecord = {
+    ...makeBot([]),
+    id: BotId.make("bot_ethan_card"),
+    name: "Ethan",
+    mentionToken: "bmn_00000000-0000-0000-0000-000000000099",
+  };
+  const messages: BotChatMessage[] = [
+    {
+      id: "msg_u_legacy",
+      role: "user",
+      sender: "老何",
+      text: "旧的历史提问",
+      createdAt: nowIso,
+    },
+    {
+      id: "msg_b_legacy",
+      role: "bot",
+      sender: "Alam",
+      text: "旧的历史回复",
+      status: "completed",
+      createdAt: nowIso,
+    },
+    {
+      id: "msg_u_new",
+      role: "user",
+      sender: "老何",
+      text: "请让 Ethan 处理新任务",
+      createdAt: nowIso,
+    },
+    {
+      id: "msg_b_handoff",
+      role: "bot",
+      sender: "Alam",
+      text: "@Ethan 帮我排查这个问题",
+      status: "completed",
+      createdAt: nowIso,
+    },
+  ];
+  const dispatches: BotDispatchRequest[] = [
+    {
+      id: "disp_legacy_under_user",
+      source: {
+        kind: "bot",
+        botId: BOT_ID,
+        sessionId: SESSION_ID,
+        messageId: "msg_u_legacy",
+      },
+      botId: ethanBot.id,
+      botName: "Ethan",
+      mode: "handoff",
+      origin: "tool",
+      summary: "旧历史协作卡片",
+      status: "completed",
+      result: "旧历史结果",
+      depth: 1,
+      callChain: [BOT_ID, ethanBot.id],
+      createdAt: nowIso,
+    },
+    {
+      id: "disp_new_under_bot",
+      source: {
+        kind: "bot",
+        botId: BOT_ID,
+        sessionId: SESSION_ID,
+        messageId: "msg_b_handoff",
+      },
+      botId: ethanBot.id,
+      botName: "Ethan",
+      mode: "handoff",
+      origin: "tool",
+      summary: "新交办协作卡片",
+      status: "running",
+      depth: 1,
+      callChain: [BOT_ID, ethanBot.id],
+      createdAt: nowIso,
+    },
+  ];
+  mockDirectory.mockReturnValue({
+    bots: [makeBot(messages), ethanBot],
+    dispatches,
+  });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={SESSION_ID} />
+    </SidebarProvider>,
+  );
+
+  const legacyRow = screen.container.querySelector('[data-bot-timeline-item-id="msg_u_legacy"]');
+  const newBotRow = screen.container.querySelector('[data-bot-timeline-item-id="msg_b_handoff"]');
+  const newUserRow = screen.container.querySelector('[data-bot-timeline-item-id="msg_u_new"]');
+
+  expect(legacyRow?.textContent).toContain("旧历史协作卡片");
+  expect(newBotRow?.textContent).toContain("新交办协作卡片");
+  expect(newUserRow?.textContent).not.toContain("新交办协作卡片");
 });

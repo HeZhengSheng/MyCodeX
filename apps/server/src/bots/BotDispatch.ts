@@ -167,6 +167,7 @@ export interface DispatchBotsInput {
   readonly botIds: ReadonlyArray<BotId>;
   readonly mode?: BotDispatchMode | undefined;
   readonly origin?: BotDispatchOrigin | undefined;
+  readonly wakeOnSettle?: boolean | undefined;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   readonly sender: string;
   readonly parent?: BotDispatchExecution;
@@ -859,112 +860,108 @@ export const makeBotDispatch = Effect.fn("BotService.makeDispatch")(function* (s
     return { accepted: true };
   });
 
-  const dispatchOne = Effect.fn("BotService.dispatchOne")(function* (
+  const admitDispatchUnlocked = Effect.fn("BotService.admitDispatchUnlocked")(function* (
     input: DispatchBotsInput,
     botId: BotId,
     budget: BotDispatchExecution["budget"],
   ) {
     const id = input.key === undefined ? yield* services.uuid() : encodeKey([input.key, botId]);
-    const admission = yield* lock.withPermit(
-      Effect.gen(function* () {
-        const previous = cards.get(id);
-        if (previous) return { previous, wait: live.get(id)?.done } as const;
-        const normalizedRequest = input.request.trim();
-        const mode = input.mode ?? "ask";
-        const sourceKey = botCollaborationKey(input.context.source);
-        const duplicate = [...cards.values()].find(
-          (existing) =>
-            existing.botId === botId &&
-            existing.mode === mode &&
-            existing.status !== "cancelled" &&
-            botCollaborationKey(existing.source) === sourceKey &&
-            existing.source.messageId === input.context.source.messageId &&
-            existing.parentId === input.parent?.card.id &&
-            (existing.request ?? existing.summary).trim() === normalizedRequest,
-        );
-        if (duplicate) {
-          return { previous: duplicate, wait: live.get(duplicate.id)?.done } as const;
-        }
-        const callChain =
-          input.parent?.card.callChain ??
-          (input.context.source.kind === "bot" ? [input.context.source.botId] : []);
-        const depth = (input.parent?.card.depth ?? 0) + 1;
-        const confirmedDepth = input.parent?.confirmedDepth ?? 0;
-        const target = (yield* services.bots()).find((bot) => bot.id === botId);
-        const error = callChain.includes(botId)
-          ? "This Bot already appears in the call chain."
-          : !target
-            ? "This Bot is no longer available."
-            : budget.remaining <= 0
-              ? "This collaboration has reached its request limit."
-              : undefined;
+    const previous = cards.get(id);
+    if (previous) return { previous, wait: live.get(id)?.done, publishNeeded: false } as const;
+    const normalizedRequest = input.request.trim();
+    const mode = input.mode ?? "ask";
+    const sourceKey = botCollaborationKey(input.context.source);
+    const duplicate = [...cards.values()].find(
+      (existing) =>
+        existing.botId === botId &&
+        existing.mode === mode &&
+        existing.status !== "cancelled" &&
+        botCollaborationKey(existing.source) === sourceKey &&
+        existing.source.messageId === input.context.source.messageId &&
+        existing.parentId === input.parent?.card.id &&
+        (existing.request ?? existing.summary).trim() === normalizedRequest,
+    );
+    if (duplicate) {
+      return {
+        previous: duplicate,
+        wait: live.get(duplicate.id)?.done,
+        publishNeeded: false,
+      } as const;
+    }
+    const callChain =
+      input.parent?.card.callChain ??
+      (input.context.source.kind === "bot" ? [input.context.source.botId] : []);
+    const depth = (input.parent?.card.depth ?? 0) + 1;
+    const confirmedDepth = input.parent?.confirmedDepth ?? 0;
+    const target = (yield* services.bots()).find((bot) => bot.id === botId);
+    const error = callChain.includes(botId)
+      ? "This Bot already appears in the call chain."
+      : !target
+        ? "This Bot is no longer available."
+        : budget.remaining <= 0
+          ? "This collaboration has reached its request limit."
+          : undefined;
 
-        let initialStatus: BotDispatchRequest["status"];
-        let claimedSlot = false;
-        if (error !== undefined) {
-          initialStatus = "failed";
-        } else if (depth > confirmedDepth + MAX_DEPTH_WITHOUT_CONFIRMATION) {
-          initialStatus = "needs_confirmation";
-        } else if (target?.paused) {
-          initialStatus = "paused";
-        } else {
-          claimedSlot = yield* tryClaimBotSlot(botId, id);
-          initialStatus = claimedSlot ? "running" : "queued";
-        }
+    let initialStatus: BotDispatchRequest["status"];
+    let claimedSlot = false;
+    if (error !== undefined) {
+      initialStatus = "failed";
+    } else if (depth > confirmedDepth + MAX_DEPTH_WITHOUT_CONFIRMATION) {
+      initialStatus = "needs_confirmation";
+    } else if (target?.paused) {
+      initialStatus = "paused";
+    } else {
+      claimedSlot = yield* tryClaimBotSlot(botId, id);
+      initialStatus = claimedSlot ? "running" : "queued";
+    }
 
-        const card: BotDispatchRequest = {
-          id,
-          source: input.context.source,
-          botId,
-          botName: target?.name ?? botId,
-          mode,
-          origin: input.origin ?? "tool",
-          summary: input.request.slice(0, 300),
-          request: input.request,
-          sourceTitle: input.context.sourceTitle ?? input.context.title,
-          ...(input.context.sourceName === undefined
-            ? {}
-            : { sourceName: input.context.sourceName }),
-          ...(input.attachments?.length ? { attachments: input.attachments } : {}),
-          status: initialStatus,
-          ...(error === undefined
-            ? {}
-            : { result: error, failureReason: "provider_error" as const }),
-          ...(input.parent === undefined ? {} : { parentId: input.parent.card.id }),
-          depth,
-          callChain: [...callChain, botId],
-          createdAt: yield* services.now(),
-        };
-        if (error !== undefined || !target) {
-          yield* publish(card);
-          return { previous: card, wait: undefined } as const;
+    const card: BotDispatchRequest = {
+      id,
+      source: input.context.source,
+      botId,
+      botName: target?.name ?? botId,
+      mode,
+      origin: input.origin ?? "tool",
+      ...(input.wakeOnSettle === true ? { wakeOnSettle: true } : {}),
+      summary: input.request.slice(0, 300),
+      request: input.request,
+      sourceTitle: input.context.sourceTitle ?? input.context.title,
+      ...(input.context.sourceName === undefined ? {} : { sourceName: input.context.sourceName }),
+      ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+      status: initialStatus,
+      ...(error === undefined ? {} : { result: error, failureReason: "provider_error" as const }),
+      ...(input.parent === undefined ? {} : { parentId: input.parent.card.id }),
+      depth,
+      callChain: [...callChain, botId],
+      createdAt: yield* services.now(),
+    };
+    if (error !== undefined || !target) {
+      cards.set(id, stripTransientDispatchFields(card));
+      return { previous: card, wait: undefined, publishNeeded: true } as const;
+    }
+    budget.remaining--;
+    contextPacks.set(id, input.context);
+    const done = yield* Deferred.make<BotDispatchRequest, BotError>();
+    const gate = yield* Deferred.make<GateAction>();
+    const startSignal = yield* Deferred.make<void>();
+    const liveEntry: LiveDispatch = { done, gate, startSignal, cancelRequested: false };
+    live.set(id, liveEntry);
+    cards.set(id, stripTransientDispatchFields(card));
+    return {
+      previous: card,
+      wait: done,
+      publishNeeded: true,
+      rollback: Effect.fn("BotService.rollbackAdmittedDispatch")(function* () {
+        cards.delete(id);
+        live.delete(id);
+        contextPacks.delete(id);
+        if (claimedSlot) {
+          yield* releaseBotSlot(botId, id).pipe(Effect.ignore);
+        } else if (initialStatus === "queued") {
+          yield* removeQueuedDispatch(botId, id).pipe(Effect.ignore);
         }
-        budget.remaining--;
-        contextPacks.set(id, input.context);
-        const done = yield* Deferred.make<BotDispatchRequest, BotError>();
-        const gate = yield* Deferred.make<GateAction>();
-        const startSignal = yield* Deferred.make<void>();
-        const liveEntry: LiveDispatch = { done, gate, startSignal, cancelRequested: false };
-        live.set(id, liveEntry);
-        yield* publish(card).pipe(
-          Effect.onError(() =>
-            Effect.gen(function* () {
-              live.delete(id);
-              if (claimedSlot) {
-                yield* releaseBotSlot(botId, id).pipe(Effect.ignore);
-              } else if (initialStatus === "queued") {
-                yield* removeQueuedDispatch(botId, id).pipe(Effect.ignore);
-              }
-            }),
-          ),
-        );
-        if (
-          (card.status === "running" || card.status === "queued") &&
-          services.onActiveCountChanged
-        ) {
-          yield* services.onActiveCountChanged().pipe(Effect.ignore);
-        }
-
+      }),
+      launch: Effect.fn("BotService.launchAdmittedDispatch")(function* () {
         yield* launchDispatchFiber({
           initialCard: card,
           liveEntry,
@@ -977,20 +974,52 @@ export const makeBotDispatch = Effect.fn("BotService.makeDispatch")(function* (s
           yield* enqueueDispatchSlot(botId, id);
           yield* triggerPump(botId);
         }
-        return { previous: card, wait: done } as const;
       }),
-    );
-    if (input.waitForCompletion === false) {
-      return admission.previous;
-    }
-    return admission.wait ? yield* Deferred.await(admission.wait) : admission.previous;
+      activeCountChanged: card.status === "running" || card.status === "queued",
+    } as const;
   });
 
   const dispatch = Effect.fn("BotService.dispatch")(function* (input: DispatchBotsInput) {
     const budget = input.parent?.budget ?? { remaining: MAX_DISPATCHES_PER_ROOT };
+    const targetIds = [...new Set(input.botIds)].slice(0, MAX_BOT_MENTIONS);
+    // Admit all siblings under one lock before launching fibers so batch settlement sees every card.
+    const admissions = yield* lock.withPermit(
+      Effect.gen(function* () {
+        const entries = yield* Effect.forEach(targetIds, (botId) =>
+          admitDispatchUnlocked(input, botId, budget),
+        );
+        if (entries.some((entry) => entry.publishNeeded)) {
+          yield* persistAll(cards).pipe(
+            Effect.onError(() =>
+              Effect.forEach(
+                entries,
+                (entry) => ("rollback" in entry ? entry.rollback() : Effect.void),
+                { discard: true },
+              ),
+            ),
+          );
+          yield* services.notify;
+        }
+        return entries;
+      }),
+    );
+    if (
+      services.onActiveCountChanged &&
+      admissions.some((entry) => "activeCountChanged" in entry && entry.activeCountChanged)
+    ) {
+      yield* services.onActiveCountChanged().pipe(Effect.ignore);
+    }
+    for (const entry of admissions) {
+      if ("launch" in entry) {
+        yield* entry.launch();
+      }
+    }
+    if (input.waitForCompletion === false) {
+      return admissions.map((entry) => entry.previous);
+    }
     return yield* Effect.forEach(
-      [...new Set(input.botIds)].slice(0, MAX_BOT_MENTIONS),
-      (botId) => dispatchOne(input, botId, budget),
+      admissions,
+      (entry) => (entry.wait ? Deferred.await(entry.wait) : Effect.succeed(entry.previous)),
       { concurrency: "unbounded" },
     );
   });

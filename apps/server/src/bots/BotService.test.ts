@@ -26,7 +26,7 @@ import { createPendingAttachmentId, resolveAttachmentPath } from "../attachmentS
 import * as ServerConfig from "../config.ts";
 import { makeBotCollaborationTools } from "./BotCollaborationTools.ts";
 import { makeBotContextPack } from "./BotDispatch.ts";
-import { BotService } from "./BotService.ts";
+import { botSessionConversationHistory, BotService } from "./BotService.ts";
 
 it.effect("creates a non-git bot workspace with the supplied instructions and toggles pause", () =>
   Effect.gen(function* () {
@@ -1009,8 +1009,18 @@ it.effect(
         });
         assert.deepStrictEqual(nativeSteersSeen, ["请优先检查安全边界"]);
 
-        // @otherBot even with dispatchMode="steer" MUST queue instead of steering!
-        const mentionQueuedRes = yield* service.sendMessage({
+        // Direct @otherBot while running bypasses the host Bot's turn/queue completely and dispatches immediately.
+        const mentionDispatchWatch = yield* service.subscribeList().pipe(
+          Stream.filter(
+            (list) =>
+              list.dispatches?.some(
+                (card) => card.botId === otherBot.id && card.status === "completed",
+              ) ?? false,
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        const mentionDirectRes = yield* service.sendMessage({
           botId: mainBot.id,
           sessionId,
           text: "@Daisy 请核对需求",
@@ -1019,38 +1029,33 @@ it.effect(
           waitForCompletion: false,
         });
         assert.deepStrictEqual(nativeSteersSeen, ["请优先检查安全边界"]);
-        const queuedMentionId = mentionQueuedRes.bot.sessions?.find((s) => s.id === sessionId)
-          ?.queuedMessages?.[0]?.id;
-        assert.isDefined(queuedMentionId);
-
-        // Promoting an @mention queued item while a turn is running is rejected.
-        const promoteMentionErr = yield* service
-          .promoteQueuedMessage({
-            botId: mainBot.id,
-            sessionId,
-            queuedMessageId: queuedMentionId!,
-          })
-          .pipe(Effect.flip);
-        assert.include(promoteMentionErr.message, "Cannot steer");
-
-        // Complete native turn; queued @mention item drains asynchronously via pumpBotQueue after turn settles.
-        const mentionDrainedWatch = yield* service.subscribeList().pipe(
-          Stream.filter(
-            (list) =>
-              (list.bots.find((b) => b.id === mainBot.id)?.sessions?.find((s) => s.id === sessionId)
-                ?.queuedMessages?.length ?? 0) === 0,
-          ),
-          Stream.runHead,
-          Effect.forkChild,
+        assert.isUndefined(
+          mentionDirectRes.bot.sessions?.find((s) => s.id === sessionId)?.queuedMessages,
         );
+        const mentionCardList = yield* Fiber.join(mentionDispatchWatch);
+        assert.strictEqual(mentionCardList._tag, "Some");
+        if (mentionCardList._tag === "Some") {
+          const daisyCard = mentionCardList.value.dispatches?.find((c) => c.botId === otherBot.id);
+          assert.strictEqual(daisyCard?.origin, "mention");
+        }
+        // Complete native turn; host Bot's reply stays right after its own prompt and never wakes for @Daisy.
         yield* Deferred.succeed(nativeTurnRelease, undefined);
         const afterNative = yield* Fiber.join(nativeTurn);
         assert.isDefined(afterNative.bot.id);
-        yield* Fiber.join(mentionDrainedWatch);
         const afterNativeSession = (yield* service.getStoredBot(mainBot.id)).sessions?.find(
           (s) => s.id === sessionId,
         );
         assert.isUndefined(afterNativeSession?.queuedMessages);
+        const nativeMsgOrder = (afterNativeSession?.messages ?? []).map((m) =>
+          m.role === "user" ? `u:${m.text}` : `b:${m.status}`,
+        );
+        assert.deepStrictEqual(nativeMsgOrder, [
+          "b:undefined",
+          "u:原生引导主轮",
+          "u:请优先检查安全边界",
+          "b:completed",
+          "u:@Daisy 请核对需求",
+        ]);
 
         // 2. Fallback steer (trySteer=false) interrupts current turn preserving partial text, then runs steer prompt.
         yield* service.sendMessage({
@@ -1214,26 +1219,37 @@ it.effect(
           privateBotsRoot: path.join(baseDir, "bots"),
         })!;
 
-        // 1. Async dispatch returns immediately while Ethan is still running.
+        // 1. Async dispatch with wakeOnSettle: true returns immediately while Ethan is still running and anchors to replyMessageId.
         const firstReceipt = (yield* tools.call("dispatch_bots", {
           botIds: [ethan.id],
           request: "实现防中断改造并自测",
           mode: "handoff",
+          wakeOnSettle: true,
         })) as {
           readonly accepted: boolean;
           readonly async: boolean;
+          readonly wakeOnSettle: boolean;
           readonly results: ReadonlyArray<{ readonly id: string; readonly status: string }>;
         };
         assert.isTrue(firstReceipt.accepted);
         assert.isTrue(firstReceipt.async);
+        assert.isTrue(firstReceipt.wakeOnSettle);
         assert.strictEqual(firstReceipt.results.length, 1);
         assert.strictEqual(firstReceipt.results[0]?.status, "running");
+        const firstCard = (yield* service.list).dispatches?.find(
+          (d) => d.id === firstReceipt.results[0]?.id,
+        );
+        assert.strictEqual(
+          firstCard?.source.kind === "bot" ? firstCard.source.messageId : undefined,
+          "reply_alam_1",
+        );
 
         // 2. Calling dispatch_bots again in the same turn with identical request deduplicates to the same card.
         const duplicateReceipt = (yield* tools.call("dispatch_bots", {
           botIds: [ethan.id],
           request: "实现防中断改造并自测",
           mode: "handoff",
+          wakeOnSettle: true,
         })) as {
           readonly results: ReadonlyArray<{ readonly id: string }>;
         };
@@ -1297,6 +1313,7 @@ it.effect(
           botIds: [ethan.id],
           request: "运行中可取消任务",
           mode: "ask",
+          wakeOnSettle: true,
         })) as { readonly results: ReadonlyArray<{ readonly id: string }> };
         const secondCardId = secondReceipt.results[0]!.id;
         yield* Deferred.await(ethanStarted2);
@@ -1434,6 +1451,7 @@ it.effect(
             botName: "Ethan",
             mode: "handoff",
             origin: "tool",
+            wakeOnSettle: true,
             summary: "正在执行的任务",
             status: "running",
             streamingText: "半截代码分析",
@@ -1882,6 +1900,7 @@ it.effect(
           request: "修改订单接口",
           botIds: [botB.id],
           sender: "Alam",
+          wakeOnSettle: true,
         });
         const cardId = firstCards[0]!.id;
         assert.strictEqual(firstCards[0]?.status, "failed");
@@ -2181,6 +2200,7 @@ it.effect(
           botIds: [ethan.id],
           request: "核验回传队列",
           mode: "handoff",
+          wakeOnSettle: true,
         });
         yield* Deferred.await(ethanStarted);
 
@@ -2316,6 +2336,279 @@ it.effect(
         assert.strictEqual(msg2?.status, "failed");
         assert.strictEqual(msg2?.failureReason, "provider_error");
         assert.include(msg2?.text ?? "", "意外中断");
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "keeps delegated dispatch cards silent by default, reads both new bot-reply cards and legacy user-anchored cards in history, and wakes once after a multi-Bot wakeOnSettle batch settles",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-wake-batch-" });
+      const layer = BotService.layer.pipe(
+        Layer.provide(
+          ServerConfig.layerTest(baseDir, baseDir).pipe(Layer.provide(NodeServices.layer)),
+        ),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(NodeServices.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* BotService;
+        const alam = (yield* service.upsert({
+          name: "Alam",
+          soul: "产品经理",
+          primaryModel: "mock",
+        })).bot;
+        const ethan = (yield* service.upsert({
+          name: "Ethan",
+          soul: "研发工程师",
+          primaryModel: "mock",
+        })).bot;
+        const daisy = (yield* service.upsert({
+          name: "Daisy",
+          soul: "数据产品",
+          primaryModel: "mock",
+        })).bot;
+        const sessionId = alam.sessions![0]!.id;
+
+        const ethanSilentGate = yield* Deferred.make<void>();
+        const ethanBatchGate = yield* Deferred.make<void>();
+        const daisyBatchGate = yield* Deferred.make<void>();
+        const alamWakePrompts: string[] = [];
+        let ethanCalls = 0;
+
+        yield* service.registerTurnExecutor((input) =>
+          Effect.gen(function* () {
+            if (input.bot.id === ethan.id && input.dispatch) {
+              ethanCalls += 1;
+              if (ethanCalls === 1) {
+                yield* Deferred.await(ethanSilentGate);
+                return "Ethan 静默任务已完成";
+              }
+              yield* Deferred.await(ethanBatchGate);
+              return "Ethan 批次任务结果";
+            }
+            if (input.bot.id === daisy.id && input.dispatch) {
+              yield* Deferred.await(daisyBatchGate);
+              return "Daisy 批次任务失败详情";
+            }
+            if (input.bot.id === alam.id) {
+              alamWakePrompts.push(input.userText);
+              const reply = `Alam 汇总回复 #${alamWakePrompts.length}`;
+              yield* service.recordMessage({
+                botId: alam.id,
+                ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+                messageId: input.replyMessageId,
+                role: "bot",
+                sender: alam.name,
+                text: reply,
+              });
+              return reply;
+            }
+            return "ok";
+          }),
+        );
+
+        // 1. Default silent dispatch (wakeOnSettle omitted -> false): anchored to Bot replyMessageId and does NOT wake Alam.
+        const u1Res = yield* service.recordMessage({
+          botId: alam.id,
+          sessionId,
+          role: "user",
+          sender: "老何",
+          text: "请让 Ethan 静默处理",
+        });
+        const u1Id = u1Res.sessions!.find((s) => s.id === sessionId)!.messages.at(-1)!.id;
+        const r1Res = yield* service.recordMessage({
+          botId: alam.id,
+          sessionId,
+          messageId: "reply_alam_silent",
+          role: "bot",
+          sender: alam.name,
+          text: "@Ethan 帮我处理一下",
+        });
+        assert.isDefined(r1Res.id);
+
+        const silentTools = makeBotCollaborationTools({
+          execution: {
+            bot: alam,
+            sessionId,
+            userText: "请让 Ethan 静默处理",
+            sender: "老何",
+            replyMessageId: "reply_alam_silent",
+            context: makeBotContextPack({
+              source: { kind: "bot", botId: alam.id, sessionId, messageId: u1Id },
+              title: "Alam · 主对话",
+              messages: [],
+            }),
+          },
+          service,
+          fs,
+          path,
+          privateBotsRoot: path.join(baseDir, "bots"),
+        })!;
+
+        const silentReceipt = (yield* silentTools.call("dispatch_bots", {
+          botIds: [ethan.id],
+          request: "静默任务",
+          mode: "handoff",
+        })) as {
+          readonly wakeOnSettle: boolean;
+          readonly results: ReadonlyArray<{ readonly id: string }>;
+        };
+        assert.isFalse(silentReceipt.wakeOnSettle);
+        const silentCardId = silentReceipt.results[0]!.id;
+
+        const silentDoneWatch = yield* service.subscribeList().pipe(
+          Stream.filter(
+            (list) => list.dispatches?.find((d) => d.id === silentCardId)?.status === "completed",
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* Deferred.succeed(ethanSilentGate, undefined);
+        const silentDoneSnap = yield* Fiber.join(silentDoneWatch);
+        assert.strictEqual(silentDoneSnap._tag, "Some");
+        if (silentDoneSnap._tag === "Some") {
+          const silentCard = silentDoneSnap.value.dispatches?.find((d) => d.id === silentCardId);
+          assert.strictEqual(
+            silentCard?.source.kind === "bot" ? silentCard.source.messageId : undefined,
+            "reply_alam_silent",
+          );
+          assert.isUndefined(silentCard?.wakeOnSettle);
+        }
+        assert.strictEqual(alamWakePrompts.length, 0);
+
+        // 2. Context continuity: botSessionConversationHistory reads both the new Bot-reply-anchored card
+        //    and a legacy user-message-anchored tool card.
+        const latestAlam = (yield* service.list).bots.find((b) => b.id === alam.id)!;
+        const latestSession = latestAlam.sessions!.find((s) => s.id === sessionId)!;
+        const latestDispatches = (yield* service.list).dispatches ?? [];
+        const legacyUserCard = {
+          ...latestDispatches.find((d) => d.id === silentCardId)!,
+          id: "legacy_tool_card",
+          source: { kind: "bot" as const, botId: alam.id, sessionId, messageId: u1Id },
+          botName: "Daisy",
+          result: "Daisy 老历史卡片内容",
+        };
+        const history = botSessionConversationHistory(latestAlam, latestSession, [
+          ...latestDispatches,
+          legacyUserCard,
+        ]);
+        assert.isTrue(
+          history.some(
+            (entry) =>
+              entry.fromDispatch === true &&
+              entry.sender === "Ethan" &&
+              entry.text.includes("Ethan 静默任务已完成"),
+          ),
+        );
+        assert.isTrue(
+          history.some(
+            (entry) =>
+              entry.fromDispatch === true &&
+              entry.sender === "Daisy" &&
+              entry.text.includes("Daisy 老历史卡片内容"),
+          ),
+        );
+
+        // 3. Multi-Bot same-turn dispatch with wakeOnSettle: true waits for ALL siblings and wakes Alam ONCE.
+        const u2Res = yield* service.recordMessage({
+          botId: alam.id,
+          sessionId,
+          role: "user",
+          sender: "老何",
+          text: "让 Ethan 和 Daisy 并行做，做完你汇总",
+        });
+        const u2Id = u2Res.sessions!.find((s) => s.id === sessionId)!.messages.at(-1)!.id;
+        yield* service.recordMessage({
+          botId: alam.id,
+          sessionId,
+          messageId: "reply_alam_batch",
+          role: "bot",
+          sender: alam.name,
+          text: "@Ethan @Daisy 并行核查",
+        });
+        const batchTools = makeBotCollaborationTools({
+          execution: {
+            bot: alam,
+            sessionId,
+            userText: "让 Ethan 和 Daisy 并行做，做完你汇总",
+            sender: "老何",
+            replyMessageId: "reply_alam_batch",
+            context: makeBotContextPack({
+              source: { kind: "bot", botId: alam.id, sessionId, messageId: u2Id },
+              title: "Alam · 主对话",
+              messages: [],
+            }),
+          },
+          service,
+          fs,
+          path,
+          privateBotsRoot: path.join(baseDir, "bots"),
+        })!;
+
+        const batchReceipt = (yield* batchTools.call("dispatch_bots", {
+          botIds: [ethan.id, daisy.id],
+          request: "并行核查后汇总",
+          mode: "ask",
+          wakeOnSettle: true,
+        })) as {
+          readonly wakeOnSettle: boolean;
+          readonly results: ReadonlyArray<{ readonly id: string; readonly botId: string }>;
+        };
+        assert.isTrue(batchReceipt.wakeOnSettle);
+        assert.strictEqual(batchReceipt.results.length, 2);
+        const ethanBatchCardId = batchReceipt.results.find((r) => r.botId === ethan.id)!.id;
+        const daisyBatchCardId = batchReceipt.results.find((r) => r.botId === daisy.id)!.id;
+
+        const ethanBatchDoneWatch = yield* service.subscribeList().pipe(
+          Stream.filter(
+            (list) =>
+              list.dispatches?.find((d) => d.id === ethanBatchCardId)?.status === "completed",
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* Deferred.succeed(ethanBatchGate, undefined);
+        yield* Fiber.join(ethanBatchDoneWatch);
+        // Only one of two siblings settled -> Alam must NOT wake yet.
+        assert.strictEqual(alamWakePrompts.length, 0);
+
+        const batchWakeWatch = yield* service.subscribeList().pipe(
+          Stream.filter(
+            (list) =>
+              list.bots
+                .find((b) => b.id === alam.id)
+                ?.sessions?.find((s) => s.id === sessionId)
+                ?.messages.some(
+                  (m) =>
+                    m.role === "bot" &&
+                    m.status === "completed" &&
+                    m.text.includes("Alam 汇总回复 #1"),
+                ) ?? false,
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        // Finish second sibling -> wakes Alam ONCE with both results.
+        const daisyDoneWatch = yield* service.subscribeList().pipe(
+          Stream.filter(
+            (list) =>
+              list.dispatches?.find((d) => d.id === daisyBatchCardId)?.status === "completed",
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* Deferred.succeed(daisyBatchGate, undefined);
+        yield* Fiber.join(daisyDoneWatch);
+        yield* Fiber.join(batchWakeWatch);
+
+        assert.strictEqual(alamWakePrompts.length, 1);
+        assert.include(alamWakePrompts[0] ?? "", "Ethan 批次任务结果");
+        assert.include(alamWakePrompts[0] ?? "", "Daisy 批次任务失败详情");
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(NodeServices.layer)),
 );

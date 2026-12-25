@@ -13,10 +13,14 @@ const listFiles = "project_list_files";
 const readFile = "project_read_file";
 const readSourceThread = "source_thread_read";
 
+export const BOT_COLLABORATION_INSTRUCTIONS =
+  "协作派单工具可用时：代用户向同事 Bot 交办任务请调用 dispatch_bots，并只发送一条精炼的交办说明且明确 @对应 Bot（不要堆砌“已受理正在后台跑”的套话）。默认 wakeOnSettle 为 false（完成后只更新卡片，不自动唤醒当前对话）；仅在用户明确要求对方做完后由你继续验收或汇总时才传 wakeOnSettle: true。";
+
 const DispatchArguments = Schema.Struct({
   botIds: Schema.Array(BotId).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_BOT_MENTIONS)),
   request: Schema.Trimmed.check(Schema.isMinLength(1), Schema.isMaxLength(12_000)),
   mode: Schema.optional(BotDispatchMode),
+  wakeOnSettle: Schema.optional(Schema.Boolean),
 });
 const PathArguments = Schema.Struct({ path: Schema.String.check(Schema.isMaxLength(1_024)) });
 const SourceThreadReadArguments = Schema.Struct({
@@ -37,7 +41,7 @@ const baseDefinitions = [
   {
     name: dispatchBots,
     description:
-      "Ask or hand off work to Bots for the current user request. When called from a Bot conversation, this immediately accepts the dispatch asynchronously and returns a receipt; the server automatically delivers the final result back to wake this conversation when the target Bot finishes, fails, or is cancelled. Do not retry or poll while running. Use IDs from list_bots.",
+      "Ask or hand off work to Bots for the current user request. When called from a Bot conversation, this immediately accepts the dispatch asynchronously and attaches a collaboration card under your reply message. By default (`wakeOnSettle: false`), settling only updates the card without waking this conversation again. Set `wakeOnSettle: true` only when the user explicitly asks you to review, verify, or summarize after the colleague(s) finish; when multiple Bots are dispatched in the same turn with `wakeOnSettle: true`, this conversation wakes once after all of them settle. Do not retry or poll while running. Use IDs from list_bots.",
     inputSchema: {
       type: "object",
       properties: {
@@ -49,6 +53,11 @@ const baseDefinitions = [
         },
         request: { type: "string", minLength: 1, maxLength: 12_000 },
         mode: { enum: ["ask", "handoff"] },
+        wakeOnSettle: {
+          type: "boolean",
+          description:
+            "Default false (silent card update only). Set true only when the user explicitly asks you to review, verify, or summarize after completion.",
+        },
       },
       required: ["botIds", "request"],
       additionalProperties: false,
@@ -182,19 +191,31 @@ export function makeBotCollaborationTools(input: {
       if (name === dispatchBots) {
         const request = yield* decodeDispatch(args);
         const asyncBotDispatch = context.source.kind === "bot";
+        const wakeOnSettle = asyncBotDispatch && request.wakeOnSettle === true;
+        const dispatchContext =
+          asyncBotDispatch && context.source.kind === "bot"
+            ? {
+                ...context,
+                source: {
+                  ...context.source,
+                  messageId: execution.replyMessageId,
+                },
+              }
+            : context;
         const key = `bot:${execution.replyMessageId}:${hashDispatchKey(`${request.mode ?? "ask"}:${request.request.trim()}`)}`;
         const cards = yield* service.dispatch({
           ...request,
-          context,
+          context: dispatchContext,
           sender: execution.sender,
           ...(execution.dispatch === undefined ? {} : { parent: execution.dispatch }),
           key,
-          ...(asyncBotDispatch ? { waitForCompletion: false } : {}),
+          ...(asyncBotDispatch ? { waitForCompletion: false, wakeOnSettle } : {}),
         });
         if (asyncBotDispatch) {
           return {
             accepted: true,
             async: true,
+            wakeOnSettle,
             results: cards.map(({ id, botId, botName, mode, status, result }) => ({
               id,
               botId,
@@ -204,19 +225,23 @@ export function makeBotCollaborationTools(input: {
               ...(result !== undefined ? { result } : {}),
               ...(status === "running"
                 ? {
-                    note: "已受理并开始在后台执行，完成后系统会自动把结果回传唤醒当前对话继续处理；请先向用户简洁同步已受理状态，切勿重复派单或轮询。",
+                    note: wakeOnSettle
+                      ? "协作卡片已挂在当前回复下方并开始执行；本轮开启 wakeOnSettle 的任务全部落定后系统会统一回传唤醒一次。请只发一条精炼的交办说明并明确 @对应 Bot，不要堆砌“已受理正在后台跑”套话，也不要重复派单或轮询。"
+                      : "协作卡片已挂在当前回复下方并开始执行；完成后结果仅更新在卡片内，不会再自动唤醒当前对话。请只发一条精炼的交办说明并明确 @对应 Bot，不要堆砌“已受理正在后台跑”套话，也不要重复派单或轮询。",
                   }
                 : status === "queued"
                   ? {
-                      note: "目标 Bot 当前正忙，本任务已受理并进入该 Bot 的串行队列排队；轮到并完成后系统会自动回传结果唤醒当前对话，请先向用户同步已排队受理状态，切勿重复派单或轮询。",
+                      note: wakeOnSettle
+                        ? "目标 Bot 当前正忙，协作卡片已挂在当前回复下方排队；本轮开启 wakeOnSettle 的任务全部落定后系统会统一回传唤醒一次。请只发一条精炼的交办说明并明确 @对应 Bot，不要重复派单或轮询。"
+                        : "目标 Bot 当前正忙，协作卡片已挂在当前回复下方排队；完成后结果仅更新在卡片内，不会再自动唤醒当前对话。请只发一条精炼的交办说明并明确 @对应 Bot，不要重复派单或轮询。",
                     }
                   : status === "paused"
                     ? {
-                        note: "目标 Bot 当前处于暂停状态，协作卡片正在等待用户在界面确认恢复。",
+                        note: "目标 Bot 当前处于暂停状态，协作卡片已挂在当前回复下方等待用户在界面确认恢复。",
                       }
                     : status === "needs_confirmation"
                       ? {
-                          note: "已达到协作深度上限，协作卡片正在等待用户在界面确认继续。",
+                          note: "已达到协作深度上限，协作卡片已挂在当前回复下方等待用户在界面确认继续。",
                         }
                       : {}),
             })),
