@@ -34,6 +34,7 @@ import {
   ClockIcon,
   CopyIcon,
   ExternalLinkIcon,
+  InfoIcon,
   MessageSquareIcon,
   MessagesSquareIcon,
   PaperclipIcon,
@@ -184,10 +185,12 @@ import {
 } from "./botConversations";
 import {
   botMentionsAsText,
+  getBotComposerQueueNotices,
   hydrateBotMentionsInText,
   selectedBotMentions,
   useBotDirectory,
 } from "./botMentions";
+import { PauseBotConfirmDialog, usePauseBotAction } from "./PauseBotConfirmDialog";
 import { markBotRead } from "./botSidebarPrefs";
 import { resolveBotGreeting, resolveBotStarterPrompts } from "./botTemplates";
 import { botUserBubbleStyle, buildBotUpsertInput, resolveBotAccentColor } from "./botTheme";
@@ -351,11 +354,22 @@ function BotTimelineMessageRow({
 }) {
   const gt = useGT();
   const isUser = msg.role === "user";
-  const isInterrupted = !isUser && msg.status === "interrupted";
+  const isSystem = msg.role === "system";
+  const isInterrupted = !isUser && !isSystem && msg.status === "interrupted";
+  const isFailed = !isUser && !isSystem && msg.status === "failed";
+  const failedLabel =
+    msg.failureReason === "server_restart"
+      ? gt("服务在执行期间重启")
+      : msg.failureReason === "idle_timeout"
+        ? gt("长时间无响应")
+        : msg.failureReason === "max_duration"
+          ? gt("已达单轮最长执行时限")
+          : gt("执行失败");
   const msgAttachments = msg.attachments ?? [];
-  const richWide = !isUser && isRichWideMarkdown(msg.text);
+  const richWide = !isUser && !isSystem && isRichWideMarkdown(msg.text);
   const showWorkLog =
     !isUser &&
+    !isSystem &&
     (msg.status === "running" || (msg.turnItems !== undefined && msg.turnItems.length > 0));
 
   return (
@@ -370,8 +384,23 @@ function BotTimelineMessageRow({
         </div>
       ) : null}
 
-      <div className={cn("group/msg flex flex-col gap-1", isUser ? "items-end" : "items-start")}>
-        {isUser ? (
+      <div
+        className={cn(
+          "group/msg flex flex-col gap-1",
+          isUser ? "items-end" : isSystem ? "items-center" : "items-start",
+        )}
+      >
+        {isSystem ? (
+          <div
+            data-bot-system-notice="true"
+            className="my-1 inline-flex max-w-[min(90%,560px)] items-center gap-2 rounded-full bg-muted/60 px-3 py-1 text-xs text-muted-foreground"
+          >
+            <span className="truncate">{msg.text}</span>
+            <span className="shrink-0 text-2xs text-muted-foreground/75 tabular-nums">
+              {formatMessageTime(msg.createdAt)}
+            </span>
+          </div>
+        ) : isUser ? (
           <>
             <div className="flex w-full max-w-full flex-row-reverse items-start gap-2.5">
               {samePrev ? (
@@ -506,6 +535,14 @@ function BotTimelineMessageRow({
                   <T>Interrupted</T>
                 </span>
               ) : null}
+              {isFailed ? (
+                <span
+                  data-bot-message-failed="true"
+                  className="inline-flex items-center gap-1 rounded-full bg-destructive/15 px-2 py-0.5 text-2xs font-medium text-destructive select-none"
+                >
+                  {failedLabel}
+                </span>
+              ) : null}
               {growthNotices}
             </div>
           </div>
@@ -576,6 +613,11 @@ export function BotWorkspacePanel({
   const reflect = useAtomCommand(serverEnvironment.triggerBotReflection);
   const addKnowledge = useAtomCommand(serverEnvironment.addBotKnowledge);
   const setPaused = useAtomCommand(serverEnvironment.setBotPaused);
+  const pauseAction = usePauseBotAction({
+    environmentId: primaryEnvironmentId,
+    dispatches: dispatches ?? [],
+    setPaused,
+  });
   const upsertBot = useAtomCommand(serverEnvironment.upsertBot);
   const clearEvolvedSoul = useAtomCommand(serverEnvironment.clearBotEvolvedSoul);
   const deleteBot = useAtomCommand(serverEnvironment.deleteBot);
@@ -738,6 +780,15 @@ export function BotWorkspacePanel({
     currentSessionKey !== null && interruptingSessionKey === currentSessionKey;
   const isSessionBusy = hasRunningReply || isSubmittingCurrentSession;
   const sessionQueuedMessages = activeSession?.queuedMessages ?? [];
+  const composerQueueNotices = bot
+    ? getBotComposerQueueNotices({
+        bots,
+        dispatches: dispatches ?? [],
+        mentionedBotIds: selectedBotMentions(composerText, bots).map((mention) => mention.botId),
+        activeBotId: bot.id,
+        ...(activeSession?.id ? { activeSessionId: activeSession.id } : {}),
+      })
+    : [];
 
   const activeEditingQueued =
     editingQueuedState !== null && editingQueuedState.sessionKey === currentSessionKey
@@ -3000,6 +3051,36 @@ export function BotWorkspacePanel({
                             />
                           ) : null}
 
+                          {composerQueueNotices.length > 0 ? (
+                            <div
+                              data-testid="bot-composer-queue-hints"
+                              className="mb-2 flex flex-col gap-1"
+                            >
+                              {composerQueueNotices.map((notice) => (
+                                <p
+                                  key={`${notice.botId}:${notice.kind}`}
+                                  className="flex items-center gap-1.5 rounded-lg bg-muted/60 px-2.5 py-1 text-xs text-muted-foreground"
+                                >
+                                  <InfoIcon className="size-3.5 shrink-0" />
+                                  <span>
+                                    {notice.kind === "paused"
+                                      ? gt("{name} 当前已暂停，本单发送后将暂挂等待恢复", {
+                                          name: notice.botName,
+                                        })
+                                      : notice.kind === "last_failed"
+                                        ? gt(
+                                            "{name} 上一单执行失败未重跑，发送前建议先核对其最新状态",
+                                            { name: notice.botName },
+                                          )
+                                        : gt("{name} 正在处理另一项任务，本单将自动排队", {
+                                            name: notice.botName,
+                                          })}
+                                  </span>
+                                </p>
+                              ))}
+                            </div>
+                          ) : null}
+
                           <BotPromptEditor
                             embedded
                             botId={bot.id}
@@ -3219,12 +3300,7 @@ export function BotWorkspacePanel({
         onReadEvolution={handleReadEvolution}
         onRevertEvolution={canUpdateGrowth ? handleRevertEvolution : undefined}
         onUpdateBot={handleUpdateBot}
-        onTogglePaused={async (paused) => {
-          await setPaused({
-            environmentId: primaryEnvironmentId,
-            input: { id: bot.id, paused },
-          });
-        }}
+        onTogglePaused={(paused) => pauseAction.requestTogglePaused(bot, paused)}
         onClearEvolvedSoul={handleClearEvolvedSoul}
         onDeleteBot={handleDeleteBot}
       />
@@ -3251,6 +3327,12 @@ export function BotWorkspacePanel({
           onClose={() => setPreviewFile(null)}
         />
       ) : null}
+      <PauseBotConfirmDialog
+        target={pauseAction.pendingTarget}
+        busy={pauseAction.busy}
+        onClose={pauseAction.closeDialog}
+        onConfirm={pauseAction.confirmPause}
+      />
     </SidebarInset>
   );
 }

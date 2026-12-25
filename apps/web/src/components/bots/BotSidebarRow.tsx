@@ -103,6 +103,8 @@ export function BotSidebarRow({
       session.messages.some((message) => message.status === "running"),
     ) ||
     bot.messages.some((message) => message.status === "running");
+  const queued =
+    !running && dispatches.some((entry) => entry.status === "queued" && entry.held !== true);
   const status = needsConfirmation
     ? "needs_confirmation"
     : running
@@ -116,9 +118,11 @@ export function BotSidebarRow({
     ? gt("已暂停 · 恢复后可继续对话")
     : running
       ? gt("正在思考并执行步骤…")
-      : needsConfirmation
-        ? gt("等待你确认一条协作请求")
-        : summary || gt("暂无消息");
+      : queued
+        ? gt("有协作任务排队待执行")
+        : needsConfirmation
+          ? gt("等待你确认一条协作请求")
+          : summary || gt("暂无消息");
 
   const openContextMenu = (clientX: number, clientY: number) => {
     setContextAnchor({

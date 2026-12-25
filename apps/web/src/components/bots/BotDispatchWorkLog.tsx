@@ -88,6 +88,7 @@ function BotTurnFoldRow({
 export interface BotWorkLogProps {
   readonly id: string;
   readonly status:
+    | "queued"
     | "running"
     | "completed"
     | "failed"

@@ -64,6 +64,75 @@ export function BotDispatchCards(props: {
   );
 }
 
+type Translator = ReturnType<typeof useGT>;
+
+function formatDispatchFailureLabel(
+  gt: Translator,
+  failureReason?: BotDispatchRequest["failureReason"],
+) {
+  switch (failureReason) {
+    case "server_restart":
+      return gt("服务在执行期间重启");
+    case "idle_timeout":
+      return gt("长时间无响应");
+    case "max_duration":
+      return gt("已达单轮最长执行时限");
+    default:
+      return gt("执行失败");
+  }
+}
+
+function formatDispatchAttemptStatus(
+  gt: Translator,
+  attempt: NonNullable<BotDispatchRequest["previousAttempts"]>[number],
+) {
+  return attempt.status === "cancelled"
+    ? gt("已取消")
+    : formatDispatchFailureLabel(gt, attempt.failureReason);
+}
+
+function PreviousAttemptsHistory({
+  attempts,
+  cwd,
+  environmentId,
+}: {
+  readonly attempts: ReadonlyArray<NonNullable<BotDispatchRequest["previousAttempts"]>[number]>;
+  readonly cwd?: string | undefined;
+  readonly environmentId: EnvironmentId;
+}) {
+  const gt = useGT();
+  if (attempts.length === 0) return null;
+  return (
+    <details className="mt-2 rounded-xl border border-border/60 bg-background/60 px-3 py-2 text-xs">
+      <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
+        <T>
+          历史执行记录（<Var>{attempts.length}</Var> 次）
+        </T>
+      </summary>
+      <div className="mt-2 space-y-2">
+        {attempts.map((attempt, index) => (
+          <div
+            key={`${attempt.settledAt}:${attempt.startedAt ?? ""}:${attempt.status}:${attempt.result?.slice(0, 24) ?? ""}`}
+            className="rounded-lg border border-border/50 bg-background px-2.5 py-2"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-2xs text-muted-foreground">
+              <span className="font-medium text-foreground">
+                #{index + 1} · {formatDispatchAttemptStatus(gt, attempt)}
+              </span>
+              <span>{attempt.settledAt}</span>
+            </div>
+            {attempt.result ? (
+              <div className="mt-1.5 text-xs">
+                <ChatMarkdown text={attempt.result} cwd={cwd} environmentId={environmentId} />
+              </div>
+            ) : null}
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
 export function BotDispatchCard({
   card,
   environmentId,
@@ -81,7 +150,9 @@ export function BotDispatchCard({
   const isDirectMention = card.origin === "mention";
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [expanded, setExpanded] = useState(isDirectMention || showConversation);
+  const [expanded, setExpanded] = useState(
+    isDirectMention || showConversation || card.status === "failed",
+  );
   const [closedExpanded, setClosedExpanded] = useState(false);
 
   const liveReplyText =
@@ -92,12 +163,20 @@ export function BotDispatchCard({
           : undefined))
       : undefined;
   const displayResult = card.result ?? (liveReplyText?.trim() ? liveReplyText : undefined);
+  const queuedLabel = card.held
+    ? card.heldReason === "bot_paused"
+      ? gt("排队中（Bot 已暂停）")
+      : gt("排队中（待继续）")
+    : (card.queueAheadCount ?? 0) > 0
+      ? gt("排队中（前方还有 {count} 项）", { count: card.queueAheadCount! })
+      : gt("排队中");
   const label = {
+    queued: queuedLabel,
     running: gt("正在回复"),
     paused: gt("已暂停"),
     needs_confirmation: gt("已达协作层数上限"),
     completed: gt("已回复"),
-    failed: gt("执行失败"),
+    failed: formatDispatchFailureLabel(gt, card.failureReason),
     cancelled: gt("已取消"),
   }[card.status];
   const awaitingAction = card.status === "paused" || card.status === "needs_confirmation";
@@ -106,12 +185,21 @@ export function BotDispatchCard({
     !showConversation &&
     (card.status === "completed" || card.status === "cancelled");
   const targetAccent = resolveBotAccentColor(target?.avatarColor);
+  const canRetry = card.status === "failed" || card.status === "cancelled";
+  const canResumeHeldQueue =
+    card.status === "queued" && card.held === true && card.heldReason !== "bot_paused";
 
-  const action = async (choice: "resume" | "confirm" | "cancel") => {
+  const action = async (choice: "resume" | "confirm" | "cancel" | "retry") => {
     setError(null);
     setBusy(true);
     const result = await dispatchAction({ environmentId, input: { id: card.id, action: choice } });
-    if (result._tag === "Failure") setError(gt("操作失败，请刷新状态后重试。"));
+    if (choice !== "cancel") {
+      if (result._tag === "Failure") {
+        setError(gt("操作失败，请刷新状态后重试。"));
+      } else if (!result.value.accepted) {
+        setError(gt("当前状态暂不可执行该操作，请刷新后重试。"));
+      }
+    }
     setBusy(false);
   };
 
@@ -135,7 +223,10 @@ export function BotDispatchCard({
                 <strong className="font-medium text-foreground">@{card.botName}</strong>
               </T>
             ) : (
-              <T>已取消协同 · @{card.botName}</T>
+              <T>
+                已取消协同 ·{" "}
+                <strong className="font-medium text-foreground">@{card.botName}</strong>
+              </T>
             )}
           </span>
           {card.summary ? (
@@ -143,6 +234,20 @@ export function BotDispatchCard({
               <span aria-hidden="true">·</span>
               <span className="truncate">{card.summary}</span>
             </span>
+          ) : null}
+          {canAct && card.status === "cancelled" ? (
+            <button
+              type="button"
+              disabled={busy || Boolean(target?.paused)}
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                void action("retry");
+              }}
+              className="shrink-0 cursor-pointer rounded-full bg-background/80 px-2 py-0.5 text-2xs font-medium text-foreground transition-colors hover:bg-background disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <T>重新执行</T>
+            </button>
           ) : null}
           <ChevronRightIcon
             className={cn("size-3.5 shrink-0 transition-transform", closedExpanded && "rotate-90")}
@@ -158,16 +263,28 @@ export function BotDispatchCard({
                 {label}
               </span>
             </div>
-            {target ? (
-              <Link
-                to="/bots/$botId"
-                params={{ botId: card.botId }}
-                search={{ environmentId }}
-                className="shrink-0 text-xs text-muted-foreground underline hover:text-foreground"
-              >
-                <T>打开 Bot</T>
-              </Link>
-            ) : null}
+            <div className="flex shrink-0 items-center gap-2">
+              {canAct && card.status === "cancelled" ? (
+                <button
+                  type="button"
+                  disabled={busy || Boolean(target?.paused)}
+                  onClick={() => void action("retry")}
+                  className="cursor-pointer rounded-full bg-foreground px-2.5 py-0.5 text-2xs font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  <T>重新执行</T>
+                </button>
+              ) : null}
+              {target ? (
+                <Link
+                  to="/bots/$botId"
+                  params={{ botId: card.botId }}
+                  search={{ environmentId }}
+                  className="shrink-0 text-xs text-muted-foreground underline hover:text-foreground"
+                >
+                  <T>打开 Bot</T>
+                </Link>
+              ) : null}
+            </div>
           </div>
           {displayResult ? (
             <div className="mt-2 rounded-xl bg-background px-3 py-2">
@@ -177,6 +294,18 @@ export function BotDispatchCard({
                 environmentId={environmentId}
               />
             </div>
+          ) : null}
+          {card.previousAttempts && card.previousAttempts.length > 0 ? (
+            <PreviousAttemptsHistory
+              attempts={card.previousAttempts}
+              cwd={target?.workspaceDir}
+              environmentId={environmentId}
+            />
+          ) : null}
+          {error ? (
+            <p role="alert" className="mt-2 text-xs text-destructive">
+              {error}
+            </p>
           ) : null}
         </section>
       </details>
@@ -224,14 +353,50 @@ export function BotDispatchCard({
                   ? "bg-warning/15 text-warning"
                   : card.status === "running"
                     ? "bg-info/15 text-info"
-                    : card.status === "completed"
-                      ? "bg-success/15 text-success"
-                      : "bg-muted text-muted-foreground",
+                    : card.status === "queued"
+                      ? card.held
+                        ? "bg-warning/15 text-warning"
+                        : "bg-info/15 text-info"
+                      : card.status === "completed"
+                        ? "bg-success/15 text-success"
+                        : card.status === "failed"
+                          ? "bg-destructive/15 text-destructive"
+                          : "bg-muted text-muted-foreground",
               )}
               role="status"
             >
               {label}
             </span>
+            {(card.status === "running" || card.status === "queued") && canAct && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void action("cancel")}
+                className="shrink-0 cursor-pointer rounded-full px-2 py-0.5 text-2xs font-medium text-muted-foreground transition-colors hover:bg-background/80 hover:text-foreground disabled:opacity-45"
+              >
+                <T>取消</T>
+              </button>
+            )}
+            {canResumeHeldQueue && canAct && (
+              <button
+                type="button"
+                disabled={busy || Boolean(target?.paused)}
+                onClick={() => void action("resume")}
+                className="shrink-0 cursor-pointer rounded-full bg-foreground px-2.5 py-0.5 text-2xs font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <T>继续执行</T>
+              </button>
+            )}
+            {canRetry && canAct && (
+              <button
+                type="button"
+                disabled={busy || Boolean(target?.paused)}
+                onClick={() => void action("retry")}
+                className="shrink-0 cursor-pointer rounded-full bg-foreground px-2.5 py-0.5 text-2xs font-medium text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <T>重新执行</T>
+              </button>
+            )}
             {target && !showConversation && (
               <Link
                 to="/bots/$botId"
@@ -309,6 +474,14 @@ export function BotDispatchCard({
               </div>
             </details>
           )}
+
+          {card.previousAttempts && card.previousAttempts.length > 0 ? (
+            <PreviousAttemptsHistory
+              attempts={card.previousAttempts}
+              cwd={target?.workspaceDir}
+              environmentId={environmentId}
+            />
+          ) : null}
 
           {error && (
             <p role="alert" className="mt-2 text-xs text-destructive">

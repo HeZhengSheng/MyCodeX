@@ -34,6 +34,11 @@ import { SidebarInput, useSidebarMobile } from "../ui/sidebar";
 import { formatBotAttachmentPreviewText } from "./BotChatAttachments";
 import { BotSidebarRow } from "./BotSidebarRow";
 import {
+  PauseBotConfirmDialog,
+  summarizeBotRunningWork,
+  type BotRunningWorkSummary,
+} from "./PauseBotConfirmDialog";
+import {
   botConversationArchived,
   botConversationList,
   botConversationSearch,
@@ -92,6 +97,12 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
   );
   const [newGroupName, setNewGroupName] = useState("");
   const [collapsedSpecial, setCollapsedSpecial] = useState<Record<string, boolean>>({});
+  const [pendingPause, setPendingPause] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly bot: BotRecord;
+    readonly summary: BotRunningWorkSummary;
+  } | null>(null);
+  const [pauseBusy, setPauseBusy] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const environmentIds = [
@@ -335,12 +346,24 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
             search: { environmentId, inspector: "1" },
           });
         }}
-        onTogglePaused={() =>
-          void setPaused({
-            environmentId,
-            input: { id: bot.id, paused: !bot.paused },
-          })
-        }
+        onTogglePaused={() => {
+          if (bot.paused) {
+            void setPaused({
+              environmentId,
+              input: { id: bot.id, paused: false },
+            });
+            return;
+          }
+          const summary = summarizeBotRunningWork(bot, entries);
+          if (!summary.hasRunningWork) {
+            void setPaused({
+              environmentId,
+              input: { id: bot.id, paused: true },
+            });
+            return;
+          }
+          setPendingPause({ environmentId, bot, summary });
+        }}
         onDelete={async () => {
           const confirmed = await requestConfirmDialog(
             gt("确定要删除 Bot「{name}」吗？其独立工作区与记忆文件也将一并移除。", {
@@ -679,6 +702,31 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
     searchField,
     list,
     footer,
-    editorDialog: null,
+    editorDialog: (
+      <PauseBotConfirmDialog
+        target={pendingPause ? { bot: pendingPause.bot, summary: pendingPause.summary } : null}
+        busy={pauseBusy}
+        onClose={() => {
+          if (!pauseBusy) setPendingPause(null);
+        }}
+        onConfirm={async (abortRunning) => {
+          if (!pendingPause || pauseBusy) return;
+          setPauseBusy(true);
+          try {
+            await setPaused({
+              environmentId: pendingPause.environmentId,
+              input: {
+                id: pendingPause.bot.id,
+                paused: true,
+                abortRunning,
+              },
+            });
+            setPendingPause(null);
+          } finally {
+            setPauseBusy(false);
+          }
+        }}
+      />
+    ),
   };
 }

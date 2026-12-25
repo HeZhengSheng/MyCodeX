@@ -1,9 +1,19 @@
-import { BotId, type BotRecord, IsoDateTime } from "@t3tools/contracts";
+import {
+  type BotDispatchRequest,
+  BotId,
+  type BotRecord,
+  BotSessionId,
+  IsoDateTime,
+  MessageId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   botMentionsAsText,
   formatBotMention,
+  getBotComposerQueueNotices,
   matchBotMentions,
   selectedBotMentions,
 } from "./botMentions";
@@ -60,5 +70,85 @@ describe("botMentions", () => {
       botA.id,
       botB.id,
     ]);
+  });
+
+  it("reports busy, paused, and unretried last_failed notices cleanly", () => {
+    const mainSess = BotSessionId.make("sess_main");
+    const sideSess = BotSessionId.make("sess_side");
+    const busyBot: BotRecord = {
+      ...botA,
+      sessions: [
+        {
+          id: mainSess,
+          title: "主对话",
+          createdAt: IsoDateTime.make("2026-12-08T00:00:00.000Z"),
+          updatedAt: IsoDateTime.make("2026-12-08T00:00:00.000Z"),
+          messages: [
+            {
+              id: "msg_running",
+              role: "bot",
+              sender: botA.name,
+              text: "working...",
+              status: "running",
+              createdAt: IsoDateTime.make("2026-12-08T00:00:00.000Z"),
+            },
+          ],
+        },
+        {
+          id: sideSess,
+          title: "支线",
+          createdAt: IsoDateTime.make("2026-12-08T00:00:00.000Z"),
+          updatedAt: IsoDateTime.make("2026-12-08T00:00:00.000Z"),
+          messages: [],
+        },
+      ],
+    };
+
+    const failDispatch: BotDispatchRequest = {
+      id: "disp_fail_1",
+      source: {
+        kind: "project",
+        projectId: ProjectId.make("proj_1"),
+        threadId: ThreadId.make("thread_1"),
+        messageId: MessageId.make("msg_1"),
+      },
+      botId: botC.id,
+      botName: botC.name,
+      mode: "handoff",
+      summary: "failed work",
+      status: "failed",
+      depth: 0,
+      callChain: [botC.id],
+      createdAt: IsoDateTime.make("2026-12-08T00:01:00.000Z"),
+    };
+
+    expect(
+      getBotComposerQueueNotices({
+        bots: [busyBot, botB, botC],
+        dispatches: [failDispatch],
+        mentionedBotIds: [botB.id, botC.id],
+        activeBotId: botA.id,
+        activeSessionId: sideSess,
+      }),
+    ).toEqual([
+      { botId: botA.id, botName: botA.name, kind: "busy" },
+      { botId: botB.id, botName: botB.name, kind: "paused" },
+      { botId: botC.id, botName: botC.name, kind: "last_failed" },
+    ]);
+
+    const okDispatch: BotDispatchRequest = {
+      ...failDispatch,
+      id: "disp_ok_2",
+      status: "completed",
+      createdAt: IsoDateTime.make("2026-12-08T00:05:00.000Z"),
+      updatedAt: IsoDateTime.make("2026-12-08T00:06:00.000Z"),
+    };
+    expect(
+      getBotComposerQueueNotices({
+        bots: [botC],
+        dispatches: [failDispatch, okDispatch],
+        mentionedBotIds: [botC.id],
+      }),
+    ).toEqual([]);
   });
 });

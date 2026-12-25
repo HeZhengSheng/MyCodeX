@@ -1,8 +1,10 @@
 import type {
+  BotDispatchRequest,
   BotId,
   BotListResult,
   BotMentionReference,
   BotRecord,
+  BotSessionId,
   EnvironmentId,
 } from "@t3tools/contracts";
 import {
@@ -118,6 +120,115 @@ export function hydrateBotMentionsInText(
   );
   const byHandle = new Map(targets.map((target) => [`@${target.name}`, target.token]));
   return text.replace(pattern, (match) => byHandle.get(match) ?? match);
+}
+
+export interface BotComposerQueueNotice {
+  readonly botId: BotId;
+  readonly botName: string;
+  readonly kind: "busy" | "paused" | "last_failed";
+}
+
+function isBotMessageBusy(bot: BotRecord, excludeSessionId?: BotSessionId): boolean {
+  if (bot.sessions && bot.sessions.length > 0) {
+    return bot.sessions.some(
+      (session) =>
+        session.id !== excludeSessionId &&
+        session.messages.some((message) => message.status === "running"),
+    );
+  }
+  return excludeSessionId === undefined
+    ? bot.messages.some((message) => message.status === "running")
+    : false;
+}
+
+function hasBotActiveOrQueuedDispatch(
+  botId: BotId,
+  dispatches: ReadonlyArray<BotDispatchRequest>,
+): boolean {
+  return dispatches.some(
+    (dispatch) =>
+      dispatch.botId === botId &&
+      (dispatch.status === "running" || (dispatch.status === "queued" && dispatch.held !== true)),
+  );
+}
+
+function hasUnretriedLatestFailure(
+  bot: BotRecord,
+  dispatches: ReadonlyArray<BotDispatchRequest>,
+): boolean {
+  let latestTimestamp = -1;
+  let latestStatus: "completed" | "failed" | null = null;
+  const consider = (status: "completed" | "failed", rawTime: string | undefined) => {
+    const parsed = rawTime ? Date.parse(rawTime) : Number.NaN;
+    const timestamp = Number.isFinite(parsed) ? parsed : 0;
+    if (timestamp >= latestTimestamp) {
+      latestTimestamp = timestamp;
+      latestStatus = status;
+    }
+  };
+  for (const dispatch of dispatches) {
+    if (dispatch.botId !== bot.id) continue;
+    if (dispatch.status === "completed" || dispatch.status === "failed") {
+      consider(dispatch.status, dispatch.updatedAt ?? dispatch.createdAt);
+    }
+  }
+  const sessions = bot.sessions && bot.sessions.length > 0 ? bot.sessions : null;
+  const messages = sessions ? sessions.flatMap((session) => session.messages) : bot.messages;
+  for (const message of messages) {
+    if (message.role !== "bot" || message.dispatchId !== undefined) continue;
+    if (message.status === "completed" || message.status === "failed") {
+      consider(message.status, message.completedAt ?? message.createdAt);
+    }
+  }
+  return latestStatus === "failed";
+}
+
+export function getBotComposerQueueNotices(input: {
+  readonly bots: ReadonlyArray<BotRecord>;
+  readonly dispatches: ReadonlyArray<BotDispatchRequest>;
+  readonly mentionedBotIds: ReadonlyArray<BotId>;
+  readonly activeBotId?: BotId;
+  readonly activeSessionId?: BotSessionId;
+}): ReadonlyArray<BotComposerQueueNotice> {
+  const notices: BotComposerQueueNotice[] = [];
+  const seenBotIds = new Set<BotId>();
+
+  if (input.activeBotId) {
+    const activeBot = input.bots.find((bot) => bot.id === input.activeBotId);
+    if (
+      activeBot &&
+      !activeBot.paused &&
+      (isBotMessageBusy(activeBot, input.activeSessionId) ||
+        hasBotActiveOrQueuedDispatch(activeBot.id, input.dispatches))
+    ) {
+      seenBotIds.add(activeBot.id);
+      notices.push({
+        botId: activeBot.id,
+        botName: activeBot.name,
+        kind: "busy",
+      });
+    }
+  }
+
+  for (const botId of input.mentionedBotIds) {
+    if (seenBotIds.has(botId)) continue;
+    const target = input.bots.find((bot) => bot.id === botId);
+    if (!target) continue;
+    seenBotIds.add(botId);
+    if (target.paused) {
+      notices.push({ botId: target.id, botName: target.name, kind: "paused" });
+      continue;
+    }
+    if (isBotMessageBusy(target) || hasBotActiveOrQueuedDispatch(target.id, input.dispatches)) {
+      notices.push({ botId: target.id, botName: target.name, kind: "busy" });
+      continue;
+    }
+    if (hasUnretriedLatestFailure(target, input.dispatches)) {
+      notices.push({ botId: target.id, botName: target.name, kind: "last_failed" });
+    }
+  }
+
+  return notices;
 }
 
 export function matchBotMentions(

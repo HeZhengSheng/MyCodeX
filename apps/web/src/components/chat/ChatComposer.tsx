@@ -128,7 +128,12 @@ import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
-import { formatBotMention } from "../bots/botMentions";
+import {
+  formatBotMention,
+  getBotComposerQueueNotices,
+  selectedBotMentions,
+  useBotDirectory,
+} from "../bots/botMentions";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
 import {
   type QueuedAttachmentContextBinding,
@@ -255,7 +260,7 @@ import { observeResize } from "~/lib/observeResize";
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
-import { BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
+import { BuildingIcon, InfoIcon, PlayIcon, ReplyIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { assistantCitationNavigation } from "../../lib/assistantCitationNavigation";
@@ -2783,12 +2788,31 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         },
       ]
     : [];
+  const { bots: botDirectory, dispatches: botDispatches } = useBotDirectory(environmentId);
+  const botQueueBannerItems: readonly ComposerBannerStackItem[] = getBotComposerQueueNotices({
+    bots: botDirectory,
+    dispatches: botDispatches ?? [],
+    mentionedBotIds: selectedBotMentions(prompt, botDirectory).map((mention) => mention.botId),
+  }).map((notice) => ({
+    id: `bot-queue-hint:${notice.botId}:${notice.kind}`,
+    variant: notice.kind === "last_failed" ? "warning" : "info",
+    icon: <InfoIcon />,
+    title:
+      notice.kind === "paused"
+        ? gt("{name} 当前已暂停，本单发送后将暂挂等待恢复", { name: notice.botName })
+        : notice.kind === "last_failed"
+          ? gt("{name} 上一单执行失败未重跑，发送前建议先确认上次改动", {
+              name: notice.botName,
+            })
+          : gt("{name} 正在处理另一项任务，本单将自动排队", { name: notice.botName }),
+  }));
   const bannerItems: readonly ComposerBannerStackItem[] =
     runtimeModeCeilingDenial === undefined || activePendingProgress
-      ? [...props.bannerItems, ...replyBannerItems]
+      ? [...props.bannerItems, ...replyBannerItems, ...botQueueBannerItems]
       : [
           ...props.bannerItems,
           ...replyBannerItems,
+          ...botQueueBannerItems,
           {
             id: "managed-runtime-mode",
             variant: "warning",

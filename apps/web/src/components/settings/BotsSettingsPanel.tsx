@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { BotRecord, EnvironmentId } from "@t3tools/contracts";
+import type { BotDispatchRequest, BotRecord, EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT } from "gt-react";
 import { BotIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
@@ -10,6 +10,7 @@ import { environmentAtomList, environmentIdsKey } from "../../state/environmentA
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { BotAvatar } from "../bots/BotAvatar";
+import { PauseBotConfirmDialog, usePauseBotAction } from "../bots/PauseBotConfirmDialog";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
@@ -35,9 +36,18 @@ function BotsSettingsContent({ environmentId }: { readonly environmentId: Enviro
   const [botDialog, setBotDialog] = useState<{ editing?: BotRecord } | null>(null);
 
   const firstQuery = queries[0];
-  const bots: ReadonlyArray<BotRecord> = firstQuery
-    ? AsyncResult.getOrElse(firstQuery, () => ({ bots: [] as ReadonlyArray<BotRecord> })).bots
-    : [];
+  const botSnapshot = firstQuery
+    ? AsyncResult.getOrElse(firstQuery, () => ({
+        bots: [] as ReadonlyArray<BotRecord>,
+        dispatches: [] as ReadonlyArray<BotDispatchRequest>,
+      }))
+    : {
+        bots: [] as ReadonlyArray<BotRecord>,
+        dispatches: [] as ReadonlyArray<BotDispatchRequest>,
+      };
+  const bots = botSnapshot.bots;
+  const dispatches = botSnapshot.dispatches ?? [];
+  const pauseAction = usePauseBotAction({ environmentId, dispatches, setPaused });
 
   const handleDeleteBot = async (bot: BotRecord) => {
     const confirmed = await requestConfirmDialog(
@@ -115,10 +125,7 @@ function BotsSettingsContent({ environmentId }: { readonly environmentId: Enviro
                   <Switch
                     checked={!bot.paused}
                     onCheckedChange={(checked) =>
-                      void setPaused({
-                        environmentId,
-                        input: { id: bot.id, paused: !checked },
-                      })
+                      void pauseAction.requestTogglePaused(bot, !checked)
                     }
                     aria-label={gt("切换 {name} 运行状态", { name: bot.name })}
                   />
@@ -160,6 +167,12 @@ function BotsSettingsContent({ environmentId }: { readonly environmentId: Enviro
           onClose={() => setBotDialog(null)}
         />
       ) : null}
+      <PauseBotConfirmDialog
+        target={pauseAction.pendingTarget}
+        busy={pauseAction.busy}
+        onClose={pauseAction.closeDialog}
+        onConfirm={pauseAction.confirmPause}
+      />
     </>
   );
 }

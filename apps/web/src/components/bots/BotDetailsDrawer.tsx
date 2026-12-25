@@ -596,8 +596,13 @@ export function BotDetailsDrawer({
     .toSorted((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
     .slice(0, MAX_RECENT_DISPATCHES);
 
-  const dispatchStatusMeta = (status: BotDispatchRequest["status"]) => {
+  const dispatchStatusMeta = (
+    status: BotDispatchRequest["status"],
+    failureReason?: BotDispatchRequest["failureReason"],
+  ) => {
     switch (status) {
+      case "queued":
+        return { label: gt("排队中"), badgeVariant: "secondary" as const };
       case "running":
         return { label: gt("正在回复"), badgeVariant: "info" as const };
       case "paused":
@@ -607,7 +612,17 @@ export function BotDetailsDrawer({
       case "completed":
         return { label: gt("已回复"), badgeVariant: "success" as const };
       case "failed":
-        return { label: gt("执行失败"), badgeVariant: "error" as const };
+        return {
+          label:
+            failureReason === "server_restart"
+              ? gt("服务在执行期间重启")
+              : failureReason === "idle_timeout"
+                ? gt("长时间无响应")
+                : failureReason === "max_duration"
+                  ? gt("已达单轮最长执行时限")
+                  : gt("执行失败"),
+          badgeVariant: "error" as const,
+        };
       case "cancelled":
         return { label: gt("已取消"), badgeVariant: "secondary" as const };
     }
@@ -1429,7 +1444,7 @@ export function BotDetailsDrawer({
                   </p>
                 ) : (
                   recentDispatches.map((entry) => {
-                    const statusMeta = dispatchStatusMeta(entry.status);
+                    const statusMeta = dispatchStatusMeta(entry.status, entry.failureReason);
                     const sourceBotId =
                       entry.source.kind === "bot" ? entry.source.botId : undefined;
                     const isOutgoing = sourceBotId === bot.id;

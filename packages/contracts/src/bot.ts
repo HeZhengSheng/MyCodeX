@@ -96,6 +96,14 @@ export type BotDispatchMode = typeof BotDispatchMode.Type;
 export const BotDispatchOrigin = Schema.Literals(["mention", "tool"]);
 export type BotDispatchOrigin = typeof BotDispatchOrigin.Type;
 
+export const BotExecutionFailureReason = Schema.Literals([
+  "server_restart",
+  "idle_timeout",
+  "max_duration",
+  "provider_error",
+]);
+export type BotExecutionFailureReason = typeof BotExecutionFailureReason.Type;
+
 export const BotDispatchSource = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("bot"),
@@ -120,6 +128,19 @@ export function botCollaborationKey(source: BotDispatchSource): string {
   );
 }
 
+export const BotQueueHeldReason = Schema.Literals(["bot_paused", "server_restart", "user_stop"]);
+export type BotQueueHeldReason = typeof BotQueueHeldReason.Type;
+
+export const BotDispatchAttemptRecord = Schema.Struct({
+  status: Schema.Literals(["failed", "cancelled"]),
+  failureReason: Schema.optional(BotExecutionFailureReason),
+  result: Schema.optional(Schema.String),
+  turnItems: Schema.optional(Schema.Array(OrchestrationV2TurnItemJson)),
+  startedAt: Schema.optional(IsoDateTime),
+  settledAt: IsoDateTime,
+});
+export type BotDispatchAttemptRecord = typeof BotDispatchAttemptRecord.Type;
+
 export const BotDispatchRequest = Schema.Struct({
   id: TrimmedNonEmptyString,
   source: BotDispatchSource,
@@ -136,6 +157,7 @@ export const BotDispatchRequest = Schema.Struct({
   archivedAt: Schema.optional(IsoDateTime),
   updatedAt: Schema.optional(IsoDateTime),
   status: Schema.Literals([
+    "queued",
     "running",
     "paused",
     "needs_confirmation",
@@ -143,12 +165,17 @@ export const BotDispatchRequest = Schema.Struct({
     "failed",
     "cancelled",
   ]),
+  held: Schema.optional(Schema.Boolean),
+  heldReason: Schema.optional(BotQueueHeldReason),
+  queueAheadCount: Schema.optional(NonNegativeInt),
   providerDriver: Schema.optional(ProviderDriverKind),
   startupPhase: Schema.optional(Schema.String),
   startedAt: Schema.optional(IsoDateTime),
   turnItems: Schema.optional(Schema.Array(OrchestrationV2TurnItemJson)),
   streamingText: Schema.optional(Schema.String),
   result: Schema.optional(Schema.String),
+  failureReason: Schema.optional(BotExecutionFailureReason),
+  previousAttempts: Schema.optional(Schema.Array(BotDispatchAttemptRecord)),
   parentId: Schema.optional(TrimmedNonEmptyString),
   depth: Schema.Number,
   callChain: Schema.Array(BotId),
@@ -169,7 +196,7 @@ export type BotContextPack = typeof BotContextPack.Type;
 
 export const BotDispatchActionInput = Schema.Struct({
   id: TrimmedNonEmptyString,
-  action: Schema.Literals(["resume", "confirm", "cancel"]),
+  action: Schema.Literals(["resume", "confirm", "cancel", "retry"]),
 });
 export type BotDispatchActionInput = typeof BotDispatchActionInput.Type;
 
@@ -187,10 +214,13 @@ export type BotMessageDispatchMode = typeof BotMessageDispatchMode.Type;
 export const BotQueuedMessage = Schema.Struct({
   id: TrimmedNonEmptyString,
   text: Schema.String,
+  promptText: Schema.optional(Schema.String),
+  role: Schema.optional(Schema.Literals(["user", "system"])),
   attachments: Schema.optional(Schema.Array(ChatAttachment)),
   sender: TrimmedNonEmptyString,
   mentions: Schema.optional(Schema.Array(BotMentionReference).check(Schema.isMaxLength(8))),
   held: Schema.optional(Schema.Boolean),
+  heldReason: Schema.optional(BotQueueHeldReason),
   createdAt: IsoDateTime,
   updatedAt: Schema.optional(IsoDateTime),
 });
@@ -205,6 +235,7 @@ export const BotChatMessage = Schema.Struct({
   createdAt: IsoDateTime,
   dispatchId: Schema.optional(TrimmedNonEmptyString),
   status: Schema.optional(BotChatMessageStatus),
+  failureReason: Schema.optional(BotExecutionFailureReason),
   providerDriver: Schema.optional(ProviderDriverKind),
   startupPhase: Schema.optional(Schema.String),
   startedAt: Schema.optional(IsoDateTime),
@@ -330,6 +361,7 @@ export type BotBulkUpdateModelsResult = typeof BotBulkUpdateModelsResult.Type;
 export const BotSetPausedInput = Schema.Struct({
   id: BotId,
   paused: Schema.Boolean,
+  abortRunning: Schema.optional(Schema.Boolean),
 });
 export type BotSetPausedInput = typeof BotSetPausedInput.Type;
 
@@ -473,4 +505,5 @@ export type BotAddKnowledgeInput = typeof BotAddKnowledgeInput.Type;
 
 export class BotError extends Schema.TaggedError<BotError>()("BotError", {
   message: Schema.String,
+  failureReason: Schema.optional(BotExecutionFailureReason),
 }) {}

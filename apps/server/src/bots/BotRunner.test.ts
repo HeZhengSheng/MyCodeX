@@ -9,6 +9,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RuntimeRequestId,
@@ -27,6 +28,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -34,6 +36,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import { createPendingAttachmentId } from "../attachmentStore.ts";
@@ -679,6 +682,283 @@ it.effect(
           { mode: "mcp", decision: "accept" },
           { mode: "native_shell", decision: "accept" },
         ]);
+        yield* bots.remove({ id: created.bot.id });
+      }).pipe(Effect.provide(appLayer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "extends active long turns past 15 minutes on continuous progress, aborts idle or 45-minute turns preserving partial output without fallback reruns",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-runner-timeout-" });
+      const instanceId = ProviderInstanceId.make("codex-timeout");
+      const serverConfigLayer = ServerConfig.layerTest(baseDir, baseDir).pipe(
+        Layer.provide(NodeServices.layer),
+      );
+      const botServiceLayer = BotService.layer.pipe(
+        Layer.provideMerge(serverConfigLayer),
+        Layer.provideMerge(NodeCrypto.layer),
+        Layer.provideMerge(NodeServices.layer),
+      );
+      const settingsLayer = ServerSettings.layerTest({});
+
+      const pubsub = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      const driver = ProviderDriverKind.make("codex");
+      const startedPrompts: Array<{ readonly model: string; readonly turnId: ProviderTurnId }> = [];
+      const interruptedTurns: Array<ProviderTurnId> = [];
+      const activeTurnReady = [
+        yield* Deferred.make<void>(),
+        yield* Deferred.make<void>(),
+        yield* Deferred.make<void>(),
+      ] as const;
+      let turnSeq = 0;
+
+      const mockAdapter = {
+        driverKind: driver,
+        openSession: () =>
+          Effect.gen(function* () {
+            const threadId = ThreadId.make("thread:timeout-test");
+            const providerThreadId = ProviderThreadId.make("pthread:timeout-test");
+            const now = yield* DateTime.now;
+            const providerThread = {
+              id: providerThreadId,
+              driver,
+              providerInstanceId: instanceId,
+              providerSessionId: ProviderSessionId.make("psess:timeout-test"),
+              appThreadId: threadId,
+              ownerNodeId: null,
+              nativeThreadRef: null,
+              nativeConversationHeadRef: null,
+              status: "active" as const,
+              firstRunOrdinal: 1,
+              lastRunOrdinal: 1,
+              handoffIds: [],
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+            };
+            const sub = yield* PubSub.subscribe(pubsub);
+            return {
+              providerSession: { capabilities: { turns: { supportsActiveSteering: false } } },
+              events: Stream.fromSubscription(sub),
+              ensureThread: () => Effect.succeed(providerThread),
+              resumeThread: () => Effect.succeed(providerThread),
+              startTurn: (turnInput: {
+                readonly modelSelection: ModelSelection;
+                readonly runId: RunId;
+                readonly rootNodeId: NodeId;
+                readonly message: { readonly messageId: MessageId };
+                readonly runtimePolicy: { readonly runtimeMode: string };
+              }) =>
+                Effect.gen(function* () {
+                  if (turnInput.runtimePolicy.runtimeMode === "approval-required") {
+                    return;
+                  }
+                  const idx = turnSeq++;
+                  const providerTurnId = ProviderTurnId.make(`pturn:timeout:${idx + 1}`);
+                  startedPrompts.push({
+                    model: turnInput.modelSelection.model,
+                    turnId: providerTurnId,
+                  });
+                  const now = yield* DateTime.now;
+                  yield* PubSub.publish(pubsub, {
+                    type: "provider_turn.updated",
+                    driver,
+                    providerTurn: {
+                      id: providerTurnId,
+                      providerThreadId,
+                      runAttemptId: turnInput.runId as never,
+                      status: "running",
+                      nativeTurnRef: null,
+                      createdAt: now,
+                      updatedAt: now,
+                    } as never,
+                  });
+                  const readyGate = activeTurnReady[idx];
+                  if (readyGate) yield* Deferred.succeed(readyGate, undefined);
+                }),
+              steerTurn: () => Effect.void,
+              interruptTurn: (intInput: { readonly providerTurnId: ProviderTurnId }) =>
+                Effect.gen(function* () {
+                  interruptedTurns.push(intInput.providerTurnId);
+                  yield* PubSub.publish(pubsub, {
+                    type: "turn.terminal",
+                    driver,
+                    providerThreadId,
+                    providerTurnId: intInput.providerTurnId,
+                    runOrdinal: 1 as never,
+                    status: "interrupted",
+                    failure: null,
+                    threadDisposition: "reusable",
+                  });
+                }),
+              respondToRuntimeRequest: () => Effect.void,
+              readThreadSnapshot: () => Effect.die("unused"),
+              rollbackThread: () => Effect.die("unused"),
+              forkThread: () => Effect.die("unused"),
+            };
+          }),
+      } as unknown as ProviderAdapter.ProviderAdapterV2["Service"];
+
+      const mockInstance = {
+        instanceId,
+        driverKind: driver,
+        enabled: true,
+        orchestrationAdapter: mockAdapter,
+      } as unknown as ProviderInstance;
+      const providerLayer = Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+        listInstances: Effect.succeed([mockInstance]),
+        getInstance: (id) => Effect.succeed(id === instanceId ? mockInstance : undefined),
+      });
+
+      const appLayer = BotRunner.layer.pipe(
+        Layer.provideMerge(BotToolRelay.layer.pipe(Layer.provide(botServiceLayer))),
+        Layer.provideMerge(botServiceLayer),
+        Layer.provideMerge(providerLayer),
+        Layer.provideMerge(Layer.mock(TextGenerators.TextGenerators)({})),
+        Layer.provideMerge(settingsLayer),
+        Layer.provideMerge(McpProviderSessions.layer),
+        Layer.provideMerge(Layer.mock(ProjectionStoreV2)({})),
+        Layer.provideMerge(NodeCrypto.layer),
+        Layer.provideMerge(NodeServices.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        yield* BotRunner;
+        const bots = yield* BotService;
+        const created = yield* bots.upsert({
+          name: "LongRunner",
+          soul: "长任务助手",
+          primaryModel: `${instanceId}::gpt-primary`,
+          fallbackModel: `${instanceId}::gpt-fallback`,
+        });
+        const sessionId = created.bot.sessions![0]!.id;
+        const providerThreadId = ProviderThreadId.make("pthread:timeout-test");
+
+        const emitProgress = (msgKey: string, text: string, withTool = false) =>
+          Effect.gen(function* () {
+            const now = yield* DateTime.now;
+            const threadId = ThreadId.make("thread:timeout-test");
+            const runId = RunId.make(`run:${msgKey}`);
+            if (withTool) {
+              yield* PubSub.publish(pubsub, {
+                type: "turn_item.updated",
+                driver,
+                turnItem: {
+                  id: TurnItemId.make(`item:${msgKey}`),
+                  threadId,
+                  runId,
+                  nodeId: null,
+                  providerThreadId,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 1,
+                  status: "running",
+                  title: "shell",
+                  startedAt: now,
+                  completedAt: null,
+                  updatedAt: now,
+                  type: "command_execution",
+                  input: "vp run check",
+                },
+              });
+            }
+            yield* PubSub.publish(pubsub, {
+              type: "message.updated",
+              driver,
+              message: {
+                id: MessageId.make(`assistant:${msgKey}`),
+                threadId,
+                runId,
+                nodeId: NodeId.make(`node:${msgKey}`),
+                role: "assistant",
+                createdBy: "agent",
+                creationSource: "provider",
+                text,
+                attachments: [],
+                streaming: true,
+                createdAt: now,
+                updatedAt: now,
+              },
+            });
+          });
+
+        // 1. Long turn with tool activity keeps alive past 15 minutes (18 minutes total) and finishes cleanly.
+        const longFiber = yield* bots
+          .sendMessage({
+            botId: created.bot.id,
+            sessionId,
+            text: "跑一个 18 分钟的长任务",
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(activeTurnReady[0]);
+        for (let step = 1; step <= 4; step++) {
+          yield* emitProgress("long", `阶段 ${step} 进展`, step === 1);
+          yield* TestClock.adjust(Duration.millis(4 * 60_000 + 30_000));
+        }
+        yield* emitProgress("long", "18 分钟长任务全部完成");
+        yield* PubSub.publish(pubsub, {
+          type: "turn.terminal",
+          driver,
+          providerThreadId,
+          providerTurnId: ProviderTurnId.make("pturn:timeout:1"),
+          runOrdinal: 1 as never,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+        const longRes = yield* Fiber.join(longFiber);
+        const longMsg = longRes.bot.sessions?.find((s) => s.id === sessionId)?.messages.at(-1);
+        assert.strictEqual(longMsg?.status, "completed");
+        assert.strictEqual(longMsg?.text, "18 分钟长任务全部完成");
+
+        // 2. Idle turn (5 minutes of silence) aborts with idle_timeout, keeps partial text & turnItem, never reruns fallback.
+        const idleFiber = yield* bots
+          .sendMessage({
+            botId: created.bot.id,
+            sessionId,
+            text: "触发无进展超时",
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(activeTurnReady[1]);
+        yield* emitProgress("idle", "已经写完前两步", true);
+        yield* TestClock.adjust(Duration.minutes(5));
+        const idleRes = yield* Fiber.join(idleFiber);
+        const idleMsg = idleRes.bot.sessions?.find((s) => s.id === sessionId)?.messages.at(-1);
+        assert.strictEqual(idleMsg?.status, "failed");
+        assert.strictEqual(idleMsg?.failureReason, "idle_timeout");
+        assert.include(idleMsg?.text ?? "", "已经写完前两步");
+        assert.include(idleMsg?.text ?? "", "执行长时间无进展，已中止");
+        assert.strictEqual(idleMsg?.turnItems?.[0]?.status, "failed");
+        assert.isFalse(startedPrompts.some((p) => p.model === "gpt-fallback"));
+        assert.include(interruptedTurns, ProviderTurnId.make("pturn:timeout:2"));
+
+        // 3. Max-duration turn (45 minutes of continuous progress) aborts with max_duration and never reruns fallback.
+        const maxFiber = yield* bots
+          .sendMessage({
+            botId: created.bot.id,
+            sessionId,
+            text: "触发 45 分钟总时长上限",
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(activeTurnReady[2]);
+        for (let step = 1; step <= 11; step++) {
+          yield* emitProgress("max", `第 ${step} 轮持续输出`, step === 1);
+          yield* TestClock.adjust(Duration.minutes(4));
+        }
+        yield* TestClock.adjust(Duration.minutes(1));
+        const maxRes = yield* Fiber.join(maxFiber);
+        const maxMsg = maxRes.bot.sessions?.find((s) => s.id === sessionId)?.messages.at(-1);
+        assert.strictEqual(maxMsg?.status, "failed");
+        assert.strictEqual(maxMsg?.failureReason, "max_duration");
+        assert.include(maxMsg?.text ?? "", "第 11 轮持续输出");
+        assert.include(maxMsg?.text ?? "", "已达到单轮最长执行时间（45 分钟）");
+        assert.isFalse(startedPrompts.some((p) => p.model === "gpt-fallback"));
+        assert.include(interruptedTurns, ProviderTurnId.make("pturn:timeout:3"));
+
         yield* bots.remove({ id: created.bot.id });
       }).pipe(Effect.provide(appLayer));
     }).pipe(Effect.provide(NodeServices.layer)),

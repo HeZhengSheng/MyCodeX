@@ -2,7 +2,12 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  BotId,
+  BotSessionId,
   ChatAttachmentId,
+  IsoDateTime,
+  MessageId,
+  ProjectId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -19,6 +24,8 @@ import * as Stream from "effect/Stream";
 
 import { createPendingAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import { makeBotCollaborationTools } from "./BotCollaborationTools.ts";
+import { makeBotContextPack } from "./BotDispatch.ts";
 import { BotService } from "./BotService.ts";
 
 it.effect("creates a non-git bot workspace with the supplied instructions and toggles pause", () =>
@@ -777,23 +784,55 @@ it.effect(
         assert.strictEqual(mainBeforeStop?.queuedMessages?.length, 2);
         assert.isUndefined(mainBeforeStop?.queuedMessages?.[0]?.held);
 
-        // Running a turn in side session remains completely isolated from main session.
-        const sideRes = yield* service.sendMessage({
+        // Under per-bot serial queueing, sending to a side session while main session is running
+        // queues on the side session instead of running concurrently, while another bot runs in parallel.
+        const otherCreated = yield* service.upsert({
+          name: "Daisy",
+          soul: "产品经理",
+          primaryModel: "mock",
+        });
+        const otherSessionId = otherCreated.bot.sessions![0]!.id;
+        const otherRes = yield* service.sendMessage({
+          botId: otherCreated.bot.id,
+          sessionId: otherSessionId,
+          text: "其他Bot并行任务",
+        });
+        assert.strictEqual(
+          otherRes.bot.sessions?.find((s) => s.id === otherSessionId)?.messages.at(-1)?.text,
+          "完成：其他Bot并行任务",
+        );
+
+        const sideQueuedRes = yield* service.sendMessage({
           botId: created.bot.id,
           sessionId: sideSessionId,
           text: "支线独立任务",
+          waitForCompletion: false,
         });
-        const sideSession = sideRes.bot.sessions?.find((s) => s.id === sideSessionId);
-        assert.strictEqual(sideSession?.messages.at(-1)?.text, "完成：支线独立任务");
-        assert.isUndefined(sideSession?.queuedMessages);
+        const sideQueuedSession = sideQueuedRes.bot.sessions?.find((s) => s.id === sideSessionId);
+        assert.strictEqual(sideQueuedSession?.queuedMessages?.length, 1);
+        assert.deepStrictEqual(promptsSeen, ["第一轮任务", "其他Bot并行任务"]);
 
-        // Stop main session: partial text + settled interrupted turnItem remain, queued items become held and do NOT auto-run.
+        // Stop main session: partial text + settled interrupted turnItem remain, main queued items become held,
+        // and the unheld queued item in side session pumps cleanly once the bot slot is freed.
+        const sideSettled = yield* service.subscribeList().pipe(
+          Stream.filter(
+            (list) =>
+              list.bots
+                .find((b) => b.id === created.bot.id)
+                ?.sessions?.find((s) => s.id === sideSessionId)
+                ?.messages.some((m) => m.role === "bot" && m.text === "完成：支线独立任务") ??
+              false,
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
         const stopRes = yield* service.interruptSession({
           botId: created.bot.id,
           sessionId: mainSessionId,
         });
         assert.strictEqual(stopRes.interrupted, true);
-        assert.deepStrictEqual(promptsSeen, ["第一轮任务", "支线独立任务"]);
+        yield* Fiber.join(sideSettled);
+        assert.deepStrictEqual(promptsSeen, ["第一轮任务", "其他Bot并行任务", "支线独立任务"]);
 
         const afterStopBot = yield* service.getStoredBot(created.bot.id);
         assert.isFalse(afterStopBot.paused);
@@ -994,10 +1033,23 @@ it.effect(
           .pipe(Effect.flip);
         assert.include(promoteMentionErr.message, "Cannot steer");
 
-        // Complete native turn; queued @mention item drains after turn settles.
+        // Complete native turn; queued @mention item drains asynchronously via pumpBotQueue after turn settles.
+        const mentionDrainedWatch = yield* service.subscribeList().pipe(
+          Stream.filter(
+            (list) =>
+              (list.bots.find((b) => b.id === mainBot.id)?.sessions?.find((s) => s.id === sessionId)
+                ?.queuedMessages?.length ?? 0) === 0,
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
         yield* Deferred.succeed(nativeTurnRelease, undefined);
         const afterNative = yield* Fiber.join(nativeTurn);
-        const afterNativeSession = afterNative.bot.sessions?.find((s) => s.id === sessionId);
+        assert.isDefined(afterNative.bot.id);
+        yield* Fiber.join(mentionDrainedWatch);
+        const afterNativeSession = (yield* service.getStoredBot(mainBot.id)).sessions?.find(
+          (s) => s.id === sessionId,
+        );
         assert.isUndefined(afterNativeSession?.queuedMessages);
 
         // 2. Fallback steer (trySteer=false) interrupts current turn preserving partial text, then runs steer prompt.
@@ -1049,4 +1101,940 @@ it.effect(
         assert.isTrue(failedSession?.queuedMessages?.[0]?.held);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "dispatches Bot-to-Bot work asynchronously with deduplication, automatic completion/cancellation wakeup, and running cancellation",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-async-collab-" });
+      const layer = BotService.layer.pipe(
+        Layer.provide(
+          ServerConfig.layerTest(baseDir, baseDir).pipe(Layer.provide(NodeServices.layer)),
+        ),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(NodeServices.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* BotService;
+        const alam = (yield* service.upsert({
+          name: "Alam",
+          soul: "产品经理",
+          primaryModel: "mock",
+        })).bot;
+        const ethan = (yield* service.upsert({
+          name: "Ethan",
+          soul: "研发工程师",
+          primaryModel: "mock",
+        })).bot;
+        const sessionId = alam.sessions![0]!.id;
+
+        const ethanGate1 = yield* Deferred.make<void>();
+        const ethanStarted1 = yield* Deferred.make<void>();
+        const ethanStarted2 = yield* Deferred.make<void>();
+        const ethanInterrupted2 = yield* Deferred.make<boolean>();
+        const callbackPromptsSeen: string[] = [];
+        let ethanRunCount = 0;
+
+        yield* service.registerTurnExecutor((input) =>
+          Effect.gen(function* () {
+            if (input.bot.id === ethan.id && input.dispatch) {
+              ethanRunCount += 1;
+              if (ethanRunCount === 1) {
+                if (input.onDispatchProgress) {
+                  yield* input.onDispatchProgress("Ethan 正在编写代码...");
+                }
+                yield* Deferred.succeed(ethanStarted1, undefined);
+                yield* Deferred.await(ethanGate1);
+                return "Ethan 已完成代码开发与自测。";
+              }
+              const cancelGate = yield* Deferred.make<void>();
+              if (input.onControllerReady) {
+                yield* input.onControllerReady({
+                  trySteer: () => Effect.succeed(false),
+                  interrupt: () =>
+                    Deferred.succeed(ethanInterrupted2, true).pipe(
+                      Effect.andThen(Deferred.succeed(cancelGate, undefined)),
+                      Effect.asVoid,
+                    ),
+                });
+              }
+              if (input.onDispatchProgress) {
+                yield* input.onDispatchProgress("半截日志输出");
+              }
+              yield* Deferred.succeed(ethanStarted2, undefined);
+              yield* Deferred.await(cancelGate);
+              return "";
+            }
+            if (input.bot.id === alam.id) {
+              callbackPromptsSeen.push(input.userText);
+              const reply = `Alam 已收到回传并汇总：${input.userText.slice(0, 40)}`;
+              yield* service.recordMessage({
+                botId: alam.id,
+                ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+                messageId: input.replyMessageId,
+                role: "bot",
+                sender: alam.name,
+                text: reply,
+              });
+              return reply;
+            }
+            return "ok";
+          }),
+        );
+
+        const userMsgRes = yield* service.recordMessage({
+          botId: alam.id,
+          sessionId,
+          role: "user",
+          sender: "老何",
+          text: "请让 Ethan 实现防中断改造",
+        });
+        const userMsgId = userMsgRes.sessions!.find((s) => s.id === sessionId)!.messages.at(-1)!.id;
+
+        const tools = makeBotCollaborationTools({
+          execution: {
+            bot: alam,
+            sessionId,
+            userText: "请让 Ethan 实现防中断改造",
+            sender: "老何",
+            replyMessageId: "reply_alam_1",
+            context: makeBotContextPack({
+              source: { kind: "bot", botId: alam.id, sessionId, messageId: userMsgId },
+              title: "Alam · 主对话",
+              messages: [{ role: "user", text: "请让 Ethan 实现防中断改造" }],
+            }),
+          },
+          service,
+          fs,
+          path,
+          privateBotsRoot: path.join(baseDir, "bots"),
+        })!;
+
+        // 1. Async dispatch returns immediately while Ethan is still running.
+        const firstReceipt = (yield* tools.call("dispatch_bots", {
+          botIds: [ethan.id],
+          request: "实现防中断改造并自测",
+          mode: "handoff",
+        })) as {
+          readonly accepted: boolean;
+          readonly async: boolean;
+          readonly results: ReadonlyArray<{ readonly id: string; readonly status: string }>;
+        };
+        assert.isTrue(firstReceipt.accepted);
+        assert.isTrue(firstReceipt.async);
+        assert.strictEqual(firstReceipt.results.length, 1);
+        assert.strictEqual(firstReceipt.results[0]?.status, "running");
+
+        // 2. Calling dispatch_bots again in the same turn with identical request deduplicates to the same card.
+        const duplicateReceipt = (yield* tools.call("dispatch_bots", {
+          botIds: [ethan.id],
+          request: "实现防中断改造并自测",
+          mode: "handoff",
+        })) as {
+          readonly results: ReadonlyArray<{ readonly id: string }>;
+        };
+        assert.strictEqual(duplicateReceipt.results[0]?.id, firstReceipt.results[0]?.id);
+        assert.strictEqual((yield* service.list).dispatches?.length, 1);
+
+        yield* Deferred.await(ethanStarted1);
+
+        // 3. Complete Ethan's background task -> Alam automatically wakes up with system callback.
+        const wakeupDone = yield* service.subscribeList().pipe(
+          Stream.filter(
+            (list) =>
+              list.bots
+                .find((b) => b.id === alam.id)
+                ?.sessions?.find((s) => s.id === sessionId)
+                ?.messages.some(
+                  (m) =>
+                    m.role === "bot" &&
+                    m.status === "completed" &&
+                    m.text.includes("Alam 已收到回传"),
+                ) ?? false,
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* Deferred.succeed(ethanGate1, undefined);
+        yield* Fiber.join(wakeupDone);
+        assert.strictEqual(ethanRunCount, 1);
+        assert.isTrue(callbackPromptsSeen.some((p) => p.includes("Ethan 已完成代码开发与自测")));
+
+        // 4. Running dispatch can be cancelled via dispatchAction, preserving partial output and waking Alam.
+        const userMsg2Res = yield* service.recordMessage({
+          botId: alam.id,
+          sessionId,
+          role: "user",
+          sender: "老何",
+          text: "再派一个任务然后中途取消",
+        });
+        const userMsg2Id = userMsg2Res
+          .sessions!.find((s) => s.id === sessionId)!
+          .messages.at(-1)!.id;
+        const tools2 = makeBotCollaborationTools({
+          execution: {
+            bot: alam,
+            sessionId,
+            userText: "再派一个任务然后中途取消",
+            sender: "老何",
+            replyMessageId: "reply_alam_2",
+            context: makeBotContextPack({
+              source: { kind: "bot", botId: alam.id, sessionId, messageId: userMsg2Id },
+              title: "Alam · 主对话",
+              messages: [],
+            }),
+          },
+          service,
+          fs,
+          path,
+          privateBotsRoot: path.join(baseDir, "bots"),
+        })!;
+        const secondReceipt = (yield* tools2.call("dispatch_bots", {
+          botIds: [ethan.id],
+          request: "运行中可取消任务",
+          mode: "ask",
+        })) as { readonly results: ReadonlyArray<{ readonly id: string }> };
+        const secondCardId = secondReceipt.results[0]!.id;
+        yield* Deferred.await(ethanStarted2);
+
+        const cancelWakeDone = yield* service.subscribeList().pipe(
+          Stream.filter((list) => {
+            const card = list.dispatches?.find((d) => d.id === secondCardId);
+            const alamMsgs =
+              list.bots.find((b) => b.id === alam.id)?.sessions?.find((s) => s.id === sessionId)
+                ?.messages ?? [];
+            return (
+              card?.status === "cancelled" &&
+              alamMsgs.filter((m) => m.role === "bot" && m.status === "completed").length >= 2
+            );
+          }),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* service.dispatchAction({ id: secondCardId, action: "cancel" });
+        assert.isTrue(yield* Deferred.await(ethanInterrupted2));
+        const finalSnapshot = yield* Fiber.join(cancelWakeDone);
+        if (finalSnapshot._tag === "None")
+          return yield* Effect.die("Expected settled cancel wakeup");
+        const cancelledCard = finalSnapshot.value.dispatches?.find((d) => d.id === secondCardId);
+        assert.strictEqual(cancelledCard?.status, "cancelled");
+        assert.strictEqual(cancelledCard?.result, "半截日志输出");
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "classifies server_restart failures accurately on startup, settles running turnItems, and avoids false alerts on subsequent restarts",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-restart-recovery-" });
+      const botsRoot = path.join(baseDir, "bots");
+      const now = IsoDateTime.make("2026-12-25T03:00:00.000Z");
+      const alamId = BotId.make("bot_alam_rec");
+      const ethanId = BotId.make("bot_ethan_rec");
+      const mainSessionId = BotSessionId.make("sess_alam_main");
+      const idleSessionId = BotSessionId.make("sess_alam_idle");
+
+      yield* fs.makeDirectory(path.join(botsRoot, alamId), { recursive: true });
+      yield* fs.makeDirectory(path.join(botsRoot, ethanId), { recursive: true });
+
+      yield* fs.writeFileString(
+        path.join(botsRoot, alamId, "bot.json"),
+        JSON.stringify({
+          id: alamId,
+          name: "Alam",
+          avatarColor: "#0f766e",
+          soul: "PM",
+          primaryModel: "mock",
+          paused: false,
+          workspaceDir: path.join(botsRoot, alamId),
+          knowledgeFiles: [],
+          triggers: [],
+          memories: [],
+          messages: [],
+          sessions: [
+            {
+              id: mainSessionId,
+              title: "主对话",
+              messages: [
+                {
+                  id: "msg_running_direct",
+                  role: "bot",
+                  sender: "Alam",
+                  text: "正在分析方案",
+                  status: "running",
+                  startedAt: now,
+                  createdAt: now,
+                },
+              ],
+              createdAt: now,
+              updatedAt: now,
+            },
+            {
+              id: idleSessionId,
+              title: "空闲支线",
+              messages: [
+                {
+                  id: "msg_idle_done",
+                  role: "bot",
+                  sender: "Alam",
+                  text: "已完成旧问题",
+                  status: "completed",
+                  createdAt: now,
+                },
+              ],
+              createdAt: now,
+              updatedAt: now,
+            },
+          ],
+          createdAt: now,
+          updatedAt: now,
+        }),
+      );
+      yield* fs.writeFileString(
+        path.join(botsRoot, ethanId, "bot.json"),
+        JSON.stringify({
+          id: ethanId,
+          name: "Ethan",
+          avatarColor: "#0f766e",
+          soul: "Dev",
+          primaryModel: "mock",
+          paused: false,
+          workspaceDir: path.join(botsRoot, ethanId),
+          knowledgeFiles: [],
+          triggers: [],
+          memories: [],
+          messages: [],
+          sessions: [
+            {
+              id: BotSessionId.make("sess_ethan_main"),
+              title: "主对话",
+              messages: [],
+              createdAt: now,
+              updatedAt: now,
+            },
+          ],
+          createdAt: now,
+          updatedAt: now,
+        }),
+      );
+      yield* fs.writeFileString(
+        path.join(botsRoot, "dispatches.json"),
+        JSON.stringify([
+          {
+            id: "disp_running_tool",
+            source: { kind: "bot", botId: alamId, sessionId: mainSessionId, messageId: "msg_u1" },
+            botId: ethanId,
+            botName: "Ethan",
+            mode: "handoff",
+            origin: "tool",
+            summary: "正在执行的任务",
+            status: "running",
+            streamingText: "半截代码分析",
+            depth: 1,
+            callChain: [alamId, ethanId],
+            createdAt: now,
+          },
+          {
+            id: "disp_paused_tool",
+            source: { kind: "bot", botId: alamId, sessionId: idleSessionId, messageId: "msg_u2" },
+            botId: ethanId,
+            botName: "Ethan",
+            mode: "ask",
+            origin: "tool",
+            summary: "等待确认的任务",
+            status: "paused",
+            depth: 1,
+            callChain: [alamId, ethanId],
+            createdAt: now,
+          },
+        ]),
+      );
+
+      const makeLayer = () =>
+        BotService.layer.pipe(
+          Layer.provide(
+            ServerConfig.layerTest(baseDir, baseDir).pipe(Layer.provide(NodeServices.layer)),
+          ),
+          Layer.provide(NodeCrypto.layer),
+          Layer.provide(NodeServices.layer),
+        );
+
+      yield* Effect.gen(function* () {
+        const service = yield* BotService;
+        const { bots, dispatches } = yield* service.list;
+        const runningCard = dispatches?.find((d) => d.id === "disp_running_tool");
+        const pausedCard = dispatches?.find((d) => d.id === "disp_paused_tool");
+        assert.strictEqual(runningCard?.status, "failed");
+        assert.strictEqual(runningCard?.failureReason, "server_restart");
+        assert.include(runningCard?.result ?? "", "服务在执行期间重启");
+        assert.include(runningCard?.result ?? "", "半截代码分析");
+        assert.strictEqual(pausedCard?.status, "failed");
+        assert.strictEqual(pausedCard?.failureReason, "server_restart");
+
+        const alamBot = bots.find((b) => b.id === alamId)!;
+        const mainSess = alamBot.sessions!.find((s) => s.id === mainSessionId)!;
+        const idleSess = alamBot.sessions!.find((s) => s.id === idleSessionId)!;
+        const recoveredDirectMsg = mainSess.messages.find((m) => m.id === "msg_running_direct");
+        assert.strictEqual(recoveredDirectMsg?.status, "failed");
+        assert.strictEqual(recoveredDirectMsg?.failureReason, "server_restart");
+        assert.include(recoveredDirectMsg?.text ?? "", "正在分析方案");
+        // Only the session with the genuinely interrupted running tool dispatch receives a system alert.
+        assert.strictEqual(mainSess.messages.filter((m) => m.role === "system").length, 1);
+        // Idle session / paused-only session must NOT receive false restart alerts.
+        assert.strictEqual(idleSess.messages.filter((m) => m.role === "system").length, 0);
+      }).pipe(Effect.provide(makeLayer()));
+
+      // Rebooting a second time when everything is already settled must NOT emit duplicate restart alerts.
+      yield* Effect.gen(function* () {
+        const service = yield* BotService;
+        const { bots } = yield* service.list;
+        const mainSess = bots
+          .find((b) => b.id === alamId)!
+          .sessions!.find((s) => s.id === mainSessionId)!;
+        assert.strictEqual(mainSess.messages.filter((m) => m.role === "system").length, 1);
+      }).pipe(Effect.provide(makeLayer()));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "serializes direct chat and dispatches per bot in FIFO order while running different bots in parallel",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-fifo-queue-" });
+      const layer = BotService.layer.pipe(
+        Layer.provide(
+          ServerConfig.layerTest(baseDir, baseDir).pipe(Layer.provide(NodeServices.layer)),
+        ),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(NodeServices.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* BotService;
+        const botA = (yield* service.upsert({
+          name: "Ethan",
+          soul: "研发",
+          primaryModel: "mock",
+        })).bot;
+        const botB = (yield* service.upsert({
+          name: "Daisy",
+          soul: "产品",
+          primaryModel: "mock",
+        })).bot;
+        const sessionA = botA.sessions![0]!.id;
+
+        const botATurn1Started = yield* Deferred.make<void>();
+        const botATurn1Gate = yield* Deferred.make<void>();
+        const orderA: string[] = [];
+        const orderB: string[] = [];
+
+        yield* service.registerTurnExecutor((input) =>
+          Effect.gen(function* () {
+            if (input.bot.id === botB.id) {
+              orderB.push(input.userText);
+              return { status: "completed", text: `B完成:${input.userText}` } as const;
+            }
+            orderA.push(input.userText);
+            if (input.userText === "主对话任务1") {
+              yield* Deferred.succeed(botATurn1Started, undefined);
+              yield* Deferred.await(botATurn1Gate);
+            }
+            return { status: "completed", text: `A完成:${input.userText}` } as const;
+          }),
+        );
+
+        // Start direct chat turn on Bot A and keep it busy.
+        const directFiber = yield* service
+          .sendMessage({
+            botId: botA.id,
+            sessionId: sessionA,
+            text: "主对话任务1",
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(botATurn1Started);
+
+        const projectContext = makeBotContextPack({
+          source: {
+            kind: "project",
+            threadId: ThreadId.make("thread_fifo"),
+            projectId: ProjectId.make("proj_fifo"),
+            messageId: MessageId.make("msg_fifo"),
+          },
+          title: "FIFO 测试",
+          messages: [],
+        });
+
+        // Enqueue two dispatches for busy Bot A; both wait in queued state with queueAheadCount.
+        const disp1Fiber = yield* service
+          .dispatch({
+            context: projectContext,
+            request: "协作任务2",
+            botIds: [botA.id],
+            sender: "老何",
+          })
+          .pipe(Effect.forkChild);
+        const queued1List = yield* service.subscribeList().pipe(
+          Stream.filter((list) =>
+            (list.dispatches ?? []).some((c) => c.request === "协作任务2" && c.status === "queued"),
+          ),
+          Stream.runHead,
+        );
+        const card1 =
+          queued1List._tag === "Some"
+            ? queued1List.value.dispatches?.find((c) => c.request === "协作任务2")
+            : undefined;
+        assert.strictEqual(card1?.status, "queued");
+        assert.strictEqual(card1?.queueAheadCount, 1);
+
+        const disp2Fiber = yield* service
+          .dispatch({
+            context: projectContext,
+            request: "协作任务3",
+            botIds: [botA.id],
+            sender: "老何",
+          })
+          .pipe(Effect.forkChild);
+        const queued2List = yield* service.subscribeList().pipe(
+          Stream.filter((list) =>
+            (list.dispatches ?? []).some((c) => c.request === "协作任务3" && c.status === "queued"),
+          ),
+          Stream.runHead,
+        );
+        const card2 =
+          queued2List._tag === "Some"
+            ? queued2List.value.dispatches?.find((c) => c.request === "协作任务3")
+            : undefined;
+        assert.strictEqual(card2?.status, "queued");
+        assert.strictEqual(card2?.queueAheadCount, 2);
+
+        // Dispatch to Bot B while Bot A is busy -> runs immediately in parallel.
+        const cardsB = yield* service.dispatch({
+          context: projectContext,
+          request: "并行给Daisy的任务",
+          botIds: [botB.id],
+          sender: "老何",
+        });
+        assert.strictEqual(cardsB[0]?.status, "completed");
+        assert.deepStrictEqual(orderB, ["并行给Daisy的任务"]);
+        assert.deepStrictEqual(orderA, ["主对话任务1"]);
+
+        // Release Bot A turn 1 -> queued dispatches drain strictly in FIFO order.
+        yield* Deferred.succeed(botATurn1Gate, undefined);
+        yield* Fiber.join(directFiber);
+        const [res1, res2] = yield* Effect.all([Fiber.join(disp1Fiber), Fiber.join(disp2Fiber)]);
+        assert.strictEqual(res1[0]?.status, "completed");
+        assert.strictEqual(res2[0]?.status, "completed");
+        assert.deepStrictEqual(orderA, ["主对话任务1", "协作任务2", "协作任务3"]);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "preserves queued dispatches across restart as held and supports resume and silent cancel",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-queue-reboot-" });
+      const botsDir = path.join(baseDir, "bots");
+      const ethanId = BotId.make("bot_reboot_ethan");
+      const ethanDir = path.join(botsDir, ethanId);
+      yield* fs.makeDirectory(ethanDir, { recursive: true });
+      const now = IsoDateTime.make("2026-12-25T10:00:00.000Z");
+      const sessionId = BotSessionId.make("sess_reboot_1");
+
+      yield* fs.writeFileString(
+        path.join(ethanDir, "bot.json"),
+        JSON.stringify({
+          id: ethanId,
+          name: "Ethan",
+          avatarColor: "#0f766e",
+          soul: "研发",
+          primaryModel: "mock",
+          paused: false,
+          workspaceDir: ethanDir,
+          knowledgeFiles: [],
+          triggers: [],
+          memories: [],
+          messages: [],
+          sessions: [
+            {
+              id: sessionId,
+              title: "默认对话",
+              createdAt: now,
+              updatedAt: now,
+              messages: [],
+            },
+          ],
+          createdAt: now,
+          updatedAt: now,
+        }),
+      );
+
+      const context = makeBotContextPack({
+        source: {
+          kind: "project",
+          threadId: ThreadId.make("thread_reboot_q"),
+          projectId: ProjectId.make("proj_reboot_q"),
+          messageId: MessageId.make("msg_reboot_q"),
+        },
+        title: "重启保留队列",
+        messages: [],
+      });
+
+      yield* fs.writeFileString(
+        path.join(botsDir, "dispatches.json"),
+        JSON.stringify([
+          {
+            card: {
+              id: "disp_queued_cancel",
+              source: context.source,
+              botId: ethanId,
+              botName: "Ethan",
+              mode: "handoff",
+              summary: "排队项1_待取消",
+              request: "排队项1_待取消",
+              status: "queued",
+              depth: 0,
+              callChain: [ethanId],
+              createdAt: now,
+            },
+            contextPack: context,
+          },
+          {
+            card: {
+              id: "disp_queued_resume",
+              source: context.source,
+              botId: ethanId,
+              botName: "Ethan",
+              mode: "handoff",
+              summary: "排队项2_待恢复",
+              request: "排队项2_待恢复",
+              status: "queued",
+              depth: 0,
+              callChain: [ethanId],
+              createdAt: now,
+            },
+            contextPack: context,
+          },
+        ]),
+      );
+
+      yield* fs.writeFileString(
+        path.join(botsDir, "queue.json"),
+        JSON.stringify([
+          {
+            id: "q_1",
+            kind: "dispatch",
+            botId: ethanId,
+            dispatchId: "disp_queued_cancel",
+            createdAt: now,
+          },
+          {
+            id: "q_2",
+            kind: "dispatch",
+            botId: ethanId,
+            dispatchId: "disp_queued_resume",
+            createdAt: now,
+          },
+        ]),
+      );
+
+      const layer = BotService.layer.pipe(
+        Layer.provide(
+          ServerConfig.layerTest(baseDir, baseDir).pipe(Layer.provide(NodeServices.layer)),
+        ),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(NodeServices.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* BotService;
+        yield* service.registerTurnExecutor((input) =>
+          Effect.succeed({ status: "completed", text: `恢复完成:${input.userText}` } as const),
+        );
+
+        const initial = yield* service.list;
+        const card1 = initial.dispatches?.find((d) => d.id === "disp_queued_cancel");
+        const card2 = initial.dispatches?.find((d) => d.id === "disp_queued_resume");
+        assert.strictEqual(card1?.status, "queued");
+        assert.strictEqual(card1?.held, true);
+        assert.strictEqual(card1?.heldReason, "server_restart");
+        assert.strictEqual(card2?.status, "queued");
+        assert.strictEqual(card2?.held, true);
+        assert.strictEqual(card2?.heldReason, "server_restart");
+
+        // Cancel first held queued card.
+        const cancelRes = yield* service.dispatchAction({
+          id: "disp_queued_cancel",
+          action: "cancel",
+        });
+        assert.strictEqual(cancelRes.accepted, true);
+        const afterCancel = yield* service.list;
+        assert.strictEqual(
+          afterCancel.dispatches?.find((d) => d.id === "disp_queued_cancel")?.status,
+          "cancelled",
+        );
+
+        // Cancelling an already settled card silently returns accepted: false without throwing.
+        const repeatCancelRes = yield* service.dispatchAction({
+          id: "disp_queued_cancel",
+          action: "cancel",
+        });
+        assert.strictEqual(repeatCancelRes.accepted, false);
+
+        // Resume second held queued card -> completes.
+        const resumedWatch = yield* service.subscribeList().pipe(
+          Stream.filter((list) =>
+            (list.dispatches ?? []).some(
+              (d) => d.id === "disp_queued_resume" && d.status === "completed",
+            ),
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        const resumeRes = yield* service.dispatchAction({
+          id: "disp_queued_resume",
+          action: "resume",
+        });
+        assert.strictEqual(resumeRes.accepted, true);
+        yield* Fiber.join(resumedWatch);
+        const after = yield* service.list;
+        const completedCard2 = after.dispatches?.find((d) => d.id === "disp_queued_resume");
+        assert.strictEqual(completedCard2?.status, "completed");
+        assert.include(completedCard2?.result ?? "", "恢复完成:排队项2_待恢复");
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "retries failed dispatch card in-place with previousAttempts history and wakes bot sender on completion",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-retry-card-" });
+      const layer = BotService.layer.pipe(
+        Layer.provide(
+          ServerConfig.layerTest(baseDir, baseDir).pipe(Layer.provide(NodeServices.layer)),
+        ),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(NodeServices.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* BotService;
+        const botA = (yield* service.upsert({
+          name: "Alam",
+          soul: "架构",
+          primaryModel: "mock",
+        })).bot;
+        const botB = (yield* service.upsert({
+          name: "Ethan",
+          soul: "研发",
+          primaryModel: "mock",
+        })).bot;
+        const sessionA = botA.sessions![0]!.id;
+
+        let attemptCount = 0;
+        let retriedHadHistory = false;
+        const alamWakeupTexts: string[] = [];
+
+        yield* service.registerTurnExecutor((input) =>
+          Effect.sync(() => {
+            if (input.bot.id === botA.id) {
+              alamWakeupTexts.push(input.userText);
+              return { status: "completed", text: "Alam已收口" } as const;
+            }
+            attemptCount += 1;
+            if (attemptCount === 1) {
+              return {
+                status: "failed",
+                text: "第一次尝试到一半失败",
+                failureReason: "provider_error",
+              } as const;
+            }
+            retriedHadHistory = (input.dispatch?.card.previousAttempts?.length ?? 0) === 1;
+            return { status: "completed", text: "第二次接续完成" } as const;
+          }),
+        );
+
+        const botSourceContext = makeBotContextPack({
+          source: {
+            kind: "bot",
+            botId: botA.id,
+            sessionId: sessionA,
+            messageId: "msg_retry_source",
+          },
+          title: "Bot 协作重跑",
+          messages: [],
+        });
+
+        const firstCards = yield* service.dispatch({
+          context: botSourceContext,
+          request: "修改订单接口",
+          botIds: [botB.id],
+          sender: "Alam",
+        });
+        const cardId = firstCards[0]!.id;
+        assert.strictEqual(firstCards[0]?.status, "failed");
+
+        // While target bot is paused, retrying must be rejected.
+        yield* service.setPaused({ id: botB.id, paused: true });
+        const blockedErr = yield* service
+          .dispatchAction({ id: cardId, action: "retry" })
+          .pipe(Effect.flip);
+        assert.include(blockedErr.message, "已暂停");
+
+        // Unpause and retry in-place on the exact same card ID.
+        yield* service.setPaused({ id: botB.id, paused: false });
+        const retryDone = yield* service.subscribeList().pipe(
+          Stream.filter(
+            (list) =>
+              (list.dispatches ?? []).some((d) => d.id === cardId && d.status === "completed") &&
+              (list.bots
+                .find((b) => b.id === botA.id)
+                ?.sessions?.find((s) => s.id === sessionA)
+                ?.messages.filter((m) => m.text === "Alam已收口").length ?? 0) >= 2,
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        const retryRes = yield* service.dispatchAction({ id: cardId, action: "retry" });
+        assert.strictEqual(retryRes.accepted, true);
+        yield* Fiber.join(retryDone);
+
+        const finalList = yield* service.list;
+        const matchingCards = (finalList.dispatches ?? []).filter((d) => d.id === cardId);
+        assert.strictEqual(matchingCards.length, 1);
+        const retriedCard = matchingCards[0]!;
+        assert.strictEqual(retriedCard.status, "completed");
+        assert.strictEqual(retriedCard.result, "第二次接续完成");
+        assert.strictEqual(retriedCard.previousAttempts?.length, 1);
+        assert.strictEqual(retriedCard.previousAttempts?.[0]?.status, "failed");
+        assert.include(retriedCard.previousAttempts?.[0]?.result ?? "", "第一次尝试到一半失败");
+        assert.isTrue(retriedHadHistory);
+        assert.isTrue(alamWakeupTexts.some((t) => t.includes("已完成")));
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("links setPaused with abortRunning and holds/releases queued tasks on pause toggle", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-pause-abort-" });
+    const layer = BotService.layer.pipe(
+      Layer.provide(
+        ServerConfig.layerTest(baseDir, baseDir).pipe(Layer.provide(NodeServices.layer)),
+      ),
+      Layer.provide(NodeCrypto.layer),
+      Layer.provide(NodeServices.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      const service = yield* BotService;
+      const ethan = (yield* service.upsert({
+        name: "Ethan",
+        soul: "研发",
+        primaryModel: "mock",
+      })).bot;
+      const sessionId = ethan.sessions![0]!.id;
+
+      const runningStarted = yield* Deferred.make<void>();
+      const completedPrompts: string[] = [];
+
+      yield* service.registerTurnExecutor((input) =>
+        Effect.gen(function* () {
+          if (input.userText === "正在跑的长任务") {
+            const abortGate = yield* Deferred.make<void>();
+            if (input.onControllerReady) {
+              yield* input.onControllerReady({
+                trySteer: () => Effect.succeed(false),
+                interrupt: () => Deferred.succeed(abortGate, undefined).pipe(Effect.asVoid),
+              });
+            }
+            yield* Deferred.succeed(runningStarted, undefined);
+            yield* Deferred.await(abortGate);
+            return { status: "interrupted", text: "被暂停中止的半截结果" } as const;
+          }
+          completedPrompts.push(input.userText);
+          return { status: "completed", text: `完成:${input.userText}` } as const;
+        }),
+      );
+
+      const runningFiber = yield* service
+        .sendMessage({
+          botId: ethan.id,
+          sessionId,
+          text: "正在跑的长任务",
+        })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(runningStarted);
+
+      const projectCtx = makeBotContextPack({
+        source: {
+          kind: "project",
+          threadId: ThreadId.make("thread_pause_abort"),
+          projectId: ProjectId.make("proj_pause_abort"),
+          messageId: MessageId.make("msg_pause_abort"),
+        },
+        title: "暂停联动",
+        messages: [],
+      });
+      const queuedFiber = yield* service
+        .dispatch({
+          context: projectCtx,
+          request: "排队中的协作单",
+          botIds: [ethan.id],
+          sender: "老何",
+        })
+        .pipe(Effect.forkChild);
+
+      const waitQueued = yield* service.subscribeList().pipe(
+        Stream.filter((list) =>
+          (list.dispatches ?? []).some(
+            (d) => d.request === "排队中的协作单" && d.status === "queued",
+          ),
+        ),
+        Stream.runHead,
+      );
+      assert.strictEqual(waitQueued._tag, "Some");
+
+      // Pause WITH abortRunning: aborts the active direct turn AND holds the queued dispatch.
+      const pauseRes = yield* service.setPaused({
+        id: ethan.id,
+        paused: true,
+        abortRunning: true,
+      });
+      assert.isTrue(pauseRes.bot.paused);
+      yield* Fiber.join(runningFiber);
+
+      const whilePaused = yield* service.list;
+      const pausedBot = whilePaused.bots.find((b) => b.id === ethan.id)!;
+      assert.strictEqual(
+        pausedBot.sessions?.find((s) => s.id === sessionId)?.messages.at(-1)?.status,
+        "interrupted",
+      );
+      const heldDispatch = (whilePaused.dispatches ?? []).find(
+        (d) => d.request === "排队中的协作单",
+      );
+      assert.strictEqual(heldDispatch?.status, "queued");
+      assert.strictEqual(heldDispatch?.held, true);
+      assert.strictEqual(heldDispatch?.heldReason, "bot_paused");
+      assert.deepStrictEqual(completedPrompts, []);
+
+      // Unpause -> queued dispatch held for bot_paused releases and finishes.
+      yield* service.setPaused({ id: ethan.id, paused: false });
+      const finishedDispatches = yield* Fiber.join(queuedFiber);
+      assert.strictEqual(finishedDispatches[0]?.status, "completed");
+      assert.deepStrictEqual(completedPrompts, ["排队中的协作单"]);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(NodeServices.layer)),
 );

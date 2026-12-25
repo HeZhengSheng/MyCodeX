@@ -37,7 +37,7 @@ const baseDefinitions = [
   {
     name: dispatchBots,
     description:
-      "Ask or hand off work to Bots for the current user request. Replies return here. Use only when the user asked for collaboration. Pass specific instructions and IDs from list_bots.",
+      "Ask or hand off work to Bots for the current user request. When called from a Bot conversation, this immediately accepts the dispatch asynchronously and returns a receipt; the server automatically delivers the final result back to wake this conversation when the target Bot finishes, fails, or is cancelled. Do not retry or poll while running. Use IDs from list_bots.",
     inputSchema: {
       type: "object",
       properties: {
@@ -112,6 +112,17 @@ export interface BotLocalTools {
   readonly call: (name: string, args: unknown) => Effect.Effect<unknown, BotError>;
 }
 
+function hashDispatchKey(value: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x811c9dc5 ^ 0x9e3779b9;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 0x01000193);
+    h2 = Math.imul(h2 ^ (ch + i), 0x01000193);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+}
+
 export function makeBotCollaborationTools(input: {
   readonly execution: BotTurnExecutionInput;
   readonly service: BotServiceShape;
@@ -161,7 +172,6 @@ export function makeBotCollaborationTools(input: {
     });
   });
 
-  let sequence = 0;
   const call: BotLocalTools["call"] = Effect.fn("BotCollaborationTools.call")(
     function* (name, args) {
       const { bots } = yield* service.list;
@@ -171,13 +181,47 @@ export function makeBotCollaborationTools(input: {
       if (name === listBots) return { bots: botDirectoryEntries(bots) };
       if (name === dispatchBots) {
         const request = yield* decodeDispatch(args);
+        const asyncBotDispatch = context.source.kind === "bot";
+        const key = `bot:${execution.replyMessageId}:${hashDispatchKey(`${request.mode ?? "ask"}:${request.request.trim()}`)}`;
         const cards = yield* service.dispatch({
           ...request,
           context,
           sender: execution.sender,
           ...(execution.dispatch === undefined ? {} : { parent: execution.dispatch }),
-          key: `bot:${execution.replyMessageId}:${++sequence}`,
+          key,
+          ...(asyncBotDispatch ? { waitForCompletion: false } : {}),
         });
+        if (asyncBotDispatch) {
+          return {
+            accepted: true,
+            async: true,
+            results: cards.map(({ id, botId, botName, mode, status, result }) => ({
+              id,
+              botId,
+              botName,
+              mode,
+              status,
+              ...(result !== undefined ? { result } : {}),
+              ...(status === "running"
+                ? {
+                    note: "已受理并开始在后台执行，完成后系统会自动把结果回传唤醒当前对话继续处理；请先向用户简洁同步已受理状态，切勿重复派单或轮询。",
+                  }
+                : status === "queued"
+                  ? {
+                      note: "目标 Bot 当前正忙，本任务已受理并进入该 Bot 的串行队列排队；轮到并完成后系统会自动回传结果唤醒当前对话，请先向用户同步已排队受理状态，切勿重复派单或轮询。",
+                    }
+                  : status === "paused"
+                    ? {
+                        note: "目标 Bot 当前处于暂停状态，协作卡片正在等待用户在界面确认恢复。",
+                      }
+                    : status === "needs_confirmation"
+                      ? {
+                          note: "已达到协作深度上限，协作卡片正在等待用户在界面确认继续。",
+                        }
+                      : {}),
+            })),
+          };
+        }
         return {
           results: cards.map(({ id, botName, status, result }) => ({
             id,

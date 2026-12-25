@@ -32,6 +32,7 @@ import {
   type BotDispatchActionInput,
   type BotDispatchRequest,
   BotError,
+  type BotExecutionFailureReason,
   BotId,
   type BotInterruptSessionInput,
   type BotInterruptSessionResult,
@@ -42,6 +43,7 @@ import {
   type BotMutationResult,
   type BotPromoteQueuedMessageInput,
   type BotQueuedMessage,
+  BotQueueHeldReason,
   type BotRecord,
   type BotRenameSessionInput,
   type BotSendMessageInput,
@@ -129,6 +131,8 @@ export interface BotTurnRuntimeController {
 export interface BotTurnExecutionOutcome {
   readonly status: "completed" | "interrupted" | "failed";
   readonly text: string;
+  readonly failureReason?: BotExecutionFailureReason;
+  readonly errorMessage?: string;
 }
 
 export type BotTurnExecutorResult = string | void | BotTurnExecutionOutcome;
@@ -254,7 +258,7 @@ export function botSessionConversationHistory(
     result.push({
       id: message.id,
       role: message.role,
-      sender: message.role === "user" ? message.sender : bot.name,
+      sender: message.role === "user" || message.role === "system" ? message.sender : bot.name,
       text: message.status === "interrupted" ? `${formatted}\n[回复已被用户中断]` : formatted,
     });
     if (message.role === "user") {
@@ -579,9 +583,13 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 sessionChanged = true;
                 const { startupPhase: _startupPhase, ...rest } = message;
                 const settledItems = settleDispatchTurnItems(rest.turnItems, "failed", settledAt);
+                const partialText = rest.text.trim();
+                const restartNotice = "⚠️ 服务在执行期间重启，本轮回复未能完成，请重试。";
                 return {
                   ...rest,
                   status: "failed",
+                  failureReason: "server_restart",
+                  text: partialText ? `${partialText}\n\n${restartNotice}` : restartNotice,
                   completedAt: rest.completedAt ?? settledIso,
                   ...(settledItems ? { turnItems: settledItems } : {}),
                 };
@@ -593,7 +601,9 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               changed = true;
               const nextQueuedMessages = heldUnheldQueue
                 ? session.queuedMessages?.map((item) =>
-                    item.held === true ? item : { ...item, held: true },
+                    item.held === true
+                      ? item
+                      : { ...item, held: true, heldReason: "server_restart" as const },
                   )
                 : session.queuedMessages;
               return {
@@ -668,6 +678,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         readonly rawText: string;
         readonly text: string;
         readonly sender: string;
+        readonly role?: "user" | "system";
         readonly attachments: ReadonlyArray<ChatAttachment>;
         readonly mentions: ReadonlyArray<BotMentionReference>;
         readonly userMessageId?: string;
@@ -686,6 +697,95 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         readonly pendingSteerRestarts: QueuedTurnPayload[];
       }
       const activeSessionRuns = new Map<string, ActiveSessionRunHandle>();
+      type ActiveBotRun =
+        | {
+            readonly kind: "direct";
+            readonly sessionId: BotSessionId;
+            readonly handle: ActiveSessionRunHandle;
+          }
+        | { readonly kind: "dispatch"; readonly dispatchId: string };
+      const activeBotRun = new Map<BotId, ActiveBotRun>();
+
+      const PersistedBotQueueEntry = Schema.Union([
+        Schema.Struct({
+          id: Schema.String,
+          kind: Schema.Literal("direct"),
+          botId: BotId,
+          sessionId: BotSessionId,
+          queuedMessageId: Schema.String,
+          held: Schema.optional(Schema.Boolean),
+          heldReason: Schema.optional(BotQueueHeldReason),
+          createdAt: Schema.String,
+        }),
+        Schema.Struct({
+          id: Schema.String,
+          kind: Schema.Literal("dispatch"),
+          botId: BotId,
+          dispatchId: Schema.String,
+          held: Schema.optional(Schema.Boolean),
+          heldReason: Schema.optional(BotQueueHeldReason),
+          createdAt: Schema.String,
+        }),
+      ]);
+      type PersistedBotQueueEntry = typeof PersistedBotQueueEntry.Type;
+      const readPersistedBotQueue = Schema.decodeUnknownEffect(
+        Schema.fromJsonString(Schema.Array(PersistedBotQueueEntry)),
+      );
+      const writePersistedBotQueue = Schema.encodeEffect(
+        Schema.fromJsonString(Schema.Array(PersistedBotQueueEntry)),
+      );
+      const queueFilePath = path.join(botsRootDir, "queue.json");
+      const rawQueue = yield* fs.readFileString(queueFilePath).pipe(
+        Effect.flatMap(readPersistedBotQueue),
+        Effect.orElseSucceed(() => [] as ReadonlyArray<PersistedBotQueueEntry>),
+      );
+      const botQueue: PersistedBotQueueEntry[] = [...rawQueue];
+      const queueLock = Semaphore.makeUnsafe(1);
+      const botPumpLocks = new Map<BotId, Semaphore.Semaphore>();
+      const getBotPumpLock = (botId: BotId) => {
+        let lock = botPumpLocks.get(botId);
+        if (!lock) {
+          lock = Semaphore.makeUnsafe(1);
+          botPumpLocks.set(botId, lock);
+        }
+        return lock;
+      };
+      const queuedTurnWaiters = new Map<string, Deferred.Deferred<BotRecord, BotError>>();
+      const persistQueueUnlocked = Effect.fn("BotService.persistQueue")(function* () {
+        const json = yield* writePersistedBotQueue(botQueue);
+        yield* fs.writeFileString(`${queueFilePath}.tmp`, json);
+        yield* fs.rename(`${queueFilePath}.tmp`, queueFilePath);
+      });
+
+      const reportDevBotActivity = () => {
+        if (process.env.MXCODE_DEV_WATCH_IPC !== "1" || typeof process.send !== "function") {
+          return;
+        }
+        try {
+          const runnableQueueCount = botQueue.filter((entry) => entry.held !== true).length;
+          process.send({
+            type: "mxcode:dev-bot-activity",
+            activeCount: activeBotRun.size + runnableQueueCount,
+          });
+        } catch {
+          // Ignore closed IPC pipes during shutdown.
+        }
+      };
+
+      const computeDispatchQueueAheadCount = (botId: BotId, dispatchId: string): number => {
+        const activeCount = activeBotRun.has(botId) ? 1 : 0;
+        let aheadInQueue = 0;
+        for (const entry of botQueue) {
+          if (entry.botId !== botId) continue;
+          if (entry.kind === "dispatch" && entry.dispatchId === dispatchId) {
+            return activeCount + aheadInQueue;
+          }
+          if (entry.held !== true) {
+            aheadInQueue += 1;
+          }
+        }
+        return activeCount + aheadInQueue;
+      };
       let registeredExecutor: BotTurnExecutor | null = null;
       let reflectionRunner: BotReflectionRunner | undefined;
       const lastProjection = new Map<BotId, StoredBotRecord>();
@@ -830,7 +930,14 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
 
       const list: BotServiceShape["list"] = SubscriptionRef.get(stateRef).pipe(
         Effect.map((bots) => {
-          const dispatches = collaboration.list();
+          const dispatches = collaboration.list().map((card) =>
+            card.status === "queued" && card.held !== true
+              ? {
+                  ...card,
+                  queueAheadCount: computeDispatchQueueAheadCount(card.botId, card.id),
+                }
+              : card,
+          );
           return {
             bots: bots.map(
               ({
@@ -1013,30 +1120,127 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         return { updatedCount: saved.size };
       }, stateLock.withPermit);
 
-      const setPaused: BotServiceShape["setPaused"] = Effect.fn("BotService.setPaused")(function* (
-        input,
-      ) {
-        const current = yield* SubscriptionRef.get(stateRef);
-        const target = current.find((b) => b.id === input.id);
-        if (!target) {
-          return yield* new BotError({ message: `Bot not found: ${input.id}` });
-        }
-        const updated: StoredBotRecord = {
-          ...target,
-          paused: input.paused,
-          updatedAt: yield* nowIso(),
-        };
-        yield* persistBot(updated).pipe(
-          Effect.mapError((cause) => new BotError({ message: String(cause) })),
-        );
-        yield* updateAndBroadcast((prev) =>
-          prev.map((item) => (item.id === updated.id ? updated : item)),
-        );
-        return { bot: updated };
-      }, stateLock.withPermit);
+      const setPaused: BotServiceShape["setPaused"] = Effect.fn("BotService.setPaused")(
+        function* (input) {
+          const handlesToStop: ActiveSessionRunHandle[] = [];
+          const updated = yield* stateLock.withPermit(
+            Effect.gen(function* () {
+              const current = yield* SubscriptionRef.get(stateRef);
+              const target = current.find((b) => b.id === input.id);
+              if (!target) {
+                return yield* new BotError({ message: `Bot not found: ${input.id}` });
+              }
+              const now = yield* nowIso();
+              const nextSessions = getBotSessions(target).map((session) => {
+                const queued = session.queuedMessages ?? [];
+                if (queued.length === 0) return session;
+                if (input.paused) {
+                  const changed = queued.some((item) => item.held !== true);
+                  if (!changed) return session;
+                  return {
+                    ...session,
+                    queuedMessages: queued.map((item) =>
+                      item.held === true
+                        ? item
+                        : { ...item, held: true, heldReason: "bot_paused" as const },
+                    ),
+                  };
+                }
+                const hasBotPaused = queued.some(
+                  (item) => item.held === true && item.heldReason === "bot_paused",
+                );
+                if (!hasBotPaused) return session;
+                return {
+                  ...session,
+                  queuedMessages: queued.map((item) => {
+                    if (item.held !== true || item.heldReason !== "bot_paused") return item;
+                    const { held: _held, heldReason: _heldReason, ...rest } = item;
+                    return rest;
+                  }),
+                };
+              });
+              const nextBot = withSyncedSessions(
+                { ...target, paused: input.paused },
+                nextSessions,
+                now,
+              );
+              yield* persistBot(nextBot).pipe(
+                Effect.mapError((cause) => new BotError({ message: String(cause) })),
+              );
+              if (input.paused && input.abortRunning) {
+                for (const [key, handle] of activeSessionRuns.entries()) {
+                  if (key.startsWith(`${input.id}:`)) {
+                    handle.interruptRequested = true;
+                    handle.userStopRequested = true;
+                    yield* failPendingSteerRestarts(handle, "Bot was paused.");
+                    handlesToStop.push(handle);
+                  }
+                }
+              }
+              yield* updateAndBroadcast((prev) =>
+                prev.map((item) => (item.id === nextBot.id ? nextBot : item)),
+              );
+              return nextBot;
+            }),
+          );
+
+          if (input.paused) {
+            yield* queueLock.withPermit(
+              Effect.gen(function* () {
+                let changed = false;
+                for (let i = 0; i < botQueue.length; i++) {
+                  const entry = botQueue[i]!;
+                  if (entry.botId === input.id && entry.held !== true) {
+                    botQueue[i] = { ...entry, held: true, heldReason: "bot_paused" };
+                    changed = true;
+                  }
+                }
+                if (changed) {
+                  yield* persistQueueUnlocked().pipe(Effect.ignore);
+                }
+              }),
+            );
+            yield* collaboration.holdQueuedForBot(input.id);
+            reportDevBotActivity();
+            if (input.abortRunning) {
+              for (const handle of handlesToStop) {
+                yield* stopActiveRunHandle(handle);
+                yield* Deferred.await(handle.done).pipe(Effect.ignore);
+              }
+              yield* collaboration.cancelRunningForBot(input.id);
+            }
+          } else {
+            yield* queueLock.withPermit(
+              Effect.gen(function* () {
+                let changed = false;
+                for (let i = 0; i < botQueue.length; i++) {
+                  const entry = botQueue[i]!;
+                  if (
+                    entry.botId === input.id &&
+                    entry.held === true &&
+                    entry.heldReason === "bot_paused"
+                  ) {
+                    const { held: _held, heldReason: _heldReason, ...rest } = entry;
+                    botQueue[i] = rest;
+                    changed = true;
+                  }
+                }
+                if (changed) {
+                  yield* persistQueueUnlocked().pipe(Effect.ignore);
+                }
+              }),
+            );
+            yield* collaboration.releaseBotPausedQueuedForBot(input.id);
+            reportDevBotActivity();
+            yield* schedulePump(input.id);
+          }
+          return { bot: updated };
+        },
+      );
 
       const remove: BotServiceShape["remove"] = Effect.fn("BotService.remove")(function* (input) {
         const handlesToStop: ActiveSessionRunHandle[] = [];
+        const waiterIdsToFail: string[] = [];
         const deleted = yield* stateLock.withPermit(
           Effect.gen(function* () {
             const current = yield* SubscriptionRef.get(stateRef);
@@ -1053,6 +1257,12 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 activeSessionRuns.delete(key);
               }
             }
+            for (const session of getBotSessions(target)) {
+              for (const q of session.queuedMessages ?? []) {
+                waiterIdsToFail.push(q.id);
+              }
+            }
+            reportDevBotActivity();
             for (const [liveKey, entry] of liveReplies.entries()) {
               if (entry.botId === input.id) liveReplies.delete(liveKey);
             }
@@ -1066,6 +1276,30 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
             return true;
           }),
         );
+        for (const waiterId of waiterIdsToFail) {
+          const waiter = queuedTurnWaiters.get(waiterId);
+          if (waiter) {
+            queuedTurnWaiters.delete(waiterId);
+            yield* Deferred.fail(
+              waiter,
+              new BotError({ message: `Bot deleted: ${input.id}` }),
+            ).pipe(Effect.ignore);
+          }
+        }
+        if (deleted) {
+          yield* queueLock.withPermit(
+            Effect.gen(function* () {
+              const beforeLen = botQueue.length;
+              for (let i = botQueue.length - 1; i >= 0; i--) {
+                if (botQueue[i]!.botId === input.id) botQueue.splice(i, 1);
+              }
+              if (botQueue.length !== beforeLen) {
+                yield* persistQueueUnlocked().pipe(Effect.ignore);
+              }
+            }),
+          );
+          yield* collaboration.cancelRunningForBot(input.id);
+        }
         for (const handle of handlesToStop) {
           yield* stopActiveRunHandle(handle);
           yield* Deferred.await(handle.done).pipe(Effect.ignore);
@@ -1418,6 +1652,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
       const deleteSession: BotServiceShape["deleteSession"] = Effect.fn("BotService.deleteSession")(
         function* (input) {
           let handleToStop: ActiveSessionRunHandle | undefined;
+          const waiterIdsToFail: string[] = [];
           const result = yield* stateLock.withPermit(
             Effect.gen(function* () {
               const current = yield* SubscriptionRef.get(stateRef);
@@ -1432,6 +1667,9 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                   message: `Bot session not found: ${input.sessionId}`,
                 });
               }
+              for (const q of deletedSession.queuedMessages ?? []) {
+                waiterIdsToFail.push(q.id);
+              }
               const key = `${input.botId}:${input.sessionId}`;
               handleToStop = activeSessionRuns.get(key);
               if (handleToStop) {
@@ -1442,6 +1680,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                   `Bot session deleted: ${input.sessionId}`,
                 );
                 activeSessionRuns.delete(key);
+                reportDevBotActivity();
               }
               for (const [liveKey, entry] of liveReplies.entries()) {
                 if (entry.botId === input.botId && entry.sessionId === input.sessionId) {
@@ -1471,6 +1710,34 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 prev.map((item) => (item.id === updated.id ? updated : item)),
               );
               return { bot: updated };
+            }),
+          );
+          for (const waiterId of waiterIdsToFail) {
+            const waiter = queuedTurnWaiters.get(waiterId);
+            if (waiter) {
+              queuedTurnWaiters.delete(waiterId);
+              yield* Deferred.fail(
+                waiter,
+                new BotError({ message: `Bot session deleted: ${input.sessionId}` }),
+              ).pipe(Effect.ignore);
+            }
+          }
+          yield* queueLock.withPermit(
+            Effect.gen(function* () {
+              const beforeLen = botQueue.length;
+              for (let i = botQueue.length - 1; i >= 0; i--) {
+                const entry = botQueue[i]!;
+                if (
+                  entry.kind === "direct" &&
+                  entry.botId === input.botId &&
+                  entry.sessionId === input.sessionId
+                ) {
+                  botQueue.splice(i, 1);
+                }
+              }
+              if (botQueue.length !== beforeLen) {
+                yield* persistQueueUnlocked().pipe(Effect.ignore);
+              }
             }),
           );
           if (handleToStop) {
@@ -1651,6 +1918,169 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         return [...ids];
       });
 
+      let enqueueDispatchCallbackWakeup: (card: BotDispatchRequest) => Effect.Effect<void> = () =>
+        Effect.void;
+      let pumpBotQueue: (botId: BotId) => Effect.Effect<void> = () => Effect.void;
+      const schedulePump = (botId: BotId) =>
+        pumpBotQueue(botId).pipe(Effect.ignore, Effect.forkIn(scope), Effect.asVoid);
+
+      const tryClaimDispatchSlot = (botId: BotId, dispatchId: string) =>
+        queueLock.withPermit(
+          Effect.sync(() => {
+            const hasRunnableAhead = botQueue.some(
+              (entry) => entry.botId === botId && entry.held !== true,
+            );
+            if (!activeBotRun.has(botId) && !hasRunnableAhead) {
+              activeBotRun.set(botId, { kind: "dispatch", dispatchId });
+              reportDevBotActivity();
+              return true;
+            }
+            return false;
+          }),
+        );
+
+      const enqueueDispatchSlot = (botId: BotId, dispatchId: string) =>
+        queueLock.withPermit(
+          Effect.gen(function* () {
+            const idx = botQueue.findIndex(
+              (entry) => entry.kind === "dispatch" && entry.dispatchId === dispatchId,
+            );
+            if (idx >= 0) {
+              const existing = botQueue[idx]!;
+              if (existing.held) {
+                const { held: _held, heldReason: _heldReason, ...rest } = existing;
+                botQueue[idx] = rest;
+                yield* persistQueueUnlocked().pipe(Effect.ignore);
+                reportDevBotActivity();
+              }
+              return;
+            }
+            const createdAt = yield* nowIso();
+            botQueue.push({
+              id: `q_${yield* random.uuidV4()}`,
+              kind: "dispatch",
+              botId,
+              dispatchId,
+              createdAt,
+            });
+            yield* persistQueueUnlocked().pipe(Effect.ignore);
+            reportDevBotActivity();
+          }),
+        );
+
+      const removeQueuedDispatch = (_botId: BotId, dispatchId: string) =>
+        queueLock.withPermit(
+          Effect.gen(function* () {
+            const beforeLen = botQueue.length;
+            for (let i = botQueue.length - 1; i >= 0; i--) {
+              const entry = botQueue[i]!;
+              if (entry.kind === "dispatch" && entry.dispatchId === dispatchId) {
+                botQueue.splice(i, 1);
+              }
+            }
+            if (botQueue.length !== beforeLen) {
+              yield* persistQueueUnlocked().pipe(Effect.ignore);
+              reportDevBotActivity();
+            }
+          }),
+        );
+
+      const releaseDispatchBotSlot = (botId: BotId, dispatchId: string) =>
+        queueLock
+          .withPermit(
+            Effect.sync(() => {
+              const current = activeBotRun.get(botId);
+              if (current?.kind === "dispatch" && current.dispatchId === dispatchId) {
+                activeBotRun.delete(botId);
+                reportDevBotActivity();
+                return true;
+              }
+              return false;
+            }),
+          )
+          .pipe(Effect.flatMap((released) => (released ? schedulePump(botId) : Effect.void)));
+
+      const tryClaimDirectSlot = (
+        botId: BotId,
+        sessionId: BotSessionId,
+        handle: ActiveSessionRunHandle,
+      ) =>
+        queueLock.withPermit(
+          Effect.sync(() => {
+            const hasRunnableAhead = botQueue.some(
+              (entry) => entry.botId === botId && entry.held !== true,
+            );
+            if (!activeBotRun.has(botId) && !hasRunnableAhead) {
+              activeBotRun.set(botId, { kind: "direct", sessionId, handle });
+              reportDevBotActivity();
+              return true;
+            }
+            return false;
+          }),
+        );
+
+      const enqueueDirectSlot = (
+        botId: BotId,
+        sessionId: BotSessionId,
+        queuedMessageId: string,
+        createdAt: IsoDateTime,
+      ) =>
+        queueLock.withPermit(
+          Effect.gen(function* () {
+            const exists = botQueue.some(
+              (entry) => entry.kind === "direct" && entry.queuedMessageId === queuedMessageId,
+            );
+            if (!exists) {
+              botQueue.push({
+                id: `q_${yield* random.uuidV4()}`,
+                kind: "direct",
+                botId,
+                sessionId,
+                queuedMessageId,
+                createdAt,
+              });
+              yield* persistQueueUnlocked().pipe(Effect.ignore);
+              reportDevBotActivity();
+            }
+          }),
+        );
+
+      const removeDirectSlot = (queuedMessageId: string) =>
+        queueLock.withPermit(
+          Effect.gen(function* () {
+            const beforeLen = botQueue.length;
+            for (let i = botQueue.length - 1; i >= 0; i--) {
+              const entry = botQueue[i]!;
+              if (entry.kind === "direct" && entry.queuedMessageId === queuedMessageId) {
+                botQueue.splice(i, 1);
+              }
+            }
+            if (botQueue.length !== beforeLen) {
+              yield* persistQueueUnlocked().pipe(Effect.ignore);
+              reportDevBotActivity();
+            }
+          }),
+        );
+
+      const removeDirectSlotsByIds = (queuedMessageIds: ReadonlySet<string>) =>
+        queuedMessageIds.size === 0
+          ? Effect.void
+          : queueLock.withPermit(
+              Effect.gen(function* () {
+                const beforeLen = botQueue.length;
+                for (let i = botQueue.length - 1; i >= 0; i--) {
+                  const entry = botQueue[i]!;
+                  if (entry.kind === "direct" && queuedMessageIds.has(entry.queuedMessageId)) {
+                    botQueue.splice(i, 1);
+                  }
+                }
+                if (botQueue.length !== beforeLen) {
+                  yield* persistQueueUnlocked().pipe(Effect.ignore);
+                  reportDevBotActivity();
+                }
+              }),
+            );
+
       const collaboration = yield* makeBotDispatch({
         fs,
         file: path.join(botsRootDir, "dispatches.json"),
@@ -1662,6 +2092,16 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         notify: publishNow,
         notifyLive: publishLiveThrottled,
         onCompleted: (card) => reflectionRunner?.notify({ botId: card.botId }) ?? Effect.void,
+        onSettled: (card) =>
+          card.origin === "tool" && card.source.kind === "bot"
+            ? enqueueDispatchCallbackWakeup(card)
+            : Effect.void,
+        onActiveCountChanged: () => Effect.sync(reportDevBotActivity),
+        tryClaimBotSlot: tryClaimDispatchSlot,
+        enqueueDispatchSlot,
+        removeQueuedDispatch,
+        releaseBotSlot: releaseDispatchBotSlot,
+        triggerPump: schedulePump,
         run: Effect.fn("BotService.runDispatchedTurn")(function* (input) {
           if (!registeredExecutor || !input.dispatch) {
             return yield* new BotError({ message: "The Bot runner is unavailable." });
@@ -1679,7 +2119,27 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
             ...input,
             onDispatchProgress,
             ...(input.onDispatchActivity ? { onDispatchActivity: input.onDispatchActivity } : {}),
+            ...(input.onControllerReady ? { onControllerReady: input.onControllerReady } : {}),
           });
+          if (returned && typeof returned === "object") {
+            if (returned.status === "failed") {
+              return yield* new BotError({
+                message:
+                  returned.errorMessage ?? (returned.text.trim() || "执行失败，请检查后重试。"),
+                ...(returned.failureReason ? { failureReason: returned.failureReason } : {}),
+              });
+            }
+            if (returned.status === "interrupted") {
+              return yield* new BotError({
+                message: returned.text.trim() || "执行已中断。",
+              });
+            }
+            const reply = returned.text.trim() ? returned.text : streamedReply;
+            if (!reply.trim()) {
+              return yield* new BotError({ message: "The Bot returned no reply." });
+            }
+            return reply;
+          }
           const reply = typeof returned === "string" && returned.trim() ? returned : streamedReply;
           if (!reply.trim()) {
             return yield* new BotError({ message: "The Bot returned no reply." });
@@ -1687,6 +2147,71 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           return reply;
         }),
       });
+
+      // Reconcile persisted per-bot queue with recovered bots and dispatch cards on startup.
+      {
+        const loadedBots = yield* SubscriptionRef.get(stateRef);
+        const botById = new Map(loadedBots.map((b) => [b.id, b]));
+        const dispatchCardsById = new Map(collaboration.list().map((c) => [c.id, c]));
+        let queueChanged = false;
+        const reconciled: PersistedBotQueueEntry[] = [];
+        const seenDispatchIds = new Set<string>();
+        for (const entry of botQueue) {
+          const bot = botById.get(entry.botId);
+          if (!bot) {
+            queueChanged = true;
+            continue;
+          }
+          if (entry.kind === "dispatch") {
+            const card = dispatchCardsById.get(entry.dispatchId);
+            if (!card || card.status !== "queued") {
+              queueChanged = true;
+              continue;
+            }
+            seenDispatchIds.add(entry.dispatchId);
+            if (card.held === true && entry.held !== true) {
+              queueChanged = true;
+              reconciled.push({
+                ...entry,
+                held: true,
+                heldReason: card.heldReason ?? "server_restart",
+              });
+            } else {
+              reconciled.push(entry);
+            }
+          } else {
+            const session = getBotSessions(bot).find((s) => s.id === entry.sessionId);
+            const queuedMsg = session?.queuedMessages?.find((q) => q.id === entry.queuedMessageId);
+            if (!session || session.archivedAt || !queuedMsg) {
+              queueChanged = true;
+              continue;
+            }
+            if (queuedMsg.held === true) {
+              queueChanged = true;
+              continue;
+            }
+            reconciled.push(entry);
+          }
+        }
+        for (const card of dispatchCardsById.values()) {
+          if (card.status === "queued" && !seenDispatchIds.has(card.id)) {
+            queueChanged = true;
+            reconciled.push({
+              id: `q_${yield* random.uuidV4()}`,
+              kind: "dispatch",
+              botId: card.botId,
+              dispatchId: card.id,
+              ...(card.held ? { held: true } : {}),
+              ...(card.heldReason ? { heldReason: card.heldReason } : {}),
+              createdAt: card.createdAt,
+            });
+          }
+        }
+        if (queueChanged) {
+          botQueue.splice(0, botQueue.length, ...reconciled);
+          yield* persistQueueUnlocked().pipe(Effect.ignore);
+        }
+      }
 
       const buildDirectContextPack = (
         bot: BotRecord,
@@ -1731,6 +2256,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         readonly now: IsoDateTime;
         readonly userMessage?: {
           readonly id: string;
+          readonly role?: "user" | "system";
           readonly sender: string;
           readonly text: string;
           readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -1741,8 +2267,10 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         let nextMessages = session.messages;
         let nextTitle = session.title;
         if (userMessage) {
+          const messageRole = userMessage.role ?? "user";
           const hadUserMessage = session.messages.some((m) => m.role === "user");
           const shouldAutoTitle =
+            messageRole !== "system" &&
             !hadUserMessage &&
             (session.title === DEFAULT_BOT_SESSION_TITLE ||
               session.title === LEGACY_BOT_SESSION_TITLE);
@@ -1753,7 +2281,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
             ...session.messages,
             {
               id: userMessage.id,
-              role: "user",
+              role: messageRole,
               sender: userMessage.sender,
               text: userMessage.text,
               ...(userMessage.attachments.length > 0
@@ -1975,17 +2503,28 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
 
             let finalStatus: BotChatMessageStatus;
             let returnedText = "";
+            let failureReason: BotExecutionFailureReason | undefined;
+            let errorMessage: string | undefined;
             if (execExit._tag === "Failure") {
               if (handle.interruptRequested || Cause.hasInterruptsOnly(execExit.cause)) {
                 finalStatus = "interrupted";
               } else {
                 finalStatus = "failed";
+                const squashed = Cause.squash(execExit.cause);
+                failureReason = isBotError(squashed)
+                  ? (squashed.failureReason ?? "provider_error")
+                  : "provider_error";
+                errorMessage = isBotError(squashed) ? squashed.message : String(squashed);
               }
             } else {
               const returned = execExit.value;
               if (typeof returned === "object" && returned !== null && "status" in returned) {
                 finalStatus = handle.interruptRequested ? "interrupted" : returned.status;
                 returnedText = returned.text;
+                if (finalStatus === "failed") {
+                  failureReason = returned.failureReason ?? "provider_error";
+                  errorMessage = returned.errorMessage;
+                }
               } else {
                 returnedText = typeof returned === "string" ? returned : "";
                 finalStatus = handle.interruptRequested
@@ -1993,6 +2532,9 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                   : returnedText.startsWith("⚠️ ")
                     ? "failed"
                     : "completed";
+                if (finalStatus === "failed") {
+                  failureReason = "provider_error";
+                }
               }
             }
 
@@ -2011,13 +2553,14 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                   : undefined;
                 if (!latestBot || !latestSession) {
                   activeSessionRuns.delete(key);
+                  reportDevBotActivity();
                   return;
                 }
 
                 const recordedByExecutor = latestSession.messages.find(
                   (m) => m.id === replyMessageId,
                 );
-                const resolvedText =
+                let resolvedText =
                   finalStatus === "interrupted"
                     ? returnedText || liveSnapshot?.text || recordedByExecutor?.text || ""
                     : returnedText.trim().length > 0
@@ -2028,6 +2571,12 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
 
                 if (finalStatus !== "interrupted" && resolvedText.startsWith("⚠️ ")) {
                   finalStatus = "failed";
+                  failureReason ??= "provider_error";
+                }
+                if (finalStatus === "failed" && resolvedText.trim().length === 0) {
+                  resolvedText = errorMessage
+                    ? `⚠️ ${errorMessage}`
+                    : "⚠️ 执行失败，请检查后重试。";
                 }
 
                 const settledItems = settleDispatchTurnItems(
@@ -2043,6 +2592,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 let nextMessages = latestSession.messages;
                 if (
                   finalStatus === "interrupted" ||
+                  finalStatus === "failed" ||
                   resolvedText.trim().length > 0 ||
                   (settledItems && settledItems.length > 0)
                 ) {
@@ -2054,6 +2604,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                     sender: latestBot.name,
                     text: resolvedText,
                     status: finalStatus,
+                    ...(finalStatus === "failed" && failureReason ? { failureReason } : {}),
                     ...((liveSnapshot?.providerDriver ?? existingMsg?.providerDriver)
                       ? {
                           providerDriver:
@@ -2117,6 +2668,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                   finalStatus === "failed"
                 ) {
                   const rescuedDeferreds: Array<Deferred.Deferred<BotRecord, BotError>> = [];
+                  const idsToUnhookFromQueue = new Set<string>();
                   if (handle.pendingSteerRestarts.length > 0) {
                     const rescued: BotQueuedMessage[] = [];
                     for (const item of handle.pendingSteerRestarts.splice(0)) {
@@ -2128,16 +2680,27 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                         sender: item.sender,
                         ...(item.mentions.length > 0 ? { mentions: item.mentions } : {}),
                         held: true,
+                        heldReason: "user_stop",
                         createdAt: completedAt,
                       });
                     }
+                    for (const q of nextQueuedMessages ?? []) {
+                      if (q.held !== true) idsToUnhookFromQueue.add(q.id);
+                    }
                     nextQueuedMessages = [
                       ...rescued,
-                      ...(nextQueuedMessages ?? []).map((q) => ({ ...q, held: true as const })),
+                      ...(nextQueuedMessages ?? []).map((q) =>
+                        q.held === true
+                          ? q
+                          : { ...q, held: true as const, heldReason: "user_stop" as const },
+                      ),
                     ];
                   } else if (nextQueuedMessages?.length) {
+                    for (const q of nextQueuedMessages) {
+                      if (q.held !== true) idsToUnhookFromQueue.add(q.id);
+                    }
                     nextQueuedMessages = nextQueuedMessages.map((q) =>
-                      q.held === true ? q : { ...q, held: true },
+                      q.held === true ? q : { ...q, held: true, heldReason: "user_stop" as const },
                     );
                   }
                   const { queuedMessages: _q, ...restSession } = workingSession;
@@ -2161,96 +2724,23 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                   for (const deferred of rescuedDeferreds) {
                     yield* Deferred.succeed(deferred, updated).pipe(Effect.ignore);
                   }
+                  for (const qId of idsToUnhookFromQueue) {
+                    const waiter = queuedTurnWaiters.get(qId);
+                    if (waiter) {
+                      queuedTurnWaiters.delete(qId);
+                      yield* Deferred.succeed(waiter, updated).pipe(Effect.ignore);
+                    }
+                  }
+                  if (idsToUnhookFromQueue.size > 0) {
+                    yield* removeDirectSlotsByIds(idsToUnhookFromQueue).pipe(Effect.ignore);
+                  }
                   settledBotForTurn = updated;
                   activeSessionRuns.delete(key);
+                  reportDevBotActivity();
                   return;
                 }
 
-                // Completed normally: look for the next non-held queued message.
-                let nextCandidateIdx = (nextQueuedMessages ?? []).findIndex(
-                  (item) => item.held !== true,
-                );
-                if (
-                  nextCandidateIdx >= 0 &&
-                  (workingBot.paused || workingSession.archivedAt !== undefined)
-                ) {
-                  nextQueuedMessages = (nextQueuedMessages ?? []).map((item) =>
-                    item.held === true ? item : { ...item, held: true },
-                  );
-                  nextCandidateIdx = -1;
-                }
-
-                while (nextCandidateIdx >= 0 && nextQueuedMessages) {
-                  const candidate = nextQueuedMessages[nextCandidateIdx]!;
-                  const remainingQueue = nextQueuedMessages.filter(
-                    (_, idx) => idx !== nextCandidateIdx,
-                  );
-                  const candidateUserMsgId = `msg_${yield* random.uuidV4()}`;
-                  const candidateNow = yield* nowIso();
-                  const candidateAttachments = candidate.attachments ?? [];
-                  const candidateEffectiveText = makeEffectiveRequestText(
-                    candidate.text.trim(),
-                    candidateAttachments,
-                  );
-                  const res = yield* appendUserAndSessionUpdatesUnlocked({
-                    bot: workingBot,
-                    session: workingSession,
-                    now: candidateNow,
-                    userMessage: {
-                      id: candidateUserMsgId,
-                      sender: candidate.sender,
-                      text: candidate.text.trim(),
-                      attachments: candidateAttachments,
-                    },
-                    queuedMessages: remainingQueue,
-                  });
-                  workingBot = res.bot;
-                  workingSession = res.session;
-                  nextQueuedMessages = workingSession.queuedMessages;
-
-                  if (candidate.mentions && candidate.mentions.length > 0) {
-                    yield* dispatchMentionsInSession({
-                      bot: workingBot,
-                      session: workingSession,
-                      userMsgId: candidateUserMsgId,
-                      rawText: candidate.text.trim(),
-                      effectiveRequestText: candidateEffectiveText,
-                      sender: candidate.sender,
-                      attachments: candidateAttachments,
-                      mentions: candidate.mentions,
-                    }).pipe(
-                      Effect.catch((err) =>
-                        Effect.logWarning("Failed to dispatch queued Bot mention", {
-                          botId: workingBot.id,
-                          sessionId: workingSession.id,
-                          err,
-                        }),
-                      ),
-                      Effect.forkIn(scope),
-                    );
-                    nextCandidateIdx = (nextQueuedMessages ?? []).findIndex(
-                      (item) => item.held !== true,
-                    );
-                    continue;
-                  }
-
-                  handle.controller = undefined;
-                  handle.interruptRequested = false;
-                  handle.replyMessageId = `msg_${yield* random.uuidV4()}`;
-                  handle.startedAt = candidateNow;
-                  nextLoopTurn = {
-                    rawText: candidate.text.trim(),
-                    text: candidateEffectiveText,
-                    sender: candidate.sender,
-                    attachments: candidateAttachments,
-                    mentions: [],
-                    userMessageId: candidateUserMsgId,
-                  };
-                  settledBotForTurn = workingBot;
-                  return;
-                }
-
-                // Queue is empty (or only held items remain).
+                // Completed normally: settle this session and let pumpBotQueue pick the next per-bot item in FIFO order.
                 const { queuedMessages: _q, ...restSession } = workingSession;
                 workingSession = {
                   ...restSession,
@@ -2271,6 +2761,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 );
                 settledBotForTurn = updated;
                 activeSessionRuns.delete(key);
+                reportDevBotActivity();
               }),
             );
 
@@ -2308,12 +2799,485 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               if (activeSessionRuns.get(key) === handle) {
                 activeSessionRuns.delete(key);
               }
+              yield* queueLock.withPermit(
+                Effect.sync(() => {
+                  const active = activeBotRun.get(handle.botId);
+                  if (active?.kind === "direct" && active.handle === handle) {
+                    activeBotRun.delete(handle.botId);
+                  }
+                }),
+              );
+              reportDevBotActivity();
+              yield* schedulePump(handle.botId);
               yield* Deferred.succeed(handle.done, undefined).pipe(Effect.ignore);
             }),
           ),
         );
         return Effect.forkIn(loop, scope, { startImmediately: false });
       };
+
+      pumpBotQueue = (botId: BotId) =>
+        getBotPumpLock(botId).withPermit(
+          Effect.gen(function* () {
+            while (true) {
+              const snapshot = yield* queueLock.withPermit(
+                Effect.sync(() => {
+                  if (activeBotRun.has(botId)) return null;
+                  return botQueue.filter((e) => e.botId === botId && e.held !== true);
+                }),
+              );
+              if (!snapshot || snapshot.length === 0) return;
+
+              const currentBots = yield* SubscriptionRef.get(stateRef);
+              const bot = currentBots.find((b) => b.id === botId);
+              if (!bot) {
+                yield* queueLock.withPermit(
+                  Effect.gen(function* () {
+                    for (let i = botQueue.length - 1; i >= 0; i--) {
+                      if (botQueue[i]!.botId === botId) botQueue.splice(i, 1);
+                    }
+                    yield* persistQueueUnlocked().pipe(Effect.ignore);
+                  }),
+                );
+                return;
+              }
+              if (bot.paused) return;
+
+              const candidate = snapshot[0]!;
+              if (candidate.kind === "dispatch") {
+                const state = collaboration.getQueuedCardState(candidate.dispatchId);
+                if (state === "settled_or_missing") {
+                  yield* removeQueuedDispatch(botId, candidate.dispatchId);
+                  continue;
+                }
+                if (state === "held") {
+                  yield* queueLock.withPermit(
+                    Effect.gen(function* () {
+                      const idx = botQueue.findIndex((e) => e.id === candidate.id);
+                      if (idx >= 0) {
+                        botQueue[idx] = {
+                          ...botQueue[idx]!,
+                          held: true,
+                          heldReason: "server_restart",
+                        };
+                        yield* persistQueueUnlocked().pipe(Effect.ignore);
+                      }
+                    }),
+                  );
+                  continue;
+                }
+                const claimed = yield* queueLock.withPermit(
+                  Effect.gen(function* () {
+                    if (activeBotRun.has(botId)) return false;
+                    const idx = botQueue.findIndex((e) => e.id === candidate.id);
+                    if (idx < 0) return false;
+                    botQueue.splice(idx, 1);
+                    activeBotRun.set(botId, {
+                      kind: "dispatch",
+                      dispatchId: candidate.dispatchId,
+                    });
+                    yield* persistQueueUnlocked().pipe(Effect.ignore);
+                    reportDevBotActivity();
+                    return true;
+                  }),
+                );
+                if (!claimed) return;
+                const started = yield* collaboration.startQueuedDispatch(candidate.dispatchId);
+                if (!started) {
+                  yield* queueLock.withPermit(
+                    Effect.sync(() => {
+                      const cur = activeBotRun.get(botId);
+                      if (cur?.kind === "dispatch" && cur.dispatchId === candidate.dispatchId) {
+                        activeBotRun.delete(botId);
+                      }
+                    }),
+                  );
+                  reportDevBotActivity();
+                  continue;
+                }
+                yield* publishNow;
+                return;
+              }
+
+              // Direct queued message candidate.
+              const prepared = yield* stateLock.withPermit(
+                Effect.gen(function* () {
+                  const latestBots = yield* SubscriptionRef.get(stateRef);
+                  const latestBot = latestBots.find((b) => b.id === botId);
+                  const session = latestBot
+                    ? getBotSessions(latestBot).find((s) => s.id === candidate.sessionId)
+                    : undefined;
+                  const queuedItem = session?.queuedMessages?.find(
+                    (q) => q.id === candidate.queuedMessageId,
+                  );
+                  if (
+                    !latestBot ||
+                    latestBot.paused ||
+                    !session ||
+                    session.archivedAt ||
+                    !queuedItem ||
+                    queuedItem.held === true
+                  ) {
+                    return { kind: "skip" } as const;
+                  }
+                  const remainingQueue = (session.queuedMessages ?? []).filter(
+                    (q) => q.id !== queuedItem.id,
+                  );
+                  const candidateAttachments = queuedItem.attachments ?? [];
+                  const candidateEffectiveText = makeEffectiveRequestText(
+                    queuedItem.text.trim(),
+                    candidateAttachments,
+                  );
+                  const candidateUserMsgId = `msg_${yield* random.uuidV4()}`;
+                  const candidateNow = yield* nowIso();
+
+                  if (queuedItem.mentions && queuedItem.mentions.length > 0) {
+                    const res = yield* appendUserAndSessionUpdatesUnlocked({
+                      bot: latestBot,
+                      session,
+                      now: candidateNow,
+                      userMessage: {
+                        id: candidateUserMsgId,
+                        role: queuedItem.role ?? "user",
+                        sender: queuedItem.sender,
+                        text: queuedItem.text.trim(),
+                        attachments: candidateAttachments,
+                      },
+                      queuedMessages: remainingQueue,
+                    });
+                    return {
+                      kind: "mentions",
+                      bot: res.bot,
+                      session: res.session,
+                      userMsgId: candidateUserMsgId,
+                      rawText: queuedItem.text.trim(),
+                      effectiveRequestText: candidateEffectiveText,
+                      sender: queuedItem.sender,
+                      attachments: candidateAttachments,
+                      mentions: queuedItem.mentions,
+                      waiterId: queuedItem.id,
+                    } as const;
+                  }
+
+                  if (!registeredExecutor) {
+                    return { kind: "skip" } as const;
+                  }
+
+                  const replyMessageId = `msg_${yield* random.uuidV4()}`;
+                  const handle: ActiveSessionRunHandle = {
+                    botId: latestBot.id,
+                    sessionId: session.id,
+                    done: yield* Deferred.make<void>(),
+                    replyMessageId,
+                    startedAt: candidateNow,
+                    interruptRequested: false,
+                    userStopRequested: false,
+                    pendingSteerRestarts: [],
+                  };
+
+                  const claimed = yield* queueLock.withPermit(
+                    Effect.gen(function* () {
+                      if (activeBotRun.has(botId)) return false;
+                      const idx = botQueue.findIndex((e) => e.id === candidate.id);
+                      if (idx < 0) return false;
+                      botQueue.splice(idx, 1);
+                      activeBotRun.set(botId, {
+                        kind: "direct",
+                        sessionId: session.id,
+                        handle,
+                      });
+                      yield* persistQueueUnlocked().pipe(Effect.ignore);
+                      return true;
+                    }),
+                  );
+                  if (!claimed) {
+                    return { kind: "busy" } as const;
+                  }
+
+                  const res = yield* appendUserAndSessionUpdatesUnlocked({
+                    bot: latestBot,
+                    session,
+                    now: candidateNow,
+                    userMessage: {
+                      id: candidateUserMsgId,
+                      role: queuedItem.role ?? "user",
+                      sender: queuedItem.sender,
+                      text: queuedItem.text.trim(),
+                      attachments: candidateAttachments,
+                    },
+                    queuedMessages: remainingQueue,
+                  });
+
+                  const sessionKey = `${latestBot.id}:${session.id}`;
+                  activeSessionRuns.set(sessionKey, handle);
+                  reportDevBotActivity();
+                  seedLiveReply(res.bot, session.id, replyMessageId, candidateNow);
+                  yield* publishNow;
+                  const turnDone = queuedTurnWaiters.get(queuedItem.id);
+                  if (turnDone) queuedTurnWaiters.delete(queuedItem.id);
+                  yield* startSessionLoop(handle, {
+                    rawText: queuedItem.text.trim(),
+                    text: queuedItem.promptText ?? candidateEffectiveText,
+                    sender: queuedItem.sender,
+                    ...(queuedItem.role ? { role: queuedItem.role } : {}),
+                    attachments: candidateAttachments,
+                    mentions: [],
+                    userMessageId: candidateUserMsgId,
+                    ...(turnDone ? { turnDone } : {}),
+                  });
+                  return { kind: "started" } as const;
+                }),
+              );
+
+              if (prepared.kind === "busy") return;
+              if (prepared.kind === "skip") {
+                yield* removeDirectSlot(candidate.queuedMessageId);
+                continue;
+              }
+              if (prepared.kind === "mentions") {
+                yield* removeDirectSlot(candidate.queuedMessageId);
+                const waiter = queuedTurnWaiters.get(prepared.waiterId);
+                if (waiter) queuedTurnWaiters.delete(prepared.waiterId);
+                yield* dispatchMentionsInSession({
+                  bot: prepared.bot,
+                  session: prepared.session,
+                  userMsgId: prepared.userMsgId,
+                  rawText: prepared.rawText,
+                  effectiveRequestText: prepared.effectiveRequestText,
+                  sender: prepared.sender,
+                  attachments: prepared.attachments,
+                  mentions: prepared.mentions,
+                }).pipe(
+                  Effect.flatMap(() => SubscriptionRef.get(stateRef)),
+                  Effect.map((list) => list.find((b) => b.id === prepared.bot.id) ?? prepared.bot),
+                  Effect.exit,
+                  Effect.flatMap((exit) => (waiter ? Deferred.done(waiter, exit) : Effect.void)),
+                  Effect.forkIn(scope),
+                );
+                continue;
+              }
+              return;
+            }
+          }).pipe(
+            Effect.catch((err) => Effect.logWarning("Bot queue pump failed", { botId, err })),
+          ),
+        );
+
+      enqueueDispatchCallbackWakeup = Effect.fn("BotService.enqueueDispatchCallbackWakeup")(
+        function* (card: BotDispatchRequest) {
+          if (card.source.kind !== "bot") return;
+          const sourceBotId = card.source.botId;
+          const preferredSessionId = card.source.sessionId;
+          const statusLabel =
+            card.status === "completed"
+              ? "已完成"
+              : card.status === "cancelled"
+                ? "已取消"
+                : card.failureReason === "idle_timeout"
+                  ? "长时间无响应已中止"
+                  : card.failureReason === "max_duration"
+                    ? "已达单轮最长执行时限已中止"
+                    : card.failureReason === "server_restart"
+                      ? "因服务重启已中断"
+                      : "执行失败";
+          const displayText =
+            card.status === "completed"
+              ? `📩 协作任务已完成 · @${card.botName}`
+              : card.status === "cancelled"
+                ? `⏹️ 协作任务已取消 · @${card.botName}`
+                : `⚠️ 协作任务${statusLabel} · @${card.botName}`;
+          const resultBody = (card.result ?? "").trim().slice(0, 12_000) || "（无额外输出）";
+          const promptText = [
+            `[系统协作回传] 你此前派发给「@${card.botName}」的协作任务已结束。`,
+            `- 任务 ID：${card.id}`,
+            `- 模式：${card.mode}`,
+            `- 最终状态：${statusLabel}（${card.status}${card.failureReason ? ` / ${card.failureReason}` : ""}）`,
+            `- 任务摘要：${card.summary}`,
+            "",
+            "### 协作返回内容",
+            resultBody,
+            "",
+            card.status === "completed"
+              ? "请基于以上回传结果继续验收、整合或向用户汇报最终结论；切勿对同一任务重复派单。"
+              : "该协作任务未能成功完成，请向用户如实同步当前状态、已保留的进度与失败/取消原因；除非用户明确要求，否则不要自动从头重跑。",
+          ].join("\n");
+          const sender = `协作回传 · ${card.botName}`;
+
+          let shouldPumpSourceBot = false;
+          yield* stateLock
+            .withPermit(
+              Effect.gen(function* () {
+                const current = yield* SubscriptionRef.get(stateRef);
+                const sourceBot = current.find((b) => b.id === sourceBotId);
+                if (!sourceBot) return;
+                const sessions = getBotSessions(sourceBot);
+                const targetSession =
+                  (preferredSessionId
+                    ? sessions.find((s) => s.id === preferredSessionId)
+                    : undefined) ?? sessions[0];
+                if (!targetSession || targetSession.archivedAt) return;
+                const sessionKey = `${sourceBot.id}:${targetSession.id}`;
+                const now = yield* nowIso();
+                const runningHandle = activeSessionRuns.get(sessionKey);
+
+                if (runningHandle) {
+                  const queuedItem: BotQueuedMessage = {
+                    id: `qmsg_${yield* random.uuidV4()}`,
+                    text: displayText,
+                    promptText,
+                    role: "system",
+                    sender,
+                    ...(runningHandle.userStopRequested
+                      ? { held: true, heldReason: "user_stop" as const }
+                      : {}),
+                    createdAt: now,
+                  };
+                  yield* appendUserAndSessionUpdatesUnlocked({
+                    bot: sourceBot,
+                    session: targetSession,
+                    now,
+                    queuedMessages: [...(targetSession.queuedMessages ?? []), queuedItem],
+                  });
+                  if (!runningHandle.userStopRequested) {
+                    yield* enqueueDirectSlot(sourceBot.id, targetSession.id, queuedItem.id, now);
+                  }
+                  return;
+                }
+
+                if (sourceBot.paused || !registeredExecutor) {
+                  yield* appendUserAndSessionUpdatesUnlocked({
+                    bot: sourceBot,
+                    session: targetSession,
+                    now,
+                    userMessage: {
+                      id: `msg_${yield* random.uuidV4()}`,
+                      role: "system",
+                      sender,
+                      text: displayText,
+                      attachments: [],
+                    },
+                  });
+                  return;
+                }
+
+                const replyMessageId = `msg_${yield* random.uuidV4()}`;
+                const handle: ActiveSessionRunHandle = {
+                  botId: sourceBot.id,
+                  sessionId: targetSession.id,
+                  done: yield* Deferred.make<void>(),
+                  replyMessageId,
+                  startedAt: now,
+                  interruptRequested: false,
+                  userStopRequested: false,
+                  pendingSteerRestarts: [],
+                };
+                const claimed = yield* tryClaimDirectSlot(sourceBot.id, targetSession.id, handle);
+                if (!claimed) {
+                  const queuedItem: BotQueuedMessage = {
+                    id: `qmsg_${yield* random.uuidV4()}`,
+                    text: displayText,
+                    promptText,
+                    role: "system",
+                    sender,
+                    createdAt: now,
+                  };
+                  yield* appendUserAndSessionUpdatesUnlocked({
+                    bot: sourceBot,
+                    session: targetSession,
+                    now,
+                    queuedMessages: [...(targetSession.queuedMessages ?? []), queuedItem],
+                  });
+                  yield* enqueueDirectSlot(sourceBot.id, targetSession.id, queuedItem.id, now);
+                  shouldPumpSourceBot = true;
+                  return;
+                }
+
+                const sysMsgId = `msg_${yield* random.uuidV4()}`;
+                const appended = yield* appendUserAndSessionUpdatesUnlocked({
+                  bot: sourceBot,
+                  session: targetSession,
+                  now,
+                  userMessage: {
+                    id: sysMsgId,
+                    role: "system",
+                    sender,
+                    text: displayText,
+                    attachments: [],
+                  },
+                }).pipe(
+                  Effect.onError(() =>
+                    queueLock.withPermit(
+                      Effect.sync(() => {
+                        const active = activeBotRun.get(sourceBot.id);
+                        if (active?.kind === "direct" && active.handle === handle) {
+                          activeBotRun.delete(sourceBot.id);
+                          reportDevBotActivity();
+                        }
+                      }),
+                    ),
+                  ),
+                );
+                activeSessionRuns.set(sessionKey, handle);
+                reportDevBotActivity();
+                seedLiveReply(appended.bot, targetSession.id, replyMessageId, now);
+                yield* publishNow;
+                yield* startSessionLoop(handle, {
+                  rawText: displayText,
+                  text: promptText,
+                  sender,
+                  role: "system",
+                  attachments: [],
+                  mentions: [],
+                  userMessageId: sysMsgId,
+                });
+              }),
+            )
+            .pipe(
+              Effect.tap(() => (shouldPumpSourceBot ? schedulePump(sourceBotId) : Effect.void)),
+              Effect.catch((err) =>
+                Effect.logWarning("Failed to wake source Bot session after dispatch settled", {
+                  dispatchId: card.id,
+                  err,
+                }),
+              ),
+            );
+        },
+      );
+
+      // Only notify source Bot sessions for tool dispatches that were actively running when the server restarted.
+      for (const recovered of collaboration.recoveredRestartCards) {
+        if (recovered.origin !== "tool" || recovered.source.kind !== "bot") continue;
+        const sourceBotId = recovered.source.botId;
+        const preferredSessionId = recovered.source.sessionId;
+        yield* stateLock
+          .withPermit(
+            Effect.gen(function* () {
+              const current = yield* SubscriptionRef.get(stateRef);
+              const sourceBot = current.find((b) => b.id === sourceBotId);
+              if (!sourceBot) return;
+              const sessions = getBotSessions(sourceBot);
+              const targetSession =
+                (preferredSessionId
+                  ? sessions.find((s) => s.id === preferredSessionId)
+                  : undefined) ?? sessions[0];
+              if (!targetSession || targetSession.archivedAt) return;
+              const now = yield* nowIso();
+              yield* appendUserAndSessionUpdatesUnlocked({
+                bot: sourceBot,
+                session: targetSession,
+                now,
+                userMessage: {
+                  id: `msg_${yield* random.uuidV4()}`,
+                  role: "system",
+                  sender: `协作回传 · ${recovered.botName}`,
+                  text: `⚠️ 协作任务「@${recovered.botName}」因服务在执行期间重启而中断，未自动重跑，请在确认后重试。`,
+                  attachments: [],
+                },
+              });
+            }),
+          )
+          .pipe(Effect.ignore);
+      }
 
       const sendMessage: BotServiceShape["sendMessage"] = Effect.fn("BotService.sendMessage")(
         function* (input) {
@@ -2381,6 +3345,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           let interruptHandleToTrigger: ActiveSessionRunHandle | undefined;
           let waitForTurnDone: Deferred.Deferred<BotRecord, BotError> | undefined;
           let immediateResultBot: StoredBotRecord | undefined;
+          let pumpAfterEnqueueBotId: BotId | undefined;
 
           yield* stateLock.withPermit(
             Effect.gen(function* () {
@@ -2446,13 +3411,23 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 }
 
                 // Queue behind active turn (explicit queue, @mentions while running, auto while running, or held while stopping).
+                const qmsgId = `qmsg_${yield* random.uuidV4()}`;
+                const turnDone =
+                  !runningHandle.userStopRequested &&
+                  mentionedBots.length === 0 &&
+                  input.waitForCompletion !== false
+                    ? yield* Deferred.make<BotRecord, BotError>()
+                    : undefined;
+                if (turnDone) queuedTurnWaiters.set(qmsgId, turnDone);
                 const queuedItem: BotQueuedMessage = {
-                  id: `qmsg_${yield* random.uuidV4()}`,
+                  id: qmsgId,
                   text: trimmedText,
                   ...(attachments.length > 0 ? { attachments } : {}),
                   sender,
                   ...(rawMentions.length > 0 ? { mentions: rawMentions } : {}),
-                  ...(runningHandle.userStopRequested ? { held: true } : {}),
+                  ...(runningHandle.userStopRequested
+                    ? { held: true, heldReason: "user_stop" as const }
+                    : {}),
                   createdAt: now,
                 };
                 const res = yield* appendUserAndSessionUpdatesUnlocked({
@@ -2461,31 +3436,33 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                   now,
                   queuedMessages: [...(activeSession.queuedMessages ?? []), queuedItem],
                 });
+                if (!runningHandle.userStopRequested) {
+                  yield* enqueueDirectSlot(target.id, sessionId, qmsgId, now);
+                }
+                waitForTurnDone = turnDone;
                 immediateResultBot = res.bot;
                 return;
               }
 
-              // Normal idle send. Held queued messages stay paused until the user acts on them.
-              const userMsgId = `msg_${yield* random.uuidV4()}`;
-              const appended = yield* appendUserAndSessionUpdatesUnlocked({
-                bot: target,
-                session: activeSession,
-                now,
-                userMessage: {
-                  id: userMsgId,
-                  sender,
-                  text: trimmedText,
-                  attachments,
-                },
-              }).pipe(
-                Effect.onError(() =>
-                  releaseClaimedAttachments(claimed.claimedPaths).pipe(
-                    Effect.provideService(FileSystem.FileSystem, fs),
-                  ),
-                ),
-              );
-
               if (mentionedBots.length > 0) {
+                const userMsgId = `msg_${yield* random.uuidV4()}`;
+                const appended = yield* appendUserAndSessionUpdatesUnlocked({
+                  bot: target,
+                  session: activeSession,
+                  now,
+                  userMessage: {
+                    id: userMsgId,
+                    sender,
+                    text: trimmedText,
+                    attachments,
+                  },
+                }).pipe(
+                  Effect.onError(() =>
+                    releaseClaimedAttachments(claimed.claimedPaths).pipe(
+                      Effect.provideService(FileSystem.FileSystem, fs),
+                    ),
+                  ),
+                );
                 const dispatchEffect = dispatchMentionsInSession({
                   bot: appended.bot,
                   session: appended.session,
@@ -2501,7 +3478,6 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                   immediateResultBot = appended.bot;
                   return;
                 }
-                // Wait outside? We can fork and await a Deferred outside stateLock so stateLock is never held during dispatch.
                 const dispatchDone = yield* Deferred.make<BotRecord, BotError>();
                 yield* dispatchEffect.pipe(
                   Effect.flatMap(() => SubscriptionRef.get(stateRef)),
@@ -2516,6 +3492,24 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               }
 
               if (target.paused) {
+                const userMsgId = `msg_${yield* random.uuidV4()}`;
+                const appended = yield* appendUserAndSessionUpdatesUnlocked({
+                  bot: target,
+                  session: activeSession,
+                  now,
+                  userMessage: {
+                    id: userMsgId,
+                    sender,
+                    text: trimmedText,
+                    attachments,
+                  },
+                }).pipe(
+                  Effect.onError(() =>
+                    releaseClaimedAttachments(claimed.claimedPaths).pipe(
+                      Effect.provideService(FileSystem.FileSystem, fs),
+                    ),
+                  ),
+                );
                 const pausedMsgId = `msg_${yield* random.uuidV4()}`;
                 const pausedEntry: BotChatMessage = {
                   id: pausedMsgId,
@@ -2546,8 +3540,26 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 return;
               }
 
-              const replyMessageId = `msg_${yield* random.uuidV4()}`;
               if (!registeredExecutor) {
+                const userMsgId = `msg_${yield* random.uuidV4()}`;
+                const appended = yield* appendUserAndSessionUpdatesUnlocked({
+                  bot: target,
+                  session: activeSession,
+                  now,
+                  userMessage: {
+                    id: userMsgId,
+                    sender,
+                    text: trimmedText,
+                    attachments,
+                  },
+                }).pipe(
+                  Effect.onError(() =>
+                    releaseClaimedAttachments(claimed.claimedPaths).pipe(
+                      Effect.provideService(FileSystem.FileSystem, fs),
+                    ),
+                  ),
+                );
+                const replyMessageId = `msg_${yield* random.uuidV4()}`;
                 const knowledgeHint =
                   target.knowledgeFiles.length > 0
                     ? `已关联知识文档（${target.knowledgeFiles.join("、")}）`
@@ -2581,10 +3593,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 return;
               }
 
-              const turnDone =
-                input.waitForCompletion !== false
-                  ? yield* Deferred.make<BotRecord, BotError>()
-                  : undefined;
+              const replyMessageId = `msg_${yield* random.uuidV4()}`;
               const handle: ActiveSessionRunHandle = {
                 botId: target.id,
                 sessionId,
@@ -2595,7 +3604,87 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 userStopRequested: false,
                 pendingSteerRestarts: [],
               };
+
+              const claimedBotSlot = yield* tryClaimDirectSlot(target.id, sessionId, handle);
+              if (!claimedBotSlot) {
+                // Another session or dispatch for this same Bot is currently active: enqueue in the unified per-bot queue.
+                const qmsgId = `qmsg_${yield* random.uuidV4()}`;
+                const turnDone =
+                  input.waitForCompletion !== false
+                    ? yield* Deferred.make<BotRecord, BotError>()
+                    : undefined;
+                if (turnDone) queuedTurnWaiters.set(qmsgId, turnDone);
+                const queuedItem: BotQueuedMessage = {
+                  id: qmsgId,
+                  text: trimmedText,
+                  ...(attachments.length > 0 ? { attachments } : {}),
+                  sender,
+                  createdAt: now,
+                };
+                const res = yield* appendUserAndSessionUpdatesUnlocked({
+                  bot: target,
+                  session: activeSession,
+                  now,
+                  queuedMessages: [...(activeSession.queuedMessages ?? []), queuedItem],
+                }).pipe(
+                  Effect.onError(() =>
+                    Effect.sync(() => {
+                      queuedTurnWaiters.delete(qmsgId);
+                    }).pipe(
+                      Effect.andThen(
+                        releaseClaimedAttachments(claimed.claimedPaths).pipe(
+                          Effect.provideService(FileSystem.FileSystem, fs),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+                yield* enqueueDirectSlot(target.id, sessionId, qmsgId, now);
+                pumpAfterEnqueueBotId = target.id;
+                waitForTurnDone = turnDone;
+                immediateResultBot = res.bot;
+                return;
+              }
+
+              const userMsgId = `msg_${yield* random.uuidV4()}`;
+              const appended = yield* appendUserAndSessionUpdatesUnlocked({
+                bot: target,
+                session: activeSession,
+                now,
+                userMessage: {
+                  id: userMsgId,
+                  sender,
+                  text: trimmedText,
+                  attachments,
+                },
+              }).pipe(
+                Effect.onError(() =>
+                  queueLock
+                    .withPermit(
+                      Effect.sync(() => {
+                        const active = activeBotRun.get(target.id);
+                        if (active?.kind === "direct" && active.handle === handle) {
+                          activeBotRun.delete(target.id);
+                          reportDevBotActivity();
+                        }
+                      }),
+                    )
+                    .pipe(
+                      Effect.andThen(
+                        releaseClaimedAttachments(claimed.claimedPaths).pipe(
+                          Effect.provideService(FileSystem.FileSystem, fs),
+                        ),
+                      ),
+                    ),
+                ),
+              );
+
+              const turnDone =
+                input.waitForCompletion !== false
+                  ? yield* Deferred.make<BotRecord, BotError>()
+                  : undefined;
               activeSessionRuns.set(sessionKey, handle);
+              reportDevBotActivity();
               seedLiveReply(appended.bot, sessionId, replyMessageId, now);
               yield* publishNow;
               yield* startSessionLoop(handle, {
@@ -2611,6 +3700,10 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               immediateResultBot = appended.bot;
             }),
           );
+
+          if (pumpAfterEnqueueBotId) {
+            yield* schedulePump(pumpAfterEnqueueBotId);
+          }
 
           if (interruptHandleToTrigger) {
             yield* interruptHandleExecution(interruptHandleToTrigger);
@@ -2653,6 +3746,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               const now = yield* nowIso();
               const rescued: BotQueuedMessage[] = [];
               const rescuedDeferreds: Array<Deferred.Deferred<BotRecord, BotError>> = [];
+              const idsToUnhook = new Set<string>();
               for (const item of active.pendingSteerRestarts.splice(0)) {
                 if (item.turnDone) rescuedDeferreds.push(item.turnDone);
                 rescued.push({
@@ -2662,13 +3756,19 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                   sender: item.sender,
                   ...(item.mentions.length > 0 ? { mentions: item.mentions } : {}),
                   held: true,
+                  heldReason: "user_stop",
                   createdAt: now,
                 });
+              }
+              for (const q of session.queuedMessages ?? []) {
+                if (q.held !== true) idsToUnhook.add(q.id);
               }
               const nextQueued = [
                 ...rescued,
                 ...(session.queuedMessages ?? []).map((q) =>
-                  q.held === true ? q : { ...q, held: true },
+                  q.held === true
+                    ? q
+                    : { ...q, held: true as const, heldReason: "user_stop" as const },
                 ),
               ];
               const nextSession: BotSession = {
@@ -2689,6 +3789,16 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               );
               for (const deferred of rescuedDeferreds) {
                 yield* Deferred.succeed(deferred, updated).pipe(Effect.ignore);
+              }
+              for (const qId of idsToUnhook) {
+                const waiter = queuedTurnWaiters.get(qId);
+                if (waiter) {
+                  queuedTurnWaiters.delete(qId);
+                  yield* Deferred.succeed(waiter, updated).pipe(Effect.ignore);
+                }
+              }
+              if (idsToUnhook.size > 0) {
+                yield* removeDirectSlotsByIds(idsToUnhook).pipe(Effect.ignore);
               }
             }
             return active;
@@ -2757,6 +3867,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
 
         let interruptHandleToTrigger: ActiveSessionRunHandle | undefined;
         let resultBot: StoredBotRecord | undefined;
+        let pumpAfterPromoteBotId: BotId | undefined;
 
         yield* stateLock.withPermit(
           Effect.gen(function* () {
@@ -2795,6 +3906,10 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                   message: "Cannot steer a message that mentions another Bot into an active turn.",
                 });
               }
+              yield* removeDirectSlot(input.queuedMessageId).pipe(Effect.ignore);
+              const existingWaiter = queuedTurnWaiters.get(input.queuedMessageId);
+              if (existingWaiter) queuedTurnWaiters.delete(input.queuedMessageId);
+
               if (nativeSteered && running === preCheck.running) {
                 const res = yield* appendUserAndSessionUpdatesUnlocked({
                   bot: target,
@@ -2808,6 +3923,9 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                   },
                   queuedMessages: remainingQueue,
                 });
+                if (existingWaiter) {
+                  yield* Deferred.succeed(existingWaiter, res.bot).pipe(Effect.ignore);
+                }
                 resultBot = res.bot;
                 return;
               }
@@ -2834,6 +3952,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 sender: item.sender,
                 attachments: itemAttachments,
                 mentions: [],
+                ...(existingWaiter ? { turnDone: existingWaiter } : {}),
               });
               running.interruptRequested = true;
               interruptHandleToTrigger = running;
@@ -2847,6 +3966,98 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               });
             }
 
+            if (item.mentions && item.mentions.length > 0) {
+              yield* removeDirectSlot(input.queuedMessageId).pipe(Effect.ignore);
+              const existingWaiter = queuedTurnWaiters.get(input.queuedMessageId);
+              if (existingWaiter) queuedTurnWaiters.delete(input.queuedMessageId);
+              const userMsgId = `msg_${yield* random.uuidV4()}`;
+              const res = yield* appendUserAndSessionUpdatesUnlocked({
+                bot: target,
+                session,
+                now,
+                userMessage: {
+                  id: userMsgId,
+                  sender: item.sender,
+                  text: trimmedText,
+                  attachments: itemAttachments,
+                },
+                queuedMessages: remainingQueue,
+              });
+              yield* dispatchMentionsInSession({
+                bot: res.bot,
+                session: res.session,
+                userMsgId,
+                rawText: trimmedText,
+                effectiveRequestText,
+                sender: item.sender,
+                attachments: itemAttachments,
+                mentions: item.mentions,
+              }).pipe(
+                Effect.flatMap(() => SubscriptionRef.get(stateRef)),
+                Effect.map((list) => list.find((b) => b.id === target.id) ?? res.bot),
+                Effect.exit,
+                Effect.flatMap((exit) =>
+                  existingWaiter ? Deferred.done(existingWaiter, exit) : Effect.void,
+                ),
+                Effect.forkIn(scope),
+              );
+              resultBot = res.bot;
+              return;
+            }
+
+            if (!registeredExecutor) {
+              yield* removeDirectSlot(input.queuedMessageId).pipe(Effect.ignore);
+              const userMsgId = `msg_${yield* random.uuidV4()}`;
+              const res = yield* appendUserAndSessionUpdatesUnlocked({
+                bot: target,
+                session,
+                now,
+                userMessage: {
+                  id: userMsgId,
+                  sender: item.sender,
+                  text: trimmedText,
+                  attachments: itemAttachments,
+                },
+                queuedMessages: remainingQueue,
+              });
+              resultBot = res.bot;
+              return;
+            }
+
+            const replyMessageId = `msg_${yield* random.uuidV4()}`;
+            const handle: ActiveSessionRunHandle = {
+              botId: target.id,
+              sessionId: session.id,
+              done: yield* Deferred.make<void>(),
+              replyMessageId,
+              startedAt: now,
+              interruptRequested: false,
+              userStopRequested: false,
+              pendingSteerRestarts: [],
+            };
+            const claimed = yield* tryClaimDirectSlot(target.id, session.id, handle);
+            if (!claimed) {
+              // Bot is currently busy on another session or dispatch: un-hold and enqueue in per-bot FIFO queue.
+              const nextQueued = (session.queuedMessages ?? []).map((candidate) => {
+                if (candidate.id !== input.queuedMessageId) return candidate;
+                const { held: _held, heldReason: _heldReason, ...rest } = candidate;
+                return { ...rest, updatedAt: now };
+              });
+              const res = yield* appendUserAndSessionUpdatesUnlocked({
+                bot: target,
+                session,
+                now,
+                queuedMessages: nextQueued,
+              });
+              yield* enqueueDirectSlot(target.id, session.id, item.id, now);
+              pumpAfterPromoteBotId = target.id;
+              resultBot = res.bot;
+              return;
+            }
+
+            yield* removeDirectSlot(input.queuedMessageId).pipe(Effect.ignore);
+            const existingWaiter = queuedTurnWaiters.get(input.queuedMessageId);
+            if (existingWaiter) queuedTurnWaiters.delete(input.queuedMessageId);
             const userMsgId = `msg_${yield* random.uuidV4()}`;
             const res = yield* appendUserAndSessionUpdatesUnlocked({
               bot: target,
@@ -2859,37 +4070,21 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 attachments: itemAttachments,
               },
               queuedMessages: remainingQueue,
-            });
-            if (item.mentions && item.mentions.length > 0) {
-              yield* dispatchMentionsInSession({
-                bot: res.bot,
-                session: res.session,
-                userMsgId,
-                rawText: trimmedText,
-                effectiveRequestText,
-                sender: item.sender,
-                attachments: itemAttachments,
-                mentions: item.mentions,
-              }).pipe(Effect.forkIn(scope));
-              resultBot = res.bot;
-              return;
-            }
-            if (!registeredExecutor) {
-              resultBot = res.bot;
-              return;
-            }
-            const replyMessageId = `msg_${yield* random.uuidV4()}`;
-            const handle: ActiveSessionRunHandle = {
-              botId: target.id,
-              sessionId: session.id,
-              done: yield* Deferred.make<void>(),
-              replyMessageId,
-              startedAt: now,
-              interruptRequested: false,
-              userStopRequested: false,
-              pendingSteerRestarts: [],
-            };
+            }).pipe(
+              Effect.onError(() =>
+                queueLock.withPermit(
+                  Effect.sync(() => {
+                    const active = activeBotRun.get(target.id);
+                    if (active?.kind === "direct" && active.handle === handle) {
+                      activeBotRun.delete(target.id);
+                      reportDevBotActivity();
+                    }
+                  }),
+                ),
+              ),
+            );
             activeSessionRuns.set(sessionKey, handle);
+            reportDevBotActivity();
             seedLiveReply(res.bot, session.id, replyMessageId, now);
             yield* publishNow;
             yield* startSessionLoop(handle, {
@@ -2899,11 +4094,15 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               attachments: itemAttachments,
               mentions: [],
               userMessageId: userMsgId,
+              ...(existingWaiter ? { turnDone: existingWaiter } : {}),
             });
             resultBot = mergeLiveReplies(res.bot);
           }),
         );
 
+        if (pumpAfterPromoteBotId) {
+          yield* schedulePump(pumpAfterPromoteBotId);
+        }
         if (interruptHandleToTrigger) {
           yield* interruptHandleExecution(interruptHandleToTrigger);
         }
@@ -3001,6 +4200,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               sender: existingItem.sender,
               ...(rawMentions.length > 0 ? { mentions: rawMentions } : {}),
               ...(existingItem.held ? { held: true } : {}),
+              ...(existingItem.heldReason ? { heldReason: existingItem.heldReason } : {}),
               createdAt: existingItem.createdAt,
               updatedAt: now,
             };
@@ -3072,6 +4272,12 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               Effect.mapError((cause) => new BotError({ message: String(cause) })),
             );
             yield* releaseRemovedQueuedAttachments(nextSession, existingItem.attachments);
+            yield* removeDirectSlot(input.queuedMessageId).pipe(Effect.ignore);
+            const waiter = queuedTurnWaiters.get(input.queuedMessageId);
+            if (waiter) {
+              queuedTurnWaiters.delete(input.queuedMessageId);
+              yield* Deferred.succeed(waiter, updated).pipe(Effect.ignore);
+            }
             yield* updateAndBroadcast((prev) =>
               prev.map((item) => (item.id === updated.id ? updated : item)),
             );

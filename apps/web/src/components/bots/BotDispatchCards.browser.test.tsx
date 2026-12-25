@@ -23,9 +23,33 @@ const mockDirectory = vi.fn<
     readonly dispatches: ReadonlyArray<BotDispatchRequest>;
   }
 >();
+const mockActOnBotDispatch = vi.fn(async () => ({
+  _tag: "Success" as const,
+  value: { accepted: true },
+}));
 
 vi.mock("./botMentions", () => ({
   useBotDirectory: () => mockDirectory(),
+}));
+
+vi.mock("../../state/server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../state/server")>();
+  const { Atom } = await import("effect/reactivity");
+  const allow = Atom.make(true);
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      actOnBotDispatch: {
+        ...actual.serverEnvironment.actOnBotDispatch,
+        permissionAtom: () => allow,
+      },
+    },
+  };
+});
+
+vi.mock("../../state/use-atom-command", () => ({
+  useAtomCommand: () => mockActOnBotDispatch,
 }));
 
 import { BotDispatchCards } from "./BotDispatchCards";
@@ -322,4 +346,209 @@ it("shows live provider startup, live tool work log, and collapsible worked summ
   await expect.element(workedButton).toBeVisible();
   await workedButton.click();
   await expect.element(screen.getByText(/fdl_query/i).first()).toBeVisible();
+});
+
+it("displays exact failure classifications and allows stopping a running dispatch card", async () => {
+  const envId = EnvironmentId.make("local");
+  const threadId = ThreadId.make("thread_fail");
+  const projectId = ProjectId.make("proj_1");
+  const messageId = MessageId.make("msg_fail");
+  const botId = BotId.make("bot_ethan");
+  const now = IsoDateTime.make("2026-12-25T03:00:00.000Z");
+
+  mockActOnBotDispatch.mockClear();
+  mockDirectory.mockReturnValue({
+    bots: [makeBot(botId, "Ethan")],
+    dispatches: [
+      {
+        id: "disp_running_cancel",
+        source: { kind: "project", projectId, threadId, messageId },
+        botId,
+        botName: "Ethan",
+        mode: "handoff",
+        origin: "tool",
+        summary: "正在执行的任务",
+        status: "running",
+        depth: 1,
+        callChain: [botId],
+        createdAt: now,
+      },
+      {
+        id: "disp_restart_fail",
+        source: { kind: "project", projectId, threadId, messageId },
+        botId,
+        botName: "Ethan",
+        mode: "ask",
+        origin: "tool",
+        summary: "重启中断的任务",
+        status: "failed",
+        failureReason: "server_restart",
+        result: "服务在执行期间重启，任务未能完成，请重试。",
+        depth: 1,
+        callChain: [botId],
+        createdAt: now,
+      },
+      {
+        id: "disp_idle_fail",
+        source: { kind: "project", projectId, threadId, messageId },
+        botId,
+        botName: "Ethan",
+        mode: "ask",
+        origin: "tool",
+        summary: "无响应的任务",
+        status: "failed",
+        failureReason: "idle_timeout",
+        result: "执行长时间无进展，已中止。",
+        depth: 1,
+        callChain: [botId],
+        createdAt: now,
+      },
+      {
+        id: "disp_max_fail",
+        source: { kind: "project", projectId, threadId, messageId },
+        botId,
+        botName: "Ethan",
+        mode: "ask",
+        origin: "tool",
+        summary: "超长时限的任务",
+        status: "failed",
+        failureReason: "max_duration",
+        result: "已达到单轮最长执行时间（45 分钟），任务已中止。",
+        depth: 1,
+        callChain: [botId],
+        createdAt: now,
+      },
+    ],
+  });
+
+  await using screen = await render(
+    <BotDispatchCards
+      environmentId={envId}
+      sourceKind="project"
+      messageId={messageId}
+      sourceId={threadId}
+    />,
+  );
+
+  await expect
+    .element(screen.getByRole("status").filter({ hasText: "服务在执行期间重启" }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("status").filter({ hasText: "长时间无响应" }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("status").filter({ hasText: "已达单轮最长执行时限" }))
+    .toBeVisible();
+
+  await screen.getByRole("button", { name: "取消" }).click();
+  expect(mockActOnBotDispatch).toHaveBeenCalledWith({
+    environmentId: envId,
+    input: { id: "disp_running_cancel", action: "cancel" },
+  });
+});
+
+it("supports queued card cancel, silent already-settled cancel, and in-place retry with previousAttempts history", async () => {
+  mockActOnBotDispatch.mockClear();
+  const envId = EnvironmentId.make("env-queue-cards");
+  const projectId = ProjectId.make("proj-queue-cards");
+  const threadId = ThreadId.make("thread-queue-cards");
+  const messageId = MessageId.make("msg-queue-cards");
+  const botId = BotId.make("bot-ethan");
+  const now = IsoDateTime.make("2026-12-25T10:00:00.000Z");
+
+  mockDirectory.mockReturnValue({
+    bots: [makeBot(botId, "Ethan")],
+    dispatches: [
+      {
+        id: "disp_queued_item",
+        source: { kind: "project", projectId, threadId, messageId },
+        botId,
+        botName: "Ethan",
+        mode: "handoff",
+        origin: "tool",
+        summary: "排队中的任务",
+        status: "queued",
+        queueAheadCount: 2,
+        depth: 0,
+        callChain: [botId],
+        createdAt: now,
+      },
+      {
+        id: "disp_failed_retry",
+        source: { kind: "project", projectId, threadId, messageId },
+        botId,
+        botName: "Ethan",
+        mode: "handoff",
+        origin: "mention",
+        summary: "可重跑的失败卡片",
+        status: "failed",
+        failureReason: "provider_error",
+        result: "第二次执行报错",
+        previousAttempts: [
+          {
+            status: "failed",
+            failureReason: "server_restart",
+            result: "第一次因重启中断",
+            startedAt: now,
+            settledAt: now,
+          },
+        ],
+        depth: 0,
+        callChain: [botId],
+        createdAt: now,
+      },
+      {
+        id: "disp_cancelled_compact",
+        source: { kind: "project", projectId, threadId, messageId },
+        botId,
+        botName: "Ethan",
+        mode: "ask",
+        origin: "tool",
+        summary: "已取消的协同卡片",
+        status: "cancelled",
+        depth: 1,
+        callChain: [botId],
+        createdAt: now,
+      },
+    ],
+  });
+
+  await using screen = await render(
+    <BotDispatchCards
+      environmentId={envId}
+      sourceKind="project"
+      messageId={messageId}
+      sourceId={threadId}
+    />,
+  );
+
+  await expect
+    .element(screen.getByRole("status").filter({ hasText: "排队中（前方还有 2 项）" }))
+    .toBeVisible();
+  await expect.element(screen.getByText("历史执行记录（1 次）")).toBeVisible();
+
+  // Clicking cancel when backend returns accepted: false (already settled) must stay silent without alert.
+  mockActOnBotDispatch.mockResolvedValueOnce({
+    _tag: "Success" as const,
+    value: { accepted: false },
+  });
+  await screen.getByRole("button", { name: "取消" }).click();
+  expect(mockActOnBotDispatch).toHaveBeenCalledWith({
+    environmentId: envId,
+    input: { id: "disp_queued_item", action: "cancel" },
+  });
+  await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+
+  // Trigger retry on both failed full card and compact cancelled card.
+  const retryButtons = screen.getByRole("button", { name: "重新执行" });
+  await retryButtons.nth(0).click();
+  expect(mockActOnBotDispatch).toHaveBeenCalledWith({
+    environmentId: envId,
+    input: { id: "disp_failed_retry", action: "retry" },
+  });
+  await retryButtons.nth(1).click();
+  expect(mockActOnBotDispatch).toHaveBeenCalledWith({
+    environmentId: envId,
+    input: { id: "disp_cancelled_compact", action: "retry" },
+  });
 });

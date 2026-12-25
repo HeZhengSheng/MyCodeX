@@ -59,7 +59,10 @@ function botCollaborations(dispatches: readonly BotDispatchRequest[]): BotCollab
     }, entries[0]!.createdAt),
     busy: entries.some(
       ({ status }) =>
-        status === "running" || status === "paused" || status === "needs_confirmation",
+        status === "running" ||
+        status === "queued" ||
+        status === "paused" ||
+        status === "needs_confirmation",
     ),
   }));
 }
