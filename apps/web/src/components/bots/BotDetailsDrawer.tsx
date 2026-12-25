@@ -52,13 +52,21 @@ import { namedClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToC
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { withImplicitFastModeDefault } from "@t3tools/shared/model";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { usePanelAnimationSettings } from "../../panelAnimations";
 import { providerInstanceEntriesFor } from "../../providerInstances";
+import { getProviderModelCapabilities } from "../../providerModels";
 import { useEnvironmentProviders } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import {
+  ComposerEffortColumn,
+  ComposerPickerFooter,
+  describeComposerEffort,
+} from "../chat/ComposerModelEffort";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import type { TraitsSelectionInput } from "../chat/TraitsPicker";
 import { RightPanelSheet } from "../RightPanelSheet";
 import {
   BOT_AVATAR_ACCEPT,
@@ -146,6 +154,7 @@ function BotModelsInspectorSubpage({
   readonly onClearEvolvedSoul?: (() => Promise<boolean>) | undefined;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const providers = useEnvironmentProviders().get(environmentId) ?? EMPTY_SERVER_PROVIDERS;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const unifiedSettings = useEnvironmentSettings(environmentId);
@@ -180,6 +189,38 @@ function BotModelsInspectorSubpage({
     providers,
     reflectionRef.instanceId,
     reflectionRef.model,
+  );
+  const primaryModelEntry =
+    entries.find((entry) => entry.instanceId === primaryRef.instanceId) ?? null;
+  const primaryProviderModels = primaryModelEntry?.models ?? [];
+  const primaryModelCaps = primaryModelEntry
+    ? getProviderModelCapabilities(
+        primaryProviderModels,
+        primaryRef.model,
+        primaryModelEntry.driverKind,
+      )
+    : null;
+  const effectivePrimaryModelOptions = primaryModelCaps
+    ? withImplicitFastModeDefault(primaryModelCaps, bot.primaryModelOptions)
+    : bot.primaryModelOptions;
+  const primaryTraitsInput: TraitsSelectionInput | null = primaryModelEntry
+    ? {
+        provider: primaryModelEntry.driverKind,
+        instanceId: primaryModelEntry.instanceId,
+        model: primaryRef.model,
+        models: primaryProviderModels,
+        modelOptions: effectivePrimaryModelOptions,
+        onModelOptionsChange: (nextOptions) => {
+          const normalized = nextOptions && nextOptions.length > 0 ? nextOptions : null;
+          void onSavePatch({ primaryModelOptions: normalized });
+        },
+      }
+    : null;
+  const primaryModelEffort = describeComposerEffort(
+    primaryTraitsInput,
+    unifiedSettings.effortDisplay,
+    "sm",
+    messages,
   );
 
   const pickModel = (
@@ -234,15 +275,34 @@ function BotModelsInspectorSubpage({
                 <T>切换后立即保存</T>
               </div>
             </div>
-            {pickModel(
-              primaryRef.instanceId,
-              primaryRef.model,
-              primaryModelOptions,
-              (instanceId, model) =>
-                void onSavePatch({ primaryModel: encodeModelRef(instanceId, model) }),
-              primaryRef.model,
-              () => {},
-              gt("输入模型名"),
+            {entries.length > 0 ? (
+              <ProviderModelPicker
+                environmentId={environmentId}
+                activeInstanceId={primaryRef.instanceId}
+                model={primaryRef.model}
+                lockedProvider={null}
+                instanceEntries={entries}
+                modelOptionsByInstance={primaryModelOptions}
+                popupAlign="end"
+                triggerClassName={cn(SETTINGS_PICKER_TRIGGER_CLASSNAME, "group/model-trigger")}
+                triggerSuffix={primaryModelEffort.suffix}
+                triggerDetail={primaryModelEffort.detail}
+                effortColumn={<ComposerEffortColumn traits={primaryTraitsInput} />}
+                footer={<ComposerPickerFooter traits={primaryTraitsInput} />}
+                onInstanceModelChange={(instanceId, model) => {
+                  const nextRef = encodeModelRef(instanceId, model);
+                  if (!nextRef || nextRef === bot.primaryModel) return;
+                  void onSavePatch({ primaryModel: nextRef });
+                }}
+              />
+            ) : (
+              <Input
+                size="sm"
+                className="max-w-44"
+                value={primaryRef.model}
+                placeholder={gt("输入模型名")}
+                onChange={() => {}}
+              />
             )}
           </div>
 

@@ -217,3 +217,70 @@ it("localizes Codex model controls in Simplified Chinese", async () => {
   await userEvent.click(screen.getByRole("button", { name: "网络访问: 标准" }));
   await expect.element(page.getByRole("menuitemradio", { name: "标准" })).toBeVisible();
 });
+
+it("omits permissions menu when runtime props are absent and renders nothing without speed controls", async () => {
+  const speedTraits: TraitsSelectionInput = {
+    provider: ProviderDriverKind.make("codex"),
+    model: "gpt-fast",
+    models: [
+      {
+        slug: "gpt-fast",
+        name: "GPT Fast",
+        isCustom: false,
+        capabilities: createModelCapabilities({
+          optionDescriptors: [
+            {
+              id: "serviceTier",
+              label: "Service Tier",
+              type: "select",
+              currentValue: "default",
+              options: [
+                { id: "default", label: "Standard" },
+                { id: "fast", label: "Fast" },
+              ],
+            },
+          ],
+        }),
+      },
+    ],
+    onModelOptionsChange: () => {},
+  };
+  const effortOnlyTraits: TraitsSelectionInput = {
+    provider: ProviderDriverKind.make("antigravity"),
+    model: "gemini-effort",
+    models: [
+      {
+        slug: "gemini-effort",
+        name: "Gemini Effort",
+        isCustom: false,
+        capabilities: createModelCapabilities({
+          optionDescriptors: [
+            {
+              id: "effort",
+              label: "Effort",
+              type: "select",
+              options: [{ id: "high", label: "High" }],
+            },
+          ],
+        }),
+      },
+    ],
+    onModelOptionsChange: () => {},
+  };
+
+  await using screen = await render(
+    <GTProvider locale="en" translations={{}}>
+      <ComposerPickerFooter traits={speedTraits} />
+    </GTProvider>,
+    { router: false },
+  );
+  await expect.element(screen.getByRole("radio", { name: "Fast" })).toBeVisible();
+  expect(screen.container.querySelector("[data-composer-permissions-trigger]")).toBeNull();
+
+  await screen.rerender(
+    <GTProvider locale="en" translations={{}}>
+      <ComposerPickerFooter traits={effortOnlyTraits} />
+    </GTProvider>,
+  );
+  expect(screen.container.textContent).toBe("");
+});

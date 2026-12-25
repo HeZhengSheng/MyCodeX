@@ -522,6 +522,151 @@ it("lets users pick reasoning effort in the Bot composer model picker and persis
   );
 });
 
+it("toggles Fast speed in the Bot composer footer without permissions menu and clears options on model switch", async () => {
+  using _scope = createProfileScope();
+  mockUpsertBot.mockClear();
+  const instanceId = ProviderInstanceId.make("codex");
+  const now = IsoDateTime.make("2026-12-24T09:00:00.000Z");
+  mockProviders.mockReturnValue([
+    {
+      instanceId,
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: now,
+      slashCommands: [],
+      skills: [],
+      models: [
+        {
+          slug: "gpt-5.4",
+          name: "GPT-5.4",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "reasoningEffort",
+                label: "Reasoning",
+                type: "select",
+                options: [
+                  { id: "medium", label: "Medium", isDefault: true },
+                  { id: "high", label: "High" },
+                ],
+              },
+              {
+                id: "serviceTier",
+                label: "Service Tier",
+                type: "select",
+                currentValue: "default",
+                options: [
+                  { id: "default", label: "Standard" },
+                  { id: "fast", label: "Fast" },
+                  { id: "ultrafast", label: "Ultrafast" },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          slug: "gpt-plain",
+          name: "GPT Plain",
+          isCustom: false,
+          capabilities: { optionDescriptors: [] },
+        },
+      ],
+    },
+  ]);
+
+  const baseBot = {
+    ...makeBot([]),
+    primaryModel: `${instanceId}::gpt-5.4`,
+  };
+  mockDirectory.mockReturnValue({ bots: [baseBot], dispatches: [] });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={SESSION_ID} />
+    </SidebarProvider>,
+  );
+
+  const trigger = screen.getByRole("button", { name: /GPT-5\.4/ });
+  expect(trigger.element().querySelector("svg.lucide-zap")).toBeNull();
+  await userEvent.click(trigger);
+
+  expect(document.querySelector("[data-composer-permissions-trigger]")).toBeNull();
+  const fastOption = page.getByRole("radio", { name: "Fast" });
+  await expect.element(fastOption).toBeVisible();
+  await userEvent.click(fastOption);
+
+  expect(mockUpsertBot).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      environmentId: ENV_ID,
+      input: expect.objectContaining({
+        id: BOT_ID,
+        primaryModel: `${instanceId}::gpt-5.4`,
+        primaryModelOptions: expect.arrayContaining([{ id: "serviceTier", value: "fast" }]),
+      }),
+    }),
+  );
+
+  // Re-render with persisted Fast option and verify lightning bolt appears, then revert to Standard.
+  mockDirectory.mockReturnValue({
+    bots: [{ ...baseBot, primaryModelOptions: [{ id: "serviceTier", value: "fast" }] }],
+    dispatches: [],
+  });
+  await screen.rerender(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={SESSION_ID} />
+    </SidebarProvider>,
+  );
+  expect(
+    screen
+      .getByRole("button", { name: /GPT-5\.4/ })
+      .element()
+      .querySelector("svg.lucide-zap"),
+  ).not.toBeNull();
+
+  await userEvent.click(page.getByRole("radio", { name: "Standard" }));
+  expect(mockUpsertBot).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      environmentId: ENV_ID,
+      input: expect.objectContaining({
+        id: BOT_ID,
+        primaryModelOptions: expect.arrayContaining([{ id: "serviceTier", value: "default" }]),
+      }),
+    }),
+  );
+
+  // Switch to a model without speed controls: clears primaryModelOptions and hides footer.
+  await userEvent.click(page.getByRole("option", { name: /GPT Plain/ }));
+  expect(mockUpsertBot).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      environmentId: ENV_ID,
+      input: expect.objectContaining({
+        id: BOT_ID,
+        primaryModel: `${instanceId}::gpt-plain`,
+        primaryModelOptions: null,
+      }),
+    }),
+  );
+
+  mockDirectory.mockReturnValue({
+    bots: [
+      { ...baseBot, primaryModel: `${instanceId}::gpt-plain`, primaryModelOptions: undefined },
+    ],
+    dispatches: [],
+  });
+  await screen.rerender(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={SESSION_ID} />
+    </SidebarProvider>,
+  );
+  await expect.element(page.getByRole("radio", { name: "Fast" })).not.toBeInTheDocument();
+  expect(document.querySelector("svg.lucide-zap")).toBeNull();
+});
+
 function makeTurnMessages(turnCount: number, prefix = "轮次"): BotChatMessage[] {
   const messages: BotChatMessage[] = [];
   for (let i = 1; i <= turnCount; i += 1) {

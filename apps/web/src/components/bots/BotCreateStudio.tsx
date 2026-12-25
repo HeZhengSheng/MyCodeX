@@ -3,7 +3,9 @@ import {
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
   type ProviderInstanceId,
+  type ProviderOptionSelection,
 } from "@t3tools/contracts";
+import { withImplicitFastModeDefault } from "@t3tools/shared/model";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import {
@@ -22,10 +24,17 @@ import { isElectron } from "../../env";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
+import { getProviderModelCapabilities } from "../../providerModels";
 import { useEnvironmentProviders, usePrimaryEnvironmentId } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import {
+  ComposerEffortColumn,
+  ComposerPickerFooter,
+  describeComposerEffort,
+} from "../chat/ComposerModelEffort";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import type { TraitsSelectionInput } from "../chat/TraitsPicker";
 import {
   BOT_AVATAR_ACCEPT,
   BotAvatarCropDialog,
@@ -87,6 +96,9 @@ export function BotCreateStudio({
     defaultModel.instanceId,
   );
   const [primaryModel, setPrimaryModel] = useState(defaultModel.model);
+  const [primaryModelOptionSelections, setPrimaryModelOptionSelections] = useState<
+    ReadonlyArray<ProviderOptionSelection> | undefined
+  >(undefined);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -96,6 +108,7 @@ export function BotCreateStudio({
     setSyncedDefaultModel(defaultModel.model);
     setPrimaryInstanceId(defaultModel.instanceId);
     setPrimaryModel(defaultModel.model);
+    setPrimaryModelOptionSelections(undefined);
   }
 
   // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- revokes browser object URL held until cropper closes
@@ -142,6 +155,38 @@ export function BotCreateStudio({
     primaryInstanceId,
     primaryModel,
   );
+  const primaryModelEntry = entries.find((entry) => entry.instanceId === primaryInstanceId) ?? null;
+  const primaryProviderModels = primaryModelEntry?.models ?? [];
+  const primaryModelCaps = primaryModelEntry
+    ? getProviderModelCapabilities(
+        primaryProviderModels,
+        primaryModel,
+        primaryModelEntry.driverKind,
+      )
+    : null;
+  const effectivePrimaryModelOptions = primaryModelCaps
+    ? withImplicitFastModeDefault(primaryModelCaps, primaryModelOptionSelections)
+    : primaryModelOptionSelections;
+  const primaryTraitsInput: TraitsSelectionInput | null = primaryModelEntry
+    ? {
+        provider: primaryModelEntry.driverKind,
+        instanceId: primaryModelEntry.instanceId,
+        model: primaryModel,
+        models: primaryProviderModels,
+        modelOptions: effectivePrimaryModelOptions,
+        onModelOptionsChange: (nextOptions) => {
+          setPrimaryModelOptionSelections(
+            nextOptions && nextOptions.length > 0 ? nextOptions : undefined,
+          );
+        },
+      }
+    : null;
+  const primaryModelEffort = describeComposerEffort(
+    primaryTraitsInput,
+    unifiedSettings.effortDisplay,
+    "sm",
+    m,
+  );
 
   const handleCreate = async () => {
     if (!primaryEnvironmentId) {
@@ -169,6 +214,9 @@ export function BotCreateStudio({
         avatar,
         soul: soul.trim() || gt("协助团队处理日常研发、数据分析与知识答疑工作。"),
         primaryModel: encodeModelRef(primaryInstanceId, primaryModel),
+        ...(primaryModelOptionSelections && primaryModelOptionSelections.length > 0
+          ? { primaryModelOptions: primaryModelOptionSelections }
+          : {}),
         autoEvolutionEnabled: true,
       },
     });
@@ -539,17 +587,30 @@ export function BotCreateStudio({
                     lockedProvider={null}
                     instanceEntries={entries}
                     modelOptionsByInstance={primaryModelOptions}
-                    triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
+                    popupAlign="start"
+                    triggerClassName={cn(SETTINGS_PICKER_TRIGGER_CLASSNAME, "group/model-trigger")}
+                    triggerSuffix={primaryModelEffort.suffix}
+                    triggerDetail={primaryModelEffort.detail}
+                    effortColumn={<ComposerEffortColumn traits={primaryTraitsInput} />}
+                    footer={<ComposerPickerFooter traits={primaryTraitsInput} />}
                     onInstanceModelChange={(instanceId, model) => {
+                      if (instanceId === primaryInstanceId && model === primaryModel) return;
                       setPrimaryInstanceId(instanceId);
                       setPrimaryModel(model);
+                      setPrimaryModelOptionSelections(undefined);
                     }}
                   />
                 ) : (
                   <Input
                     value={primaryModel}
                     placeholder={gt("输入模型名（如 claude-sonnet）")}
-                    onChange={(e) => setPrimaryModel(e.currentTarget.value)}
+                    onChange={(e) => {
+                      const nextModel = e.currentTarget.value;
+                      if (nextModel !== primaryModel) {
+                        setPrimaryModelOptionSelections(undefined);
+                      }
+                      setPrimaryModel(nextModel);
+                    }}
                   />
                 )}
               </div>

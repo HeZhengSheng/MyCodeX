@@ -1,15 +1,39 @@
 import {
   BotId,
   BotMemoryId,
+  DEFAULT_UNIFIED_SETTINGS,
+  EnvironmentId,
   IsoDateTime,
+  ProviderDriverKind,
+  ProviderInstanceId,
   type BotDispatchRequest,
   type BotRecord,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
+
+const mockProviders = vi.hoisted(() => vi.fn<() => ReadonlyArray<ServerProvider>>(() => []));
+
+vi.mock("../../state/environments", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../state/environments")>();
+  return {
+    ...actual,
+    useEnvironmentProviders: () => new Map([[EnvironmentId.make("env-test"), mockProviders()]]),
+  };
+});
+
+vi.mock("../../hooks/useSettings", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../hooks/useSettings")>();
+  return {
+    ...actual,
+    useEnvironmentSettings: () => DEFAULT_UNIFIED_SETTINGS,
+  };
+});
+
 import { BotDetailsDrawer } from "./BotDetailsDrawer";
 
 function createTestBot(): BotRecord {
@@ -266,4 +290,138 @@ it("keeps status phrases collapsed by default, saves manual edits, and triggers 
 
   await page.getByRole("button", { name: "按当前人设重新生成" }).click();
   expect(onRegenerateStatusPhrases).toHaveBeenCalledTimes(1);
+});
+
+it("aligns effort and Fast controls for primary model in the details drawer and clears options on switch", async () => {
+  const instanceId = ProviderInstanceId.make("codex");
+  const envId = EnvironmentId.make("env-test");
+  const now = IsoDateTime.make("2026-12-24T09:00:00.000Z");
+  mockProviders.mockReturnValue([
+    {
+      instanceId,
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: now,
+      slashCommands: [],
+      skills: [],
+      models: [
+        {
+          slug: "gpt-5.4",
+          name: "GPT-5.4",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "reasoningEffort",
+                label: "Reasoning",
+                type: "select",
+                options: [
+                  { id: "medium", label: "Medium", isDefault: true },
+                  { id: "high", label: "High" },
+                ],
+              },
+              {
+                id: "serviceTier",
+                label: "Service Tier",
+                type: "select",
+                currentValue: "default",
+                options: [
+                  { id: "default", label: "Standard" },
+                  { id: "fast", label: "Fast" },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          slug: "gpt-plain",
+          name: "GPT Plain",
+          isCustom: false,
+          capabilities: { optionDescriptors: [] },
+        },
+      ],
+    },
+  ]);
+
+  const bot: BotRecord = {
+    ...createTestBot(),
+    primaryModel: `${instanceId}::gpt-5.4`,
+  };
+  const onUpdateBot = vi.fn(async () => true);
+
+  await using screen = await render(
+    <BotDetailsDrawer
+      open
+      environmentId={envId}
+      onClose={() => {}}
+      bot={bot}
+      dispatches={[]}
+      onAddKnowledge={async () => false}
+      onUndoMemory={async () => {}}
+      onUpdateBot={onUpdateBot}
+      animationDurationMs={0}
+    />,
+  );
+
+  await page.getByRole("button", { name: /主模型/ }).click();
+  const trigger = page.getByRole("button", { name: /GPT-5\.4/ });
+  await expect.element(trigger).toBeVisible();
+  expect(trigger.element().querySelector("svg.lucide-zap")).toBeNull();
+
+  await userEvent.click(trigger);
+  expect(document.querySelector("[data-composer-permissions-trigger]")).toBeNull();
+  await userEvent.click(page.getByRole("radio", { name: "High" }));
+  expect(onUpdateBot).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      primaryModel: `${instanceId}::gpt-5.4`,
+      primaryModelOptions: expect.arrayContaining([{ id: "reasoningEffort", value: "high" }]),
+    }),
+  );
+
+  await userEvent.click(page.getByRole("radio", { name: "Fast" }));
+  expect(onUpdateBot).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      primaryModel: `${instanceId}::gpt-5.4`,
+      primaryModelOptions: expect.arrayContaining([{ id: "serviceTier", value: "fast" }]),
+    }),
+  );
+
+  await screen.rerender(
+    <BotDetailsDrawer
+      open
+      environmentId={envId}
+      onClose={() => {}}
+      bot={{
+        ...bot,
+        primaryModelOptions: [
+          { id: "reasoningEffort", value: "high" },
+          { id: "serviceTier", value: "fast" },
+        ],
+      }}
+      dispatches={[]}
+      onAddKnowledge={async () => false}
+      onUndoMemory={async () => {}}
+      onUpdateBot={onUpdateBot}
+      animationDurationMs={0}
+    />,
+  );
+  expect(
+    page
+      .getByRole("button", { name: /GPT-5\.4/ })
+      .element()
+      .querySelector("svg.lucide-zap"),
+  ).not.toBeNull();
+
+  await userEvent.click(page.getByRole("option", { name: /GPT Plain/ }));
+  expect(onUpdateBot).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      primaryModel: `${instanceId}::gpt-plain`,
+      primaryModelOptions: null,
+    }),
+  );
+  mockProviders.mockReturnValue([]);
 });

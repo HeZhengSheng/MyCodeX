@@ -117,7 +117,11 @@ import {
   shouldHandleComposerAttachmentPaste,
 } from "../chat/composerAttachmentFiles";
 import { ComposerControl } from "../chat/ComposerControl";
-import { ComposerEffortColumn, describeComposerEffort } from "../chat/ComposerModelEffort";
+import {
+  ComposerEffortColumn,
+  ComposerPickerFooter,
+  describeComposerEffort,
+} from "../chat/ComposerModelEffort";
 import { ComposerPrimaryActions } from "../chat/ComposerPrimaryActions";
 import { ComposerSurface } from "../chat/ComposerSurface";
 import { ExpandedImageDialog } from "../chat/ExpandedImageDialog";
@@ -3212,6 +3216,7 @@ export function BotWorkspacePanel({
                                   triggerSuffix={primaryModelEffort.suffix}
                                   triggerDetail={primaryModelEffort.detail}
                                   effortColumn={<ComposerEffortColumn traits={botTraitsInput} />}
+                                  footer={<ComposerPickerFooter traits={botTraitsInput} />}
                                   onInstanceModelChange={(instanceId, model) =>
                                     void handleInlinePrimaryModelChange(instanceId, model)
                                   }
