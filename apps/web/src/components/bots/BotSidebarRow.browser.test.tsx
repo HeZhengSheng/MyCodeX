@@ -2,6 +2,9 @@ import {
   BotId,
   BotSessionId,
   IsoDateTime,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -52,8 +55,8 @@ function makeBot(sessions: readonly BotSession[]): BotRecord {
   };
 }
 
-it("caps expanded sidebar sub-list to main + 5 recent items, keeps selected exposed, and resets on collapse", async () => {
-  const main = makeSession("sess_main", "主对话", 0);
+it("excludes main conversation from sub-list, caps at 5 recent sub-items, keeps selected exposed, and resets on collapse", async () => {
+  const main = makeSession("sess_main", "1+1", 0);
   const sides = Array.from({ length: 7 }, (_, i) =>
     makeSession(`sess_${i + 1}`, `支线 ${i + 1}`, i + 1),
   );
@@ -79,32 +82,331 @@ it("caps expanded sidebar sub-list to main + 5 recent items, keeps selected expo
     </ul>,
   );
 
+  // Viewing a sub-conversation keeps the main card clickable without aria-current="page".
+  const mainCardButton = screen.container.querySelector("li > div > button")!;
+  expect(mainCardButton.getAttribute("aria-current")).toBeNull();
+
+  // Hover the main card: action controls reveal in Row 1 without overlapping the subtitle row.
+  await userEvent.hover(mainCardButton);
   const expandRowButton = screen.getByRole("button", { name: "对话列表 · Alam" });
+  const expandRect = expandRowButton.element().getBoundingClientRect();
+  const subtitleRowRect = mainCardButton.querySelector("span.mt-0\\.5")?.getBoundingClientRect();
+  expect(subtitleRowRect).toBeTruthy();
+  expect(expandRect.bottom).toBeLessThanOrEqual((subtitleRowRect?.top ?? 0) + 2);
   await userEvent.click(expandRowButton);
 
-  // Main + top 5 (支线 7..3) + out-of-window selected (支线 1) = 7 visible, 1 hidden (支线 2).
-  await expect.element(screen.getByRole("button", { name: "主对话" })).toBeVisible();
+  // Main session (1+1) is never duplicated in the sub-list.
+  expect(screen.container.querySelector("ul ul")?.textContent).not.toContain("1+1");
+  // Top 5 (支线 7..3) + out-of-window selected (支线 1) = 6 visible, 1 hidden (支线 2).
   await expect.element(screen.getByRole("button", { name: /支线 7/ })).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: /支线 1/ })).toBeVisible();
+  const selectedSub = screen.getByRole("button", { name: /支线 1/ });
+  await expect.element(selectedSub).toBeVisible();
+  await expect.element(selectedSub).toHaveAttribute("aria-current", "page");
   expect(screen.container.textContent).not.toContain("支线 2");
 
-  const showMoreBtn = screen.getByRole("button", { name: "展开更多（剩余 1 条）" });
+  const showMoreBtn = screen.getByRole("button", { name: "展开其余 1 条" });
   await userEvent.click(showMoreBtn);
   await expect.element(screen.getByRole("button", { name: /支线 2/ })).toBeVisible();
 
   const collapseBtn = screen.getByRole("button", { name: "收起" });
   await userEvent.click(collapseBtn);
   expect(screen.container.textContent).not.toContain("支线 2");
-  await expect.element(screen.getByRole("button", { name: "展开更多（剩余 1 条）" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "展开其余 1 条" })).toBeVisible();
 
   // Expand all, then collapse and reopen the Bot row: show-more state resets cleanly.
-  await userEvent.click(screen.getByRole("button", { name: "展开更多（剩余 1 条）" }));
+  await userEvent.click(screen.getByRole("button", { name: "展开其余 1 条" }));
   await expect.element(screen.getByRole("button", { name: /支线 2/ })).toBeVisible();
 
   await userEvent.click(expandRowButton);
   await userEvent.click(expandRowButton);
   expect(screen.container.textContent).not.toContain("支线 2");
-  await expect.element(screen.getByRole("button", { name: "展开更多（剩余 1 条）" })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "展开其余 1 条" })).toBeVisible();
+});
+
+it("hides expand arrow when a bot only has its main conversation", async () => {
+  const main = makeSession("sess_main", "主对话", 0);
+  const bot = makeBot([main]);
+  await using screen = await render(
+    <ul>
+      <BotSidebarRow
+        bot={bot}
+        summary="最近动态"
+        latestAt={IsoDateTime.make("2026-12-24T10:00:00.000Z")}
+        dispatches={[]}
+        conversations={botConversationList([main], [])}
+        directory={[bot]}
+        projects={new Map()}
+        selectedId="sess_main"
+        onOpenConversation={vi.fn()}
+        active
+        onOpen={vi.fn()}
+      />
+    </ul>,
+  );
+
+  expect(screen.container.querySelector('button[aria-label="对话列表 · Alam"]')).toBeNull();
+  expect(screen.container.querySelector("li > div > button")?.getAttribute("aria-current")).toBe(
+    "page",
+  );
+});
+
+it("separates running teal ring from unread blue dot, preserves collab timestamps, and resets cleanly", async () => {
+  const nowIso = IsoDateTime.make("2026-12-25T10:00:00.000Z");
+  const main = makeSession("sess_main", "主对话", 0);
+  const runningSide: BotSession = {
+    ...makeSession("sess_side_run", "子任务讨论", 5),
+    messages: [
+      {
+        id: "m_run",
+        role: "bot",
+        sender: "Alam",
+        text: "",
+        status: "running",
+        createdAt: nowIso,
+        startedAt: nowIso,
+      },
+    ],
+  };
+  const unreadSide = makeSession("sess_side_unread", "未读结果讨论", 4);
+  const collabDispatch: BotDispatchRequest = {
+    id: "disp_collab",
+    source: {
+      kind: "project",
+      projectId: ProjectId.make("proj_1"),
+      threadId: ThreadId.make("thread_1"),
+      messageId: "msg_1" as never,
+    },
+    botId: BOT_ID,
+    botName: "Alam",
+    mode: "ask",
+    sourceTitle: "一个非常非常长的协作会话标题用来测试截断后是否还能保住标签和时间",
+    summary: "协作",
+    status: "completed",
+    depth: 1,
+    callChain: [BOT_ID],
+    createdAt: IsoDateTime.make("2026-12-25T09:00:00.000Z"),
+    updatedAt: IsoDateTime.make("2026-12-25T09:30:00.000Z"),
+  };
+  const botRunning = makeBot([main, runningSide, unreadSide]);
+  const conversations = botConversationList(botRunning.sessions!, [collabDispatch]);
+
+  await using screen = await render(
+    <ul>
+      <BotSidebarRow
+        bot={botRunning}
+        summary="上轮摘要"
+        latestAt={nowIso}
+        dispatches={[collabDispatch]}
+        conversations={conversations}
+        directory={[botRunning]}
+        projects={new Map([[ProjectId.make("proj_1"), "MX Code"]])}
+        selectedId={undefined}
+        unreadCount={2}
+        unreadConversationIds={new Set([unreadSide.id])}
+        onOpenConversation={vi.fn()}
+        active={false}
+        onOpen={vi.fn()}
+      />
+    </ul>,
+  );
+
+  // Main card shows running emerald-green ring, NO blue unread dot on avatar, and unread beside timestamp.
+  expect(screen.container.querySelector('[data-avatar-status="running"]')?.className).toContain(
+    "ring-success",
+  );
+  expect(screen.container.querySelector('[data-avatar-unread="true"]')).toBeNull();
+  const rowUnread = screen.container.querySelector('[data-row-unread="true"]');
+  expect(rowUnread).not.toBeNull();
+  expect(rowUnread?.textContent).toBe("2");
+
+  const mainCardButton = screen.container.querySelector("li > div > button")!;
+  await userEvent.hover(mainCardButton);
+  await userEvent.click(screen.getByRole("button", { name: "对话列表 · Alam" }));
+
+  // Running sub-conversation shows running ring; unread sub-conversation shows blue dot.
+  const runBtn = screen.getByRole("button", { name: /子任务讨论/ });
+  const unreadBtn = screen.getByRole("button", { name: /未读结果讨论/ });
+  expect(runBtn.element().querySelector('[data-conversation-status="running"]')).not.toBeNull();
+  expect(unreadBtn.element().querySelector('[data-conversation-status="unread"]')).not.toBeNull();
+
+  // Collaboration row keeps BOTH the 协作 badge and a non-empty timestamp right column.
+  const collabBtn = screen.getByRole("button", { name: /一个非常非常长的协作会话标题/ });
+  expect(collabBtn.element().textContent).toContain("协作");
+  const collabTimeSpan = collabBtn.element().lastElementChild;
+  expect(collabTimeSpan?.textContent?.trim().length).toBeGreaterThan(0);
+  expect(collabTimeSpan?.textContent?.trim()).not.toBe("协作");
+
+  // Completing/stopping the running message clears BOTH main card and sub-row running rings cleanly.
+  const settledSide: BotSession = {
+    ...runningSide,
+    messages: [{ ...runningSide.messages[0]!, status: "interrupted", completedAt: nowIso }],
+  };
+  const settledBot = makeBot([main, settledSide, unreadSide]);
+  await screen.rerender(
+    <ul>
+      <BotSidebarRow
+        bot={settledBot}
+        summary="上轮摘要"
+        latestAt={nowIso}
+        dispatches={[collabDispatch]}
+        conversations={botConversationList(settledBot.sessions!, [collabDispatch])}
+        directory={[settledBot]}
+        projects={new Map([[ProjectId.make("proj_1"), "MX Code"]])}
+        selectedId={undefined}
+        unreadCount={0}
+        unreadConversationIds={new Set()}
+        onOpenConversation={vi.fn()}
+        active={false}
+        onOpen={vi.fn()}
+      />
+    </ul>,
+  );
+  expect(screen.container.querySelector('[data-avatar-status="running"]')).toBeNull();
+  expect(screen.container.querySelector('[data-row-unread="true"]')).toBeNull();
+  expect(screen.container.querySelector('[data-conversation-status="running"]')).toBeNull();
+  expect(screen.container.querySelector('[data-conversation-status="unread"]')).toBeNull();
+});
+
+it("renders A0/A3 provider badges on main cards, dims paused avatars without ||, handles single/missing states, and omits badges on sub-conversations", async () => {
+  const main = makeSession("sess_main", "主对话", 0);
+  const side = makeSession("sess_side", "支线讨论", 1);
+  const pausedBot = { ...makeBot([main, side]), name: "Cody", paused: true };
+  const conversations = botConversationList([main, side], []);
+
+  await using screen = await render(
+    <ul>
+      <BotSidebarRow
+        bot={pausedBot}
+        summary="已暂停"
+        latestAt={IsoDateTime.make("2026-12-25T10:00:00.000Z")}
+        now={Date.parse("2026-12-25T10:00:00.000Z")}
+        providerBadge={{
+          kind: "provider",
+          instanceId: ProviderInstanceId.make("antigravity_3"),
+          driverKind: ProviderDriverKind.make("antigravity"),
+          displayName: "Antigravity 3",
+          accentColor: undefined,
+          acpRegistryAgentId: undefined,
+          acpRegistryIconUrl: undefined,
+          shortLabel: "A3",
+          unavailable: false,
+          statusReason: null,
+          fiveHourRemainingPercent: 72,
+          fiveHourResetsAt: undefined,
+          weeklyRemainingPercent: null,
+          weeklyResetsAt: undefined,
+          quotaUnavailableReason: null,
+          tone: null,
+        }}
+        dispatches={[]}
+        conversations={conversations}
+        directory={[pausedBot]}
+        projects={new Map()}
+        selectedId={undefined}
+        onOpenConversation={vi.fn()}
+        active={false}
+        onOpen={vi.fn()}
+      />
+    </ul>,
+  );
+
+  // Main card shows A3 badge dimmed with paused avatar and NO || pause icon.
+  const badge = screen.container.querySelector<HTMLElement>(
+    '[data-bot-provider-badge="provider"]',
+  )!;
+  expect(badge.getAttribute("data-bot-provider-label")).toBe("A3");
+  expect(badge.textContent).toContain("A3");
+  expect(badge.className).toContain("grayscale");
+  expect(screen.container.querySelector(".lucide-pause")).toBeNull();
+  await userEvent.hover(badge);
+  await vi.waitFor(() => {
+    const popup = document.querySelector('[data-slot="tooltip-popup"]:not([data-ending-style])');
+    expect(popup?.textContent).toContain("Antigravity 3");
+    expect(popup?.textContent).toContain("72%");
+  });
+  await userEvent.unhover(badge);
+
+  // Sub-conversations never carry provider badges.
+  await userEvent.hover(screen.container.querySelector("li > div > button")!);
+  await userEvent.click(screen.getByRole("button", { name: "对话列表 · Cody" }));
+  expect(screen.container.querySelector("ul ul [data-bot-provider-badge]")).toBeNull();
+
+  // Single-account renders icon only (no short label).
+  await screen.rerender(
+    <ul>
+      <BotSidebarRow
+        bot={{ ...pausedBot, paused: false }}
+        summary="正常"
+        latestAt={IsoDateTime.make("2026-12-25T10:00:00.000Z")}
+        providerBadge={{
+          kind: "provider",
+          instanceId: ProviderInstanceId.make("codex"),
+          driverKind: ProviderDriverKind.make("codex"),
+          displayName: "Codex",
+          accentColor: undefined,
+          acpRegistryAgentId: undefined,
+          acpRegistryIconUrl: undefined,
+          shortLabel: null,
+          unavailable: false,
+          statusReason: null,
+          fiveHourRemainingPercent: null,
+          fiveHourResetsAt: undefined,
+          weeklyRemainingPercent: null,
+          weeklyResetsAt: undefined,
+          quotaUnavailableReason: null,
+          tone: null,
+        }}
+        dispatches={[]}
+        conversations={conversations}
+        directory={[pausedBot]}
+        projects={new Map()}
+        selectedId={undefined}
+        onOpenConversation={vi.fn()}
+        active={false}
+        onOpen={vi.fn()}
+      />
+    </ul>,
+  );
+  const singleBadge = screen.container.querySelector<HTMLElement>(
+    '[data-bot-provider-badge="provider"]',
+  )!;
+  expect(singleBadge.getAttribute("data-bot-provider-label")).toBeNull();
+  expect(singleBadge.textContent?.trim()).toBe("");
+  await userEvent.hover(singleBadge);
+  await vi.waitFor(() => {
+    const popup = document.querySelector('[data-slot="tooltip-popup"]:not([data-ending-style])');
+    expect(popup?.textContent).toContain("暂无额度数据");
+  });
+  await userEvent.unhover(singleBadge);
+
+  // Unconfigured shows restrained placeholder.
+  await screen.rerender(
+    <ul>
+      <BotSidebarRow
+        bot={{ ...pausedBot, paused: false }}
+        summary="未配"
+        latestAt={IsoDateTime.make("2026-12-25T10:00:00.000Z")}
+        providerBadge={{ kind: "unconfigured" }}
+        dispatches={[]}
+        conversations={conversations}
+        directory={[pausedBot]}
+        projects={new Map()}
+        selectedId={undefined}
+        onOpenConversation={vi.fn()}
+        active={false}
+        onOpen={vi.fn()}
+      />
+    </ul>,
+  );
+  const placeholder = screen.container.querySelector<HTMLElement>(
+    '[data-bot-provider-badge="unconfigured"]',
+  )!;
+  expect(placeholder.getAttribute("data-bot-provider-unavailable")).toBe("true");
+  await userEvent.hover(placeholder);
+  await vi.waitFor(() => {
+    const popup = document.querySelector('[data-slot="tooltip-popup"]:not([data-ending-style])');
+    expect(popup?.textContent).toContain("未配置提供方");
+  });
 });
 
 it("renders concise source-based live running status with trailing queue count and keeps critical states factual", async () => {

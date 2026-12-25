@@ -5,6 +5,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  CircleDashedIcon,
   FolderInputIcon,
   MessageSquarePlusIcon,
   MoreHorizontalIcon,
@@ -29,9 +30,16 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "../ui/menu";
+import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { BotAvatar } from "./BotAvatar";
 import {
+  formatBotProviderBadgeTooltip,
+  type BotProviderBadgeInfo,
+} from "./botSidebarProviderBadge";
+import {
   botCollaborationLabels,
+  isBotConversationRunning,
   partitionBotSidebarConversations,
   type BotConversation,
 } from "./botConversations";
@@ -41,10 +49,74 @@ interface VirtualPointAnchor {
   getBoundingClientRect: () => DOMRect;
 }
 
+function BotProviderBadgeChip({
+  info,
+  paused,
+  now,
+}: {
+  info: BotProviderBadgeInfo;
+  paused: boolean;
+  now: number;
+}) {
+  const gt = useGT();
+  const tooltip = formatBotProviderBadgeTooltip(info, now, gt);
+  const isMuted = info.kind !== "provider" || info.unavailable;
+  const hasShortLabel = info.kind === "provider" && info.shortLabel !== null;
+
+  return (
+    <SharedTooltipTrigger
+      label={tooltip}
+      render={
+        <span
+          aria-hidden
+          data-bot-provider-badge={info.kind}
+          data-bot-provider-label={
+            info.kind === "provider" ? (info.shortLabel ?? undefined) : undefined
+          }
+          data-bot-provider-unavailable={isMuted ? "true" : undefined}
+          className={cn(
+            "pointer-events-auto absolute -right-1 -bottom-0.5 inline-flex h-4 items-center justify-center rounded-full border ring-2 ring-sidebar select-none",
+            hasShortLabel ? "gap-0.5 px-1" : "w-4",
+            isMuted
+              ? "border-border/70 bg-muted text-muted-foreground"
+              : "border-border/80 bg-card text-foreground",
+            paused && "grayscale-65 opacity-80",
+          )}
+        >
+          {info.kind === "provider" ? (
+            <>
+              <ProviderInstanceIcon
+                driverKind={info.driverKind}
+                displayName={info.displayName}
+                accentColor={info.accentColor}
+                acpRegistryAgentId={info.acpRegistryAgentId}
+                acpRegistryIconUrl={info.acpRegistryIconUrl}
+                showBadge={false}
+                size="compact"
+                className="size-2.75"
+                iconClassName="size-2.75"
+              />
+              {hasShortLabel ? (
+                <span className="text-4xs leading-none font-bold tracking-tight tabular-nums">
+                  {info.shortLabel}
+                </span>
+              ) : null}
+            </>
+          ) : (
+            <CircleDashedIcon aria-hidden className="size-2.5 shrink-0" />
+          )}
+        </span>
+      }
+    />
+  );
+}
+
 export function BotSidebarRow({
   bot,
   summary,
   latestAt,
+  now = 0,
+  providerBadge,
   dispatches,
   conversations,
   directory,
@@ -55,6 +127,7 @@ export function BotSidebarRow({
   onOpen,
   pinned = false,
   unreadCount = 0,
+  unreadConversationIds,
   groups = [],
   currentGroupId = null,
   onTogglePin,
@@ -69,6 +142,8 @@ export function BotSidebarRow({
   bot: BotRecord;
   summary: string;
   latestAt: string;
+  now?: number;
+  providerBadge?: BotProviderBadgeInfo;
   dispatches: readonly BotDispatchRequest[];
   conversations: readonly BotConversation[];
   directory: readonly BotRecord[];
@@ -79,6 +154,7 @@ export function BotSidebarRow({
   onOpen: () => void;
   pinned?: boolean;
   unreadCount?: number;
+  unreadConversationIds?: ReadonlySet<string>;
   groups?: readonly BotSidebarGroup[];
   currentGroupId?: string | null;
   onTogglePin?: () => void;
@@ -116,6 +192,16 @@ export function BotSidebarRow({
   const relativeTime = (timestamp: string) => formatRelativeTimeLabel(timestamp, undefined, m);
 
   const previewText = sidebarStatus.text;
+  const { mainEntry, visibleEntries, hiddenCount, canCollapse } = partitionBotSidebarConversations(
+    conversations,
+    selectedId,
+    showAllConversations,
+  );
+  const hasSubConversations = visibleEntries.length > 0 || hiddenCount > 0 || canCollapse;
+  const isMainSelected = active && (!selectedId || selectedId === mainEntry?.id);
+  const isSubSelected = active && !isMainSelected;
+  const showActionsAlways = expanded || menuOpen;
+  const actionSpacerClass = hasSubConversations ? "min-w-12" : "min-w-6";
 
   const openContextMenu = (clientX: number, clientY: number) => {
     setContextAnchor({
@@ -134,22 +220,26 @@ export function BotSidebarRow({
         }}
         className={cn(
           "relative flex items-center rounded-xl text-sidebar-foreground transition-colors hover:bg-sidebar-row-hover",
-          active && "bg-sidebar-row-active hover:bg-sidebar-row-active",
+          isMainSelected && "bg-sidebar-row-active hover:bg-sidebar-row-active",
+          isSubSelected && "bg-sidebar-row-hover/55 ring-1 ring-inset ring-sidebar-border/80",
           bot.paused && !active && "opacity-65",
         )}
       >
         <button
           type="button"
-          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2 py-1.75 text-left focus-visible:outline-ring"
-          aria-current={active ? "page" : undefined}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.75 text-left focus-visible:outline-ring"
+          aria-current={isMainSelected ? "page" : undefined}
           onClick={onOpen}
         >
           <BotAvatar
             {...bot}
             size="md"
             status={status}
-            unreadCount={unreadCount}
-            aria-label={unreadCount > 0 ? gt("{count} 条未读", { count: unreadCount }) : undefined}
+            cornerBadge={
+              providerBadge ? (
+                <BotProviderBadgeChip info={providerBadge} paused={bot.paused} now={now} />
+              ) : null
+            }
           />
 
           <span className="min-w-0 flex-1">
@@ -160,20 +250,44 @@ export function BotSidebarRow({
                   <span
                     className={cn(
                       "max-w-22 shrink-0 truncate rounded-sm border border-border/70 px-1.5 py-0.5 text-2xs leading-none font-medium text-muted-foreground",
-                      active ? "bg-sidebar" : "bg-card",
+                      isMainSelected ? "bg-sidebar" : "bg-card",
                     )}
                   >
                     {bot.roleTitle}
                   </span>
                 ) : null}
               </span>
-              <span className="shrink-0 text-2xs text-sidebar-muted-foreground/80 tabular-nums">
+              <span
+                className={cn(
+                  "shrink-0 text-right text-2xs text-sidebar-muted-foreground/80 tabular-nums",
+                  showActionsAlways
+                    ? cn("invisible", actionSpacerClass)
+                    : cn(
+                        "pointer-coarse:invisible pointer-fine:group-hover/bot-row:invisible pointer-fine:group-focus-within/bot-row:invisible",
+                        hasSubConversations
+                          ? "pointer-coarse:min-w-12 pointer-fine:group-hover/bot-row:min-w-12 pointer-fine:group-focus-within/bot-row:min-w-12"
+                          : "pointer-coarse:min-w-6 pointer-fine:group-hover/bot-row:min-w-6 pointer-fine:group-focus-within/bot-row:min-w-6",
+                      ),
+                )}
+              >
                 {needsConfirmation ? (
                   <span className="inline-flex h-4.5 items-center rounded-full bg-warning/15 px-1.5 text-3xs font-semibold text-warning">
                     {gt("待确认")}
                   </span>
                 ) : (
-                  relativeTime(latestAt)
+                  <span className="inline-flex items-center justify-end gap-1 whitespace-nowrap">
+                    <span>{relativeTime(latestAt)}</span>
+                    {unreadCount > 0 ? (
+                      <span
+                        role="img"
+                        aria-label={gt("{count} 条未读", { count: unreadCount })}
+                        data-row-unread="true"
+                        className="grid h-4 min-w-4 shrink-0 place-items-center rounded-full bg-info px-1 text-3xs leading-none font-bold text-white tabular-nums"
+                      >
+                        {unreadCount > 99 ? "99+" : unreadCount}
+                      </span>
+                    ) : null}
+                  </span>
                 )}
               </span>
             </span>
@@ -197,17 +311,14 @@ export function BotSidebarRow({
           </span>
         </button>
 
-        {/* Bottom-right floating hover actions like prototype */}
         <div
           className={cn(
-            "absolute right-1.5 bottom-1.5 flex items-center gap-0.5 rounded-md p-0.5 transition-opacity",
-            active ? "bg-sidebar-row-active" : "bg-sidebar-row-hover",
-            !expanded &&
-              !menuOpen &&
-              "pointer-fine:opacity-0 pointer-fine:group-hover/bot-row:opacity-100 pointer-fine:group-focus-within/bot-row:opacity-100",
+            "absolute top-1.5 right-1.5 z-10 flex items-center gap-0.5 rounded-md transition-opacity",
+            !showActionsAlways &&
+              "pointer-events-none opacity-0 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 pointer-fine:group-hover/bot-row:pointer-events-auto pointer-fine:group-hover/bot-row:opacity-100 pointer-fine:group-focus-within/bot-row:pointer-events-auto pointer-fine:group-focus-within/bot-row:opacity-100",
           )}
         >
-          {conversations.length > 0 ? (
+          {hasSubConversations ? (
             <button
               type="button"
               aria-label={gt("对话列表 · {name}", { name: bot.name })}
@@ -217,7 +328,7 @@ export function BotSidebarRow({
                 setExpanded(next);
                 if (!next) setShowAllConversations(false);
               }}
-              className="grid size-5.5 shrink-0 place-items-center rounded-sm text-sidebar-muted-foreground hover:bg-card hover:text-sidebar-foreground focus-visible:outline-ring"
+              className="grid size-5.5 shrink-0 cursor-pointer place-items-center rounded-sm text-sidebar-muted-foreground hover:bg-card hover:text-sidebar-foreground focus-visible:outline-ring"
             >
               {expanded ? (
                 <ChevronDownIcon aria-hidden className="size-3.5" />
@@ -330,82 +441,84 @@ export function BotSidebarRow({
         </div>
       </div>
 
-      {expanded && conversations.length > 0 ? (
-        <ul className="ms-6.5 my-0.5 space-y-0.5 border-s border-sidebar-border ps-2.5">
-          {(() => {
-            const { mainEntry, visibleEntries, hiddenCount, canCollapse } =
-              partitionBotSidebarConversations(conversations, selectedId, showAllConversations);
+      {expanded && hasSubConversations ? (
+        <ul className="ms-[27px] my-0.5 space-y-0.5 border-s border-sidebar-border ps-2.5">
+          {visibleEntries.map((entry) => {
+            const { title } =
+              entry.kind === "direct"
+                ? { title: entry.session.title }
+                : botCollaborationLabels(entry, directory, projects, {
+                    project: gt("项目"),
+                    bot: gt("Bot"),
+                    title: gt("协作会话"),
+                  });
+            const selected = entry.id === selectedId;
+            const entryRunning = isBotConversationRunning(entry);
+            const entryUnread = unreadConversationIds?.has(entry.id) ?? false;
             return (
-              <>
-                {visibleEntries.map((entry) => {
-                  const isMain = entry.kind === "direct" && entry.id === mainEntry?.id;
-                  const { title } =
-                    entry.kind === "direct"
-                      ? {
-                          title:
-                            isMain &&
-                            (entry.session.title === "默认对话" || entry.session.title === "新对话")
-                              ? gt("主对话")
-                              : entry.session.title,
-                        }
-                      : botCollaborationLabels(entry, directory, projects, {
-                          project: gt("项目"),
-                          bot: gt("Bot"),
-                          title: gt("协作会话"),
-                        });
-                  const selected = entry.id === selectedId;
-                  return (
-                    <li key={entry.id}>
-                      <button
-                        type="button"
-                        aria-current={selected ? "page" : undefined}
-                        className={cn(
-                          "flex w-full min-w-0 items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-left text-xs hover:bg-sidebar-row-hover focus-visible:outline-ring",
-                          selected
-                            ? "bg-sidebar-row-active font-medium text-sidebar-foreground"
-                            : "text-sidebar-muted-foreground",
-                        )}
-                        onClick={() => onOpenConversation(entry)}
-                      >
-                        <span className="truncate">{title}</span>
-                        {entry.kind === "collaboration" ? (
-                          <span className="shrink-0 rounded-sm bg-card px-1.5 py-0.5 text-3xs text-muted-foreground">
-                            {gt("协作")}
-                          </span>
-                        ) : !isMain ? (
-                          <span className="shrink-0 text-3xs text-sidebar-muted-foreground/75 tabular-nums">
-                            {relativeTime(entry.updatedAt)}
-                          </span>
-                        ) : null}
-                      </button>
-                    </li>
-                  );
-                })}
-                {hiddenCount > 0 || canCollapse ? (
-                  <li>
-                    <button
-                      type="button"
-                      onClick={() => setShowAllConversations((prev) => !prev)}
-                      className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-left text-2xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-ring"
-                    >
-                      <ChevronDownIcon
-                        aria-hidden
-                        className={cn(
-                          "size-3 shrink-0 transition-transform",
-                          showAllConversations && canCollapse && "rotate-180",
-                        )}
+              <li key={entry.id}>
+                <button
+                  type="button"
+                  aria-current={selected ? "page" : undefined}
+                  className={cn(
+                    "flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-xs hover:bg-sidebar-row-hover focus-visible:outline-ring",
+                    selected
+                      ? "bg-sidebar-row-active font-medium text-sidebar-foreground"
+                      : "text-sidebar-muted-foreground",
+                  )}
+                  onClick={() => onOpenConversation(entry)}
+                >
+                  <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                    {entryRunning ? (
+                      <span
+                        role="img"
+                        aria-label={gt("正在执行")}
+                        data-conversation-status="running"
+                        className="size-2.5 shrink-0 rounded-full border-2 border-success"
                       />
-                      <span>
-                        {showAllConversations && canCollapse
-                          ? gt("收起")
-                          : gt("展开更多（剩余 {count} 条）", { count: hiddenCount })}
+                    ) : null}
+                    {entryUnread ? (
+                      <span
+                        role="img"
+                        aria-label={gt("未读")}
+                        data-conversation-status="unread"
+                        className="size-1.75 shrink-0 rounded-full bg-info"
+                      />
+                    ) : null}
+                    <span className="min-w-0 truncate">{title}</span>
+                    {entry.kind === "collaboration" ? (
+                      <span className="shrink-0 rounded-sm bg-card px-1.5 py-0.5 text-3xs leading-none text-muted-foreground">
+                        {gt("协作")}
                       </span>
-                    </button>
-                  </li>
-                ) : null}
-              </>
+                    ) : null}
+                  </span>
+                  <span className="shrink-0 text-3xs text-sidebar-muted-foreground/75 tabular-nums">
+                    {relativeTime(entry.updatedAt)}
+                  </span>
+                </button>
+              </li>
             );
-          })()}
+          })}
+          {hiddenCount > 0 || canCollapse ? (
+            <li>
+              <button
+                type="button"
+                onClick={() => setShowAllConversations((prev) => !prev)}
+                className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-left text-2xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-ring"
+              >
+                {showAllConversations && canCollapse ? (
+                  <ChevronDownIcon aria-hidden className="size-3 shrink-0" />
+                ) : (
+                  <ChevronRightIcon aria-hidden className="size-3 shrink-0" />
+                )}
+                <span>
+                  {showAllConversations && canCollapse
+                    ? gt("收起")
+                    : gt("展开其余 {count} 条", { count: hiddenCount })}
+                </span>
+              </button>
+            </li>
+          ) : null}
         </ul>
       ) : null}
     </li>

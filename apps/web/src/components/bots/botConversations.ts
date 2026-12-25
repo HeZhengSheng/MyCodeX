@@ -124,6 +124,12 @@ export function botConversationSearch(entry: BotConversation | undefined) {
       : {};
 }
 
+export function isBotConversationRunning(entry: BotConversation): boolean {
+  return entry.kind === "direct"
+    ? entry.session.messages.some((message) => message.status === "running")
+    : entry.dispatches.some((dispatch) => dispatch.status === "running");
+}
+
 export function partitionBotSidebarConversations(
   conversations: readonly BotConversation[],
   selectedId: string | undefined,
@@ -146,7 +152,7 @@ export function partitionBotSidebarConversations(
   if (otherEntries.length <= limit) {
     return {
       mainEntry,
-      visibleEntries: [...(mainEntry ? [mainEntry] : []), ...otherEntries],
+      visibleEntries: otherEntries,
       hiddenCount: 0,
       canCollapse: false,
     };
@@ -162,7 +168,7 @@ export function partitionBotSidebarConversations(
 
   return {
     mainEntry,
-    visibleEntries: [...(mainEntry ? [mainEntry] : []), ...visibleOthers],
+    visibleEntries: visibleOthers,
     hiddenCount: Math.max(0, otherEntries.length - visibleOthers.length),
     canCollapse,
   };

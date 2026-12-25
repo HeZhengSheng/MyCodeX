@@ -1,6 +1,6 @@
 import type { BotRecord } from "@t3tools/contracts";
-import { BotIcon, PauseIcon, UserIcon } from "lucide-react";
-import { type CSSProperties, useState } from "react";
+import { BotIcon, UserIcon } from "lucide-react";
+import { type CSSProperties, type ReactNode, useState } from "react";
 import { cn } from "~/lib/utils";
 import { useUserProfile } from "../../state/userProfile";
 import { resolveBotAccentColor } from "./botTheme";
@@ -43,14 +43,14 @@ export function BotAvatar({
   avatarColor,
   size = "default",
   status = null,
-  unreadCount = 0,
   accentRing = false,
+  cornerBadge,
   className,
 }: Partial<BotAvatarIdentity> & {
   size?: keyof typeof avatarSizes;
   status?: "running" | "needs_confirmation" | "paused" | null;
-  unreadCount?: number;
   accentRing?: boolean;
+  cornerBadge?: ReactNode;
   className?: string;
 }) {
   const mascot = avatar?.startsWith("mascot:") ? avatar.slice(7) : null;
@@ -68,21 +68,21 @@ export function BotAvatar({
           backgroundColor: `color-mix(in srgb, ${accent} 26%, var(--card))`,
           border: `1px solid color-mix(in srgb, ${accent} 35%, transparent)`,
         }),
-    ...(status === "running"
-      ? { boxShadow: `0 0 0 2px var(--sidebar), 0 0 0 3.5px ${accent}` }
-      : accentRing
-        ? {
-            boxShadow: `0 0 0 2px var(--background), 0 0 0 3.5px color-mix(in srgb, ${accent} 70%, transparent)`,
-          }
-        : undefined),
+    ...(status !== "running" && accentRing
+      ? {
+          boxShadow: `0 0 0 2px var(--background), 0 0 0 3.5px color-mix(in srgb, ${accent} 70%, transparent)`,
+        }
+      : undefined),
   };
 
   const avatarNode = (
     <span
       aria-hidden
+      data-avatar-status={status ?? undefined}
       className={cn(
         "grid shrink-0 place-items-center overflow-hidden leading-none font-bold select-none",
         avatarSizes[size],
+        status === "running" && "ring-2 ring-success ring-offset-2 ring-offset-sidebar",
         status === "paused" && "grayscale-65 brightness-90",
         className,
       )}
@@ -105,8 +105,9 @@ export function BotAvatar({
     </span>
   );
 
-  const showBadge = Boolean(status) || unreadCount > 0;
-  if (!showBadge) {
+  const hasCornerBadge = cornerBadge !== undefined && cornerBadge !== null && cornerBadge !== false;
+  const showOverlay = status === "needs_confirmation" || hasCornerBadge;
+  if (!showOverlay) {
     return avatarNode;
   }
 
@@ -116,31 +117,15 @@ export function BotAvatar({
       {status === "needs_confirmation" ? (
         <span
           aria-hidden
-          className="absolute -right-0.5 -bottom-0.5 grid size-4 place-items-center rounded-full bg-warning text-3xs leading-none font-bold text-warning-foreground ring-2 ring-sidebar"
+          className={cn(
+            "absolute grid size-4 place-items-center rounded-full bg-warning text-3xs leading-none font-bold text-warning-foreground ring-2 ring-sidebar",
+            hasCornerBadge ? "-top-1 -right-1" : "-right-0.5 -bottom-0.5",
+          )}
         >
           !
         </span>
-      ) : status === "running" ? (
-        <span
-          aria-hidden
-          className="absolute -right-0.5 -bottom-0.5 size-3 rounded-full bg-info ring-2 ring-sidebar"
-        />
-      ) : status === "paused" ? (
-        <span
-          aria-hidden
-          className="absolute -right-0.5 -bottom-0.5 grid size-4 place-items-center rounded-full bg-muted text-muted-foreground ring-2 ring-sidebar"
-        >
-          <PauseIcon className="size-2.5" />
-        </span>
-      ) : unreadCount > 0 ? (
-        <span
-          aria-hidden
-          style={{ backgroundColor: accent }}
-          className="absolute -right-1 -bottom-1 grid h-4 min-w-4 place-items-center rounded-full px-1 text-3xs leading-none font-bold text-white tabular-nums ring-2 ring-sidebar"
-        >
-          {unreadCount > 99 ? "99+" : unreadCount}
-        </span>
       ) : null}
+      {hasCornerBadge ? cornerBadge : null}
     </span>
   );
 }

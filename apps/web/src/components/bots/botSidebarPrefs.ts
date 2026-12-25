@@ -456,6 +456,18 @@ export function toggleBotUnreadFlag(botId: string, unread: boolean) {
   });
 }
 
+export function getBotUnreadConversationIds(
+  bot: BotRecord,
+  dispatches: readonly BotDispatchRequest[],
+  prefs: BotSidebarPrefs,
+): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const entry of collectBotUnreadEntries(bot, dispatches, prefs)) {
+    ids.add(entry.target.kind === "direct" ? entry.target.sessionId : entry.target.collaborationId);
+  }
+  return ids;
+}
+
 export function getBotUnreadCount(
   bot: BotRecord,
   dispatches: readonly BotDispatchRequest[],

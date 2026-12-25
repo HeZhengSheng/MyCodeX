@@ -15,6 +15,7 @@ import {
   botConversationList,
   deriveBotCollaborationMinimapItems,
   deriveBotDirectMinimapItems,
+  isBotConversationRunning,
   isBotSessionEmpty,
   matchesBotConversationQuery,
   partitionBotSidebarConversations,
@@ -74,7 +75,7 @@ function makeDispatch(
 }
 
 describe("partitionBotSidebarConversations", () => {
-  it("pins main conversation, caps active others at 5, and preserves an out-of-window selection", () => {
+  it("excludes main conversation from sub-list, caps active others at 5, and preserves an out-of-window selection", () => {
     const main = makeSession("sess_main", "主对话", 0, 1);
     const sides = Array.from({ length: 7 }, (_, i) =>
       makeSession(`sess_${i + 1}`, `支线 ${i + 1}`, i + 1, i + 10),
@@ -86,7 +87,6 @@ describe("partitionBotSidebarConversations", () => {
     const collapsed = partitionBotSidebarConversations(conversations, undefined, false);
     expect(collapsed.mainEntry?.id).toBe(main.id);
     expect(collapsed.visibleEntries.map((entry) => entry.id)).toEqual([
-      main.id,
       collabId,
       "sess_7",
       "sess_6",
@@ -98,7 +98,6 @@ describe("partitionBotSidebarConversations", () => {
 
     const withOlderSelected = partitionBotSidebarConversations(conversations, "sess_1", false);
     expect(withOlderSelected.visibleEntries.map((entry) => entry.id)).toEqual([
-      main.id,
       collabId,
       "sess_7",
       "sess_6",
@@ -110,9 +109,78 @@ describe("partitionBotSidebarConversations", () => {
     expect(withOlderSelected.canCollapse).toBe(true);
 
     const expanded = partitionBotSidebarConversations(conversations, undefined, true);
-    expect(expanded.visibleEntries).toHaveLength(9);
+    expect(expanded.visibleEntries).toHaveLength(8);
+    expect(expanded.visibleEntries.some((entry) => entry.id === main.id)).toBe(false);
     expect(expanded.hiddenCount).toBe(0);
     expect(expanded.canCollapse).toBe(true);
+
+    const onlyMain = partitionBotSidebarConversations(
+      botConversationList([main], []),
+      undefined,
+      false,
+    );
+    expect(onlyMain.mainEntry?.id).toBe(main.id);
+    expect(onlyMain.visibleEntries).toEqual([]);
+    expect(onlyMain.hiddenCount).toBe(0);
+    expect(onlyMain.canCollapse).toBe(false);
+  });
+});
+
+describe("isBotConversationRunning", () => {
+  it("matches only actively running messages or dispatches", () => {
+    const ts = IsoDateTime.make("2026-12-24T10:00:00.000Z");
+    const runningDirect = makeSession("sess_run", "运行中", 0, 1);
+    const settledDirect = makeSession("sess_done", "已完成", 1, 2);
+    const directEntries = botConversationList(
+      [
+        {
+          ...runningDirect,
+          messages: [
+            { id: "m1", role: "bot", sender: "Ethan", text: "", status: "running", createdAt: ts },
+          ],
+        },
+        {
+          ...settledDirect,
+          messages: [
+            {
+              id: "m2",
+              role: "bot",
+              sender: "Ethan",
+              text: "ok",
+              status: "interrupted",
+              createdAt: ts,
+            },
+          ],
+        },
+      ],
+      [
+        makeDispatch("d_run", 3, { status: "running" }),
+        makeDispatch("d_queued", 4, { status: "queued" }),
+        makeDispatch("d_paused", 5, { status: "paused" }),
+        makeDispatch("d_confirm", 6, { status: "needs_confirmation" }),
+        makeDispatch("d_cancel", 7, { status: "cancelled" }),
+      ],
+    );
+    const byId = new Map(directEntries.map((entry) => [entry.id, entry]));
+    expect(isBotConversationRunning(byId.get("sess_run")!)).toBe(true);
+    expect(isBotConversationRunning(byId.get("sess_done")!)).toBe(false);
+    expect(
+      isBotConversationRunning(byId.get(JSON.stringify(["project", "proj_1", "thread_d_run"]))!),
+    ).toBe(true);
+    expect(
+      isBotConversationRunning(byId.get(JSON.stringify(["project", "proj_1", "thread_d_queued"]))!),
+    ).toBe(false);
+    expect(
+      isBotConversationRunning(byId.get(JSON.stringify(["project", "proj_1", "thread_d_paused"]))!),
+    ).toBe(false);
+    expect(
+      isBotConversationRunning(
+        byId.get(JSON.stringify(["project", "proj_1", "thread_d_confirm"]))!,
+      ),
+    ).toBe(false);
+    expect(
+      isBotConversationRunning(byId.get(JSON.stringify(["project", "proj_1", "thread_d_cancel"]))!),
+    ).toBe(false);
   });
 });
 

@@ -1,12 +1,13 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import type { BotDispatchRequest, BotRecord, EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
   ChevronDownIcon,
-  CpuIcon,
   FolderPlusIcon,
   PlusIcon,
   SearchIcon,
+  SettingsIcon,
   SlidersHorizontalIcon,
   Trash2Icon,
   XIcon,
@@ -15,18 +16,24 @@ import { useRef, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { requestConfirmDialog } from "../../confirmDialog";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { useProjects } from "../../state/entities";
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../../state/environments";
+import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
+import { Button } from "../ui/button";
 import {
   Menu,
   MenuCheckboxItem,
+  MenuGroup,
+  MenuGroupLabel,
   MenuItem,
   MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
+  MenuRadioItemIndicator,
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
@@ -43,16 +50,18 @@ import {
   botConversationList,
   botConversationSearch,
   botDirectSessions,
+  partitionBotSidebarConversations,
   type BotConversation,
 } from "./botConversations";
 import { useBotDirectories } from "./botMentions";
+import { resolveBotProviderBadge } from "./botSidebarProviderBadge";
 import {
   assignBotToSidebarGroup,
   createBotSidebarGroup,
   deleteBotSidebarGroup,
+  getBotUnreadConversationIds,
   getBotUnreadCount,
   markBotRead,
-  resolveBotOpenConversationSearch,
   setBotLastConversation,
   setBotSidebarFilterMode,
   toggleBotGroupCollapsed,
@@ -75,6 +84,7 @@ interface SidebarBotEntry {
   readonly latestAt: string;
   readonly needsConfirmation: boolean;
   readonly unreadCount: number;
+  readonly unreadConversationIds: ReadonlySet<string>;
 }
 
 export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpanded?: () => void }) {
@@ -85,6 +95,8 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const identities = useEnvironmentIdentities();
   const projects = useProjects();
+  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const now = Date.parse(`${useNowMinute()}:00.000Z`);
   const setPaused = useAtomCommand(serverEnvironment.setBotPaused);
   const deleteBot = useAtomCommand(serverEnvironment.deleteBot);
   const createSession = useAtomCommand(serverEnvironment.createBotSession);
@@ -93,7 +105,7 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
   const defaultSessionTitle = gt("主对话");
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState("activity");
-  const [hidePaused, setHidePaused] = useState(false);
+  const [showPaused, setShowPaused] = useState(true);
   const [creatingGroupForBotId, setCreatingGroupForBotId] = useState<string | null | undefined>(
     undefined,
   );
@@ -164,6 +176,7 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
         const latestAt = conversations[0]?.updatedAt ?? bot.updatedAt;
         const needsConfirmation = entries.some((entry) => entry.status === "needs_confirmation");
         const unreadCount = getBotUnreadCount(bot, entries, prefs);
+        const unreadConversationIds = getBotUnreadConversationIds(bot, entries, prefs);
         return {
           bot,
           environmentId,
@@ -174,6 +187,7 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
           latestAt,
           needsConfirmation,
           unreadCount,
+          unreadConversationIds,
         };
       });
     })
@@ -189,14 +203,22 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
     0,
   );
 
-  const filteredEntries = allEntries.filter(({ bot, summary, needsConfirmation, unreadCount }) => {
-    if (hidePaused && bot.paused) return false;
-    if (prefs.filterMode === "unread" && !needsConfirmation && unreadCount === 0) return false;
-    if (!foldedQuery) return true;
-    return [bot.name, bot.roleTitle ?? "", summary, bot.soul].some((value) =>
-      value.toLocaleLowerCase().includes(foldedQuery),
-    );
-  });
+  const baseMatchingEntries = allEntries.filter(
+    ({ bot, summary, needsConfirmation, unreadCount }) => {
+      if (prefs.filterMode === "unread" && !needsConfirmation && unreadCount === 0) return false;
+      if (!foldedQuery) return true;
+      return [bot.name, bot.roleTitle ?? "", summary, bot.soul].some((value) =>
+        value.toLocaleLowerCase().includes(foldedQuery),
+      );
+    },
+  );
+  const hiddenPausedCount = showPaused
+    ? 0
+    : baseMatchingEntries.filter((item) => item.bot.paused).length;
+  const filteredEntries = showPaused
+    ? baseMatchingEntries
+    : baseMatchingEntries.filter((item) => !item.bot.paused);
+  const hasActiveFilter = sort !== "activity" || !showPaused;
 
   const pinnedSet = new Set(prefs.pinnedIds);
   const groupByBotId = new Map<string, string>();
@@ -262,10 +284,12 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
       latestAt,
       summary,
       unreadCount,
+      unreadConversationIds,
     } = item;
     const isCurrentRoute =
       pathname === `/bots/${bot.id}` &&
       (search.environmentId ?? primaryEnvironmentId) === environmentId;
+    const { mainEntry } = partitionBotSidebarConversations(conversations, undefined, false);
 
     return (
       <BotSidebarRow
@@ -273,6 +297,12 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
         bot={bot}
         summary={summary}
         latestAt={latestAt}
+        now={now}
+        providerBadge={resolveBotProviderBadge({
+          primaryModel: bot.primaryModel,
+          environmentId,
+          presentations,
+        })}
         dispatches={entries}
         conversations={conversations}
         directory={directory}
@@ -284,12 +314,7 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
           )
         }
         selectedId={
-          isCurrentRoute
-            ? (search.collaborationId ??
-              search.sessionId ??
-              conversations.find((entry) => entry.kind === "direct")?.id ??
-              conversations[0]?.id)
-            : undefined
+          isCurrentRoute ? (search.collaborationId ?? search.sessionId ?? mainEntry?.id) : undefined
         }
         onOpenConversation={(entry) => {
           markBotRead(bot.id, latestAt);
@@ -312,22 +337,16 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
         active={isCurrentRoute}
         pinned={pinnedSet.has(bot.id)}
         unreadCount={unreadCount}
+        unreadConversationIds={unreadConversationIds}
         groups={prefs.groups}
         currentGroupId={groupByBotId.get(bot.id) ?? null}
         onOpen={() => {
-          const targetSearch = resolveBotOpenConversationSearch(
-            environmentId,
-            bot,
-            entries,
-            conversations,
-            prefs,
-          );
           markBotRead(bot.id, latestAt);
           if (isMobile) setOpenMobile(false);
           void navigate({
             to: "/bots/$botId",
             params: { botId: bot.id },
-            search: { environmentId, ...targetSearch },
+            search: { environmentId, ...(mainEntry ? botConversationSearch(mainEntry) : {}) },
           });
         }}
         onTogglePin={() => toggleBotPinned(bot.id)}
@@ -548,36 +567,75 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
         </div>
 
         <Menu>
-          <MenuTrigger render={<SidebarHeaderIconButton label={gt("Bot filters")} />}>
+          <MenuTrigger
+            render={
+              <SidebarHeaderIconButton
+                label={gt("Bot filters")}
+                variant="toggle"
+                aria-pressed={hasActiveFilter}
+              />
+            }
+          >
             <SlidersHorizontalIcon />
+            {hasActiveFilter ? (
+              <span
+                aria-hidden
+                data-filter-dot="active"
+                className="absolute top-1 right-1 size-1.5 rounded-full bg-info"
+              />
+            ) : null}
           </MenuTrigger>
           <MenuPopup align="end">
-            <MenuRadioGroup value={sort} onValueChange={setSort}>
-              <MenuRadioItem value="activity">{gt("Recent activity")}</MenuRadioItem>
-              <MenuRadioItem value="name">{gt("Name")}</MenuRadioItem>
-            </MenuRadioGroup>
-            <MenuCheckboxItem checked={hidePaused} onCheckedChange={setHidePaused}>
-              {gt("Hide paused bots")}
-            </MenuCheckboxItem>
+            <MenuGroup>
+              <MenuGroupLabel>{gt("排序")}</MenuGroupLabel>
+              <MenuRadioGroup value={sort} onValueChange={setSort}>
+                <MenuRadioItem value="activity">
+                  <span className="flex min-w-0 items-center justify-between gap-4">
+                    <span className="truncate">{gt("Recent activity")}</span>
+                    <MenuRadioItemIndicator />
+                  </span>
+                </MenuRadioItem>
+                <MenuRadioItem value="name">
+                  <span className="flex min-w-0 items-center justify-between gap-4">
+                    <span className="truncate">{gt("Name")}</span>
+                    <MenuRadioItemIndicator />
+                  </span>
+                </MenuRadioItem>
+              </MenuRadioGroup>
+            </MenuGroup>
             <MenuSeparator />
-            <MenuItem
-              onClick={() => {
-                setCreatingGroupForBotId(null);
-                setNewGroupName("");
-              }}
-            >
-              <FolderPlusIcon />
-              {gt("新建分组")}
-            </MenuItem>
-            <MenuItem
-              onClick={() => {
-                if (isMobile) setOpenMobile(false);
-                void navigate({ to: "/settings/bots" });
-              }}
-            >
-              <CpuIcon />
-              {gt("Bot settings")}
-            </MenuItem>
+            <MenuGroup>
+              <MenuGroupLabel>{gt("显示")}</MenuGroupLabel>
+              <MenuCheckboxItem
+                variant="switch"
+                checked={showPaused}
+                onCheckedChange={setShowPaused}
+              >
+                {gt("显示已暂停的 Bot")}
+              </MenuCheckboxItem>
+            </MenuGroup>
+            <MenuSeparator />
+            <MenuGroup>
+              <MenuGroupLabel>{gt("管理")}</MenuGroupLabel>
+              <MenuItem
+                onClick={() => {
+                  setCreatingGroupForBotId(null);
+                  setNewGroupName("");
+                }}
+              >
+                <FolderPlusIcon />
+                {gt("新建分组")}
+              </MenuItem>
+              <MenuItem
+                onClick={() => {
+                  if (isMobile) setOpenMobile(false);
+                  void navigate({ to: "/settings/bots" });
+                }}
+              >
+                <SettingsIcon />
+                {gt("Bot settings")}
+              </MenuItem>
+            </MenuGroup>
           </MenuPopup>
         </Menu>
       </div>
@@ -587,11 +645,20 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
   const list = (
     <div className="pt-1 pb-2">
       {filteredEntries.length === 0 ? (
-        <div className="px-3 py-7 text-center text-xs text-sidebar-muted-foreground">
-          {foldedQuery || hidePaused || prefs.filterMode === "unread"
-            ? gt("暂无匹配的 Bot")
-            : gt("暂无数字员工 Bot，点击右上角 + 创建")}
-        </div>
+        hiddenPausedCount > 0 ? (
+          <div className="space-y-2.5 px-3 py-7 text-center text-xs text-sidebar-muted-foreground">
+            <p>{gt("已隐藏 {count} 个暂停的 Bot", { count: hiddenPausedCount })}</p>
+            <Button type="button" variant="outline" size="sm" onClick={() => setShowPaused(true)}>
+              {gt("显示全部")}
+            </Button>
+          </div>
+        ) : (
+          <div className="px-3 py-7 text-center text-xs text-sidebar-muted-foreground">
+            {foldedQuery || !showPaused || prefs.filterMode === "unread"
+              ? gt("暂无匹配的 Bot")
+              : gt("暂无数字员工 Bot，点击右上角 + 创建")}
+          </div>
+        )
       ) : (
         <div className="space-y-2.5">
           {renderCollapsibleSection("waiting", gt("等待你处理"), waitingItems, "warning")}
@@ -652,10 +719,10 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
     </div>
   );
 
-  // Pinned sidebar footer (mounted as SidebarContent.fixedFooter)
-  const footer = (
-    <div className="border-t border-sidebar-border/60 bg-sidebar px-(--sidebar-content-inset) py-1.5">
-      {creatingGroupForBotId !== undefined ? (
+  // Only render the transient inline group-creation bar when active so the list keeps full height.
+  const footer =
+    creatingGroupForBotId !== undefined ? (
+      <div className="border-t border-sidebar-border/60 bg-sidebar px-(--sidebar-content-inset) py-1.5">
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -690,34 +757,8 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
             <XIcon />
           </SidebarHeaderIconButton>
         </form>
-      ) : (
-        <div className="flex items-center justify-between gap-1">
-          <button
-            type="button"
-            onClick={() => {
-              setCreatingGroupForBotId(null);
-              setNewGroupName("");
-            }}
-            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-          >
-            <FolderPlusIcon className="size-3.5" />
-            <span>{gt("新建分组")}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              if (isMobile) setOpenMobile(false);
-              void navigate({ to: "/settings/bots" });
-            }}
-            className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-          >
-            <CpuIcon className="size-3.5" />
-            <span>{gt("批量配模型")}</span>
-          </button>
-        </div>
-      )}
-    </div>
-  );
+      </div>
+    ) : null;
 
   return {
     toolbarActions,
