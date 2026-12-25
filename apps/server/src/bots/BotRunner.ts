@@ -65,6 +65,7 @@ import {
   botSessionConversationHistory,
   BotService,
   getBotSessions,
+  UNEXPECTED_INTERRUPTION_MESSAGE,
   type BotTurnExecutionInput,
   type BotTurnExecutionOutcome,
   type BotTurnExecutorResult,
@@ -826,6 +827,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
         let interruptedByUser = false;
         let activeTurn: OrchestrationV2ProviderTurn | undefined;
         let turnStarted = false;
+        let turnHasSideEffects = false;
         let turnTerminalSettled = false;
         let enteredLongTurn = Boolean(input.allowLongTurn);
         let latestAssistantText = "";
@@ -1140,6 +1142,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
                 event.turnItem.type !== "user_message" &&
                 event.turnItem.type !== "assistant_message"
               ) {
+                turnHasSideEffects = true;
                 yield* touchActivity(true);
                 if (input.reflectionCwd === undefined && emitActivity) {
                   yield* emitActivity({ kind: "turn_item", turnItem: event.turnItem }).pipe(
@@ -1152,6 +1155,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
               ) {
                 yield* touchActivity(false);
               } else if (event.type === "command_output.delta") {
+                turnHasSideEffects = true;
                 yield* touchActivity(true);
                 if (input.reflectionCwd === undefined && emitActivity) {
                   yield* emitActivity({
@@ -1162,6 +1166,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
                 }
               } else if (event.type === "message.updated" && event.message.role === "assistant") {
                 if (event.message.text.trim()) {
+                  turnHasSideEffects = true;
                   yield* touchActivity(false);
                   if (input.progress) input.progress.started = true;
                   assistantTextById.set(event.message.id, event.message.text);
@@ -1186,6 +1191,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
                 event.runtimeRequest.status === "pending"
               ) {
                 yield* touchActivity(true);
+                turnHasSideEffects = true;
                 if (input.progress) input.progress.started = true;
                 const { id, kind } = event.runtimeRequest;
                 if (kind === "command" || kind === "file-change" || kind === "permission") {
@@ -1209,16 +1215,31 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
                     failureReason: timedOutFailure.failureReason,
                     errorMessage: timedOutFailure.errorMessage,
                   }).pipe(Effect.ignore);
-                } else if (
-                  interruptedByUser ||
-                  event.status === "interrupted" ||
-                  event.status === "cancelled"
-                ) {
+                } else if (interruptedByUser) {
                   yield* resolveOutcome("interrupted");
+                } else if (event.status === "interrupted" || event.status === "cancelled") {
+                  const detail = event.reason?.trim();
+                  const errorMessage =
+                    detail && detail.length > 0 ? detail : UNEXPECTED_INTERRUPTION_MESSAGE;
+                  if (latestAssistantText.trim()) {
+                    yield* Deferred.succeed(completion, {
+                      status: "failed",
+                      text: latestAssistantText,
+                      failureReason: "provider_error",
+                      errorMessage,
+                    }).pipe(Effect.ignore);
+                  } else {
+                    if (!turnHasSideEffects && input.progress) {
+                      input.progress.started = hadProgressBeforeStart;
+                    }
+                    yield* Deferred.fail(completion, errorMessage).pipe(Effect.ignore);
+                  }
                 } else if (event.status !== "completed") {
-                  yield* Deferred.fail(completion, event.failure?.message ?? "模型执行失败").pipe(
-                    Effect.ignore,
-                  );
+                  const detail = event.failure?.message?.trim();
+                  yield* Deferred.fail(
+                    completion,
+                    detail && detail.length > 0 ? detail : "模型执行失败",
+                  ).pipe(Effect.ignore);
                 } else if (latestAssistantText.trim()) {
                   yield* resolveOutcome("completed");
                 } else {
@@ -1237,7 +1258,14 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
               Effect.andThen(
                 interruptedByUser
                   ? resolveOutcome("interrupted")
-                  : Deferred.fail(completion, "模型事件流意外中断").pipe(Effect.ignore),
+                  : latestAssistantText.trim()
+                    ? Deferred.succeed(completion, {
+                        status: "failed",
+                        text: latestAssistantText,
+                        failureReason: "provider_error",
+                        errorMessage: "模型事件流意外中断",
+                      }).pipe(Effect.ignore)
+                    : Deferred.fail(completion, "模型事件流意外中断").pipe(Effect.ignore),
               ),
             ),
           ),
@@ -1259,6 +1287,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
         }
 
         turnStarted = true;
+        const hadProgressBeforeStart = Boolean(input.progress?.started);
         if (input.progress) input.progress.started = true;
         lastActivityAtMs = yield* Clock.currentTimeMillis;
 

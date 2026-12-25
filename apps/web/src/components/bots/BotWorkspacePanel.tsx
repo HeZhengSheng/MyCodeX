@@ -41,6 +41,7 @@ import {
   PencilIcon,
   PlayIcon,
   PlusIcon,
+  RotateCcwIcon,
   Settings2Icon,
   Trash2Icon,
   XIcon,
@@ -269,6 +270,50 @@ function isRichWideMarkdown(text: string): boolean {
   return text.includes("```") || text.includes("\n|") || text.length > 260;
 }
 
+function splitBotFailureText(text: string): {
+  readonly bodyText: string;
+  readonly errorDetail: string;
+} {
+  const trimmed = text.trim();
+  if (trimmed.startsWith("⚠️")) {
+    return {
+      bodyText: "",
+      errorDetail: trimmed.replace(/^⚠️\s*/, "").trim(),
+    };
+  }
+  const markerIndex = text.lastIndexOf("\n\n⚠️");
+  if (markerIndex >= 0) {
+    return {
+      bodyText: text.slice(0, markerIndex).trimEnd(),
+      errorDetail: text
+        .slice(markerIndex + "\n\n".length)
+        .replace(/^⚠️\s*/, "")
+        .trim(),
+    };
+  }
+  return {
+    bodyText: text,
+    errorDetail: "",
+  };
+}
+
+function summarizeBotErrorText(detail: string): {
+  readonly summary: string;
+  readonly hasLongDetail: boolean;
+} {
+  const hasLongDetail = detail.length > 160 || detail.includes("\n");
+  if (!hasLongDetail) {
+    return { summary: detail, hasLongDetail: false };
+  }
+  const firstLine =
+    detail
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0) ?? detail;
+  const summary = firstLine.length > 140 ? `${firstLine.slice(0, 140)}…` : firstLine;
+  return { summary, hasLongDetail: true };
+}
+
 function renderUserTextWithMentions(
   text: string,
   bots: ReadonlyArray<{
@@ -333,6 +378,9 @@ function BotTimelineMessageRow({
   onExpandImage,
   onPreviewFile,
   onDownloadFile,
+  onRetryMessage,
+  retryDisabled = false,
+  retryDisabledReason = null,
   growthNotices,
   rowRef,
 }: {
@@ -353,6 +401,9 @@ function BotTimelineMessageRow({
   readonly onExpandImage: (preview: ExpandedImagePreview) => void;
   readonly onPreviewFile: (target: BotFilePreviewTarget) => void;
   readonly onDownloadFile: (file: ChatFileAttachment) => void;
+  readonly onRetryMessage?: (() => void) | undefined;
+  readonly retryDisabled?: boolean;
+  readonly retryDisabledReason?: string | null;
   readonly growthNotices: ReactNode;
   readonly rowRef?: ((node: HTMLDivElement | null) => (() => void) | void) | undefined;
 }) {
@@ -369,8 +420,15 @@ function BotTimelineMessageRow({
         : msg.failureReason === "max_duration"
           ? gt("已达单轮最长执行时限")
           : gt("执行失败");
+  const failureParts = isFailed ? splitBotFailureText(msg.text) : null;
+  const displayBotText = failureParts ? failureParts.bodyText : msg.text;
+  const fallbackFailureReason = gt(
+    "模型服务意外中断了本次回复，未返回具体原因，可重试或前往「设置 → 智能体提供方」检查状态。",
+  );
+  const rawFailureDetail = failureParts?.errorDetail || fallbackFailureReason;
+  const failureSummary = isFailed ? summarizeBotErrorText(rawFailureDetail) : null;
   const msgAttachments = msg.attachments ?? [];
-  const richWide = !isUser && !isSystem && isRichWideMarkdown(msg.text);
+  const richWide = !isUser && !isSystem && isRichWideMarkdown(displayBotText);
   const showWorkLog =
     !isUser &&
     !isSystem &&
@@ -496,7 +554,7 @@ function BotTimelineMessageRow({
                   onDownloadFile={onDownloadFile}
                 />
               ) : null}
-              {msg.text.trim().length > 0 ? (
+              {displayBotText.trim().length > 0 ? (
                 <div className="flex max-w-full items-end gap-2">
                   <div
                     className={cn(
@@ -507,7 +565,7 @@ function BotTimelineMessageRow({
                     )}
                   >
                     <ChatMarkdown
-                      text={msg.text}
+                      text={displayBotText}
                       cwd={bot.workspaceDir}
                       environmentId={primaryEnvironmentId}
                     />
@@ -519,7 +577,7 @@ function BotTimelineMessageRow({
                     <button
                       type="button"
                       aria-label={gt("复制消息")}
-                      onClick={() => onCopyMessage(msg.id, msg.text)}
+                      onClick={() => onCopyMessage(msg.id, displayBotText)}
                       className="grid size-5.5 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground"
                     >
                       {copiedMsgId === msg.id ? (
@@ -536,16 +594,46 @@ function BotTimelineMessageRow({
                   data-bot-message-interrupted="true"
                   className="inline-flex items-center gap-1 rounded-full bg-muted/70 px-2 py-0.5 text-2xs text-muted-foreground select-none"
                 >
-                  <T>Interrupted</T>
+                  {gt("已中断")}
                 </span>
               ) : null}
-              {isFailed ? (
-                <span
-                  data-bot-message-failed="true"
-                  className="inline-flex items-center gap-1 rounded-full bg-destructive/15 px-2 py-0.5 text-2xs font-medium text-destructive select-none"
-                >
-                  {failedLabel}
-                </span>
+              {isFailed && failureSummary ? (
+                <div className="w-fit max-w-[min(88%,620px)] rounded-2xl border border-destructive/25 bg-destructive/5 px-3 py-2 text-xs text-foreground">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      data-bot-message-failed="true"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-destructive/15 px-2 py-0.5 text-2xs font-medium text-destructive select-none"
+                    >
+                      {failedLabel}
+                    </span>
+                    <span className="min-w-0 flex-1 text-xs leading-relaxed wrap-break-word text-muted-foreground">
+                      {failureSummary.summary}
+                    </span>
+                    {onRetryMessage ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={retryDisabled}
+                        title={retryDisabledReason ?? undefined}
+                        onClick={onRetryMessage}
+                        className="shrink-0"
+                      >
+                        <RotateCcwIcon className="size-3" />
+                        {gt("重试")}
+                      </Button>
+                    ) : null}
+                  </div>
+                  {failureSummary.hasLongDetail ? (
+                    <details className="mt-1.5 text-xs">
+                      <summary className="w-fit cursor-pointer text-2xs font-medium text-muted-foreground hover:text-foreground">
+                        {gt("查看详情")}
+                      </summary>
+                      <pre className="mt-1.5 max-h-56 overflow-auto rounded-lg border border-border/60 bg-background/80 p-2 font-mono text-2xs leading-relaxed whitespace-pre-wrap break-all text-foreground/85">
+                        {rawFailureDetail}
+                      </pre>
+                    </details>
+                  ) : null}
+                </div>
               ) : null}
               {growthNotices}
             </div>
@@ -1620,6 +1708,7 @@ export function BotWorkspacePanel({
 
   const handleBeginEditQueuedMessage = (item: BotQueuedMessage) => {
     if (!activeSession || !currentSessionKey || !canOperateBot || bot.paused) return;
+    if (item.role === "system") return;
     if (activeEditingQueued?.item.id === item.id) {
       window.setTimeout(() => promptEditorRef.current?.focus(), 0);
       return;
@@ -1667,6 +1756,7 @@ export function BotWorkspacePanel({
 
   const handleSaveQueuedEdit = async () => {
     if (!activeSession || !currentSessionKey || !activeEditingQueued || !canOperateBot) return;
+    if (activeEditingQueued.item.role === "system") return;
     if (bot.paused || preparingImages.length > 0 || isDispatchingCurrentSession) return;
     const rawSource = composerText;
     const text = botMentionsAsText(rawSource).trim();
@@ -1869,6 +1959,44 @@ export function BotWorkspacePanel({
 
   const handleComposerSubmit = (intent?: ComposerSubmissionIntent) =>
     sendTextPayload(undefined, intent);
+
+  const handleRetryFailedMessage = async (targetUserMsg: BotChatMessage) => {
+    if (
+      !activeSession ||
+      !canCompose ||
+      !canOperateBot ||
+      bot.paused ||
+      isSessionBusy ||
+      isDispatchingCurrentSession
+    ) {
+      return;
+    }
+    const text = targetUserMsg.text.trim();
+    const attachments = targetUserMsg.attachments ?? [];
+    if (!text && attachments.length === 0) return;
+
+    const targetSessionKey = `${bot.id}:${activeSession.id}`;
+    setSendError(null);
+    setDispatchingSessionKey(targetSessionKey);
+    setSubmittingSessionKey(targetSessionKey);
+    setSubmittingStartedAt(new Date().toISOString());
+    const result = await sendMessage({
+      environmentId: primaryEnvironmentId,
+      input: {
+        botId: bot.id,
+        sessionId: activeSession.id,
+        text,
+        ...(attachments.length > 0 ? { attachments } : {}),
+        waitForCompletion: false,
+      },
+    });
+    if (result._tag !== "Success") {
+      setSendError(gt("重试失败，请检查连接后重试。"));
+    }
+    setDispatchingSessionKey((prev) => (prev === targetSessionKey ? null : prev));
+    setSubmittingSessionKey((prev) => (prev === targetSessionKey ? null : prev));
+    setPendingModelLabel(null);
+  };
 
   const handleUpdateBot = async (input: BotUpsertInput): Promise<boolean> => {
     const result = await upsertBot({ environmentId: primaryEnvironmentId, input });
@@ -2180,6 +2308,26 @@ export function BotWorkspacePanel({
     .filter(({ title, sourceName, summary }) =>
       matchesBotConversationQuery(menuSearchQuery, [title, sourceName, summary]),
     );
+  const retryUserMessageByReplyId = new Map<string, BotChatMessage>();
+  let latestRetryableUserMsg: BotChatMessage | undefined;
+  for (const entry of visibleMessages) {
+    if (entry.role === "user") {
+      latestRetryableUserMsg = entry;
+    } else if (entry.role === "system") {
+      latestRetryableUserMsg = undefined;
+    } else if (entry.role === "bot" && entry.status === "failed" && latestRetryableUserMsg) {
+      retryUserMessageByReplyId.set(entry.id, latestRetryableUserMsg);
+    }
+  }
+  const retryDisabledReason = !canOperateBot
+    ? gt("当前连接仅支持只读浏览。")
+    : bot.paused
+      ? gt("Bot 已暂停，恢复后可重试。")
+      : isSessionBusy || isDispatchingCurrentSession
+        ? gt("当前有回复正在进行，请完成后重试。")
+        : null;
+  const isRetryDisabled = retryDisabledReason !== null;
+
   const isArchivedSectionExpanded = menuSearchActive || archivedMenuExpanded;
   const hasAnyMenuMatches =
     filteredDirectSessions.length > 0 ||
@@ -2867,6 +3015,11 @@ export function BotWorkspacePanel({
                           new Date(msg.createdAt).toDateString() ===
                             new Date(next!.createdAt).toDateString();
 
+                        const retryTarget =
+                          canCompose && msg.role === "bot" && msg.status === "failed"
+                            ? retryUserMessageByReplyId.get(msg.id)
+                            : undefined;
+
                         return (
                           <BotTimelineMessageRow
                             key={msg.id}
@@ -2887,6 +3040,13 @@ export function BotWorkspacePanel({
                             onExpandImage={setExpandedPreview}
                             onPreviewFile={setPreviewFile}
                             onDownloadFile={(file) => void handleDownloadFile(file)}
+                            onRetryMessage={
+                              retryTarget
+                                ? () => void handleRetryFailedMessage(retryTarget)
+                                : undefined
+                            }
+                            retryDisabled={isRetryDisabled}
+                            retryDisabledReason={retryDisabledReason}
                             growthNotices={growthNotices(msg.id, "message")}
                             rowRef={
                               msg.role === "user"

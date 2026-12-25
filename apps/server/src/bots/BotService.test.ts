@@ -2163,3 +2163,225 @@ it.effect(
       }).pipe(Effect.provide(botLayer));
     }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect(
+  "rejects editing queued system callbacks and preserves role/promptText when promoted",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-callback-q-" });
+      const layer = BotService.layer.pipe(
+        Layer.provide(
+          ServerConfig.layerTest(baseDir, baseDir).pipe(Layer.provide(NodeServices.layer)),
+        ),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(NodeServices.layer),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* BotService;
+        const alamStarted = yield* Deferred.make<void>();
+        const alamGate = yield* Deferred.make<void>();
+        const ethanStarted = yield* Deferred.make<void>();
+        const ethanGate = yield* Deferred.make<void>();
+        const promptsSeen: Array<{ readonly botName: string; readonly userText: string }> = [];
+
+        yield* service.registerTurnExecutor((input) =>
+          Effect.gen(function* () {
+            promptsSeen.push({ botName: input.bot.name, userText: input.userText });
+            if (input.bot.name === "Ethan") {
+              yield* Deferred.succeed(ethanStarted, undefined);
+              yield* Deferred.await(ethanGate);
+              return "Ethan 已完成核验";
+            }
+            if (input.userText === "主轮忙碌中") {
+              yield* Deferred.succeed(alamStarted, undefined);
+              yield* Deferred.await(alamGate);
+              return "主轮结束";
+            }
+            return `已处理：${input.userText.slice(0, 20)}`;
+          }),
+        );
+
+        const alam = (yield* service.upsert({
+          name: "Alam",
+          soul: "产品经理",
+          primaryModel: "gemini-4-hydrogen",
+        })).bot;
+        const ethan = (yield* service.upsert({
+          name: "Ethan",
+          soul: "开发工程师",
+          primaryModel: "gemini-4-hydrogen",
+        })).bot;
+        const sessionId = alam.sessions![0]!.id;
+
+        const firstFiber = yield* service
+          .sendMessage({ botId: alam.id, sessionId, text: "主轮忙碌中" })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(alamStarted);
+
+        const userMsgId = (yield* service.getStoredBot(alam.id))
+          .sessions!.find((s) => s.id === sessionId)!
+          .messages.at(-1)!.id;
+
+        const tools = makeBotCollaborationTools({
+          execution: {
+            bot: alam,
+            sessionId,
+            userText: "主轮忙碌中",
+            sender: "老何",
+            replyMessageId: "reply_alam_busy",
+            context: makeBotContextPack({
+              source: { kind: "bot", botId: alam.id, sessionId, messageId: userMsgId },
+              title: "Alam · 主对话",
+              messages: [],
+            }),
+          },
+          service,
+          fs,
+          path: yield* Path.Path,
+          privateBotsRoot: `${baseDir}/bots`,
+        });
+
+        assert.isDefined(tools);
+        yield* tools!.call("dispatch_bots", {
+          botIds: [ethan.id],
+          request: "核验回传队列",
+          mode: "handoff",
+        });
+        yield* Deferred.await(ethanStarted);
+
+        const callbackQueued = yield* service.subscribeList().pipe(
+          Stream.filter((list) =>
+            (
+              list.bots.find((b) => b.id === alam.id)?.sessions?.find((s) => s.id === sessionId)
+                ?.queuedMessages ?? []
+            ).some((q) => q.role === "system"),
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* Deferred.succeed(ethanGate, undefined);
+        yield* Fiber.join(callbackQueued);
+
+        const queuedItem = (yield* service.getStoredBot(alam.id))
+          .sessions!.find((s) => s.id === sessionId)!
+          .queuedMessages!.find((q) => q.role === "system")!;
+
+        // Editing a queued system callback must be rejected on the server.
+        const editResult = yield* service
+          .updateQueuedMessage({
+            botId: alam.id,
+            sessionId,
+            queuedMessageId: queuedItem.id,
+            text: "试图篡改系统回传",
+          })
+          .pipe(Effect.result);
+        assert.strictEqual(editResult._tag, "Failure");
+        if (editResult._tag === "Failure") {
+          assert.include(editResult.failure.message, "System callback");
+        }
+
+        // Promote system callback while active turn is still running; wait for steer restart + finish.
+        const callbackFinished = yield* service.subscribeList().pipe(
+          Stream.filter((list) =>
+            (
+              list.bots.find((b) => b.id === alam.id)?.sessions?.find((s) => s.id === sessionId)
+                ?.messages ?? []
+            ).some(
+              (m) => m.role === "bot" && m.status === "completed" && m.text.includes("已处理："),
+            ),
+          ),
+          Stream.runHead,
+          Effect.forkChild,
+        );
+        yield* service.promoteQueuedMessage({
+          botId: alam.id,
+          sessionId,
+          queuedMessageId: queuedItem.id,
+        });
+        yield* Deferred.succeed(alamGate, undefined);
+        yield* Fiber.join(firstFiber);
+        yield* Fiber.join(callbackFinished);
+
+        const finalAlam = yield* service.getStoredBot(alam.id);
+        const finalSession = finalAlam.sessions!.find((s) => s.id === sessionId)!;
+        assert.isTrue(
+          finalSession.messages.some(
+            (m) => m.role === "system" && m.text.includes("协作任务已完成"),
+          ),
+        );
+        assert.isTrue(
+          promptsSeen.some(
+            (p) =>
+              p.botName === "Alam" &&
+              p.userText.includes("[系统协作回传]") &&
+              p.userText.includes("Ethan 已完成核验"),
+          ),
+        );
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "treats non-user-initiated interruption outcomes and unexpected fiber interrupts as failed with reason",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-unexp-int-" });
+      const layer = BotService.layer.pipe(
+        Layer.provide(
+          ServerConfig.layerTest(baseDir, baseDir).pipe(Layer.provide(NodeServices.layer)),
+        ),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(NodeServices.layer),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* BotService;
+        let mode: "outcome_interrupted" | "fiber_interrupt" = "outcome_interrupted";
+        yield* service.registerTurnExecutor(() =>
+          mode === "outcome_interrupted"
+            ? Effect.succeed({
+                status: "interrupted" as const,
+                text: "",
+              })
+            : Effect.interrupt,
+        );
+        const bot = (yield* service.upsert({
+          name: "Alam",
+          soul: "产品经理",
+          primaryModel: "gemini-4-hydrogen",
+        })).bot;
+        const sessionId = bot.sessions![0]!.id;
+
+        const res1 = yield* service.sendMessage({
+          botId: bot.id,
+          sessionId,
+          text: "测试意外中断返回",
+        });
+        const msg1 = res1.bot.sessions?.find((s) => s.id === sessionId)?.messages.at(-1);
+        assert.strictEqual(msg1?.status, "failed");
+        assert.strictEqual(msg1?.failureReason, "provider_error");
+        assert.include(msg1?.text ?? "", "意外中断");
+
+        mode = "fiber_interrupt";
+        const res2 = yield* service
+          .sendMessage({
+            botId: bot.id,
+            sessionId,
+            text: "测试异常 Fiber 中断",
+          })
+          .pipe(Effect.result);
+        assert.strictEqual(res2._tag, "Failure");
+        if (res2._tag === "Failure") {
+          assert.strictEqual(res2.failure.failureReason, "provider_error");
+          assert.include(res2.failure.message, "意外中断");
+        }
+        const msg2 = (yield* service.getStoredBot(bot.id)).sessions
+          ?.find((s) => s.id === sessionId)
+          ?.messages.at(-1);
+        assert.strictEqual(msg2?.status, "failed");
+        assert.strictEqual(msg2?.failureReason, "provider_error");
+        assert.include(msg2?.text ?? "", "意外中断");
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);

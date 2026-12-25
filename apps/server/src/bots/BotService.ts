@@ -120,6 +120,8 @@ const LEGACY_BOT_SESSION_TITLE = "默认对话";
 const DEFAULT_AVATAR_COLOR = "#0f766e";
 const MAX_DERIVED_TITLE_CHARS = 28;
 const LIVE_BROADCAST_INTERVAL_MS = 100;
+export const UNEXPECTED_INTERRUPTION_MESSAGE =
+  "模型服务意外中断了本次回复，未返回具体原因，可重试或前往「设置 → 智能体提供方」检查状态。";
 
 export interface BotTurnSteerInput {
   readonly text: string;
@@ -2644,7 +2646,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
             let failureReason: BotExecutionFailureReason | undefined;
             let errorMessage: string | undefined;
             if (execExit._tag === "Failure") {
-              if (handle.interruptRequested || Cause.hasInterruptsOnly(execExit.cause)) {
+              if (handle.interruptRequested) {
                 finalStatus = "interrupted";
               } else {
                 finalStatus = "failed";
@@ -2652,17 +2654,29 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 failureReason = isBotError(squashed)
                   ? (squashed.failureReason ?? "provider_error")
                   : "provider_error";
-                errorMessage = isBotError(squashed) ? squashed.message : String(squashed);
+                errorMessage = isBotError(squashed)
+                  ? squashed.message
+                  : Cause.hasInterruptsOnly(execExit.cause)
+                    ? UNEXPECTED_INTERRUPTION_MESSAGE
+                    : String(squashed);
               }
             } else {
               const returned = execExit.value;
               if (typeof returned === "object" && returned !== null && "status" in returned) {
-                finalStatus = handle.interruptRequested ? "interrupted" : returned.status;
-                returnedText = returned.text;
-                if (finalStatus === "failed") {
+                if (handle.interruptRequested) {
+                  finalStatus = "interrupted";
+                } else if (returned.status === "interrupted") {
+                  finalStatus = "failed";
                   failureReason = returned.failureReason ?? "provider_error";
-                  errorMessage = returned.errorMessage;
+                  errorMessage = returned.errorMessage?.trim() || UNEXPECTED_INTERRUPTION_MESSAGE;
+                } else {
+                  finalStatus = returned.status;
+                  if (finalStatus === "failed") {
+                    failureReason = returned.failureReason ?? "provider_error";
+                    errorMessage = returned.errorMessage;
+                  }
                 }
+                returnedText = returned.text;
               } else {
                 returnedText = typeof returned === "string" ? returned : "";
                 finalStatus = handle.interruptRequested
@@ -2678,6 +2692,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
 
             let nextLoopTurn: QueuedTurnPayload | null = null;
             let settledBotForTurn: StoredBotRecord | undefined;
+            const wasInterruptRequested = handle.interruptRequested;
 
             yield* stateLock.withPermit(
               Effect.gen(function* () {
@@ -2715,6 +2730,12 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                   resolvedText = errorMessage
                     ? `⚠️ ${errorMessage}`
                     : "⚠️ 执行失败，请检查后重试。";
+                } else if (
+                  finalStatus === "failed" &&
+                  errorMessage &&
+                  !resolvedText.includes("⚠️ ")
+                ) {
+                  resolvedText = `${resolvedText}\n\n⚠️ ${errorMessage}`;
                 }
 
                 const settledItems = settleDispatchTurnItems(
@@ -2789,6 +2810,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                     now: steerStartedAt,
                     userMessage: {
                       id: steerUserMsgId,
+                      ...(steerRestart.role ? { role: steerRestart.role } : {}),
                       sender: steerRestart.sender,
                       text: steerRestart.rawText,
                       attachments: steerRestart.attachments,
@@ -2814,6 +2836,9 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                       rescued.push({
                         id: `qmsg_${yield* random.uuidV4()}`,
                         text: item.rawText,
+                        ...(item.role === "system"
+                          ? { role: "system" as const, promptText: item.text }
+                          : {}),
                         ...(item.attachments.length > 0 ? { attachments: item.attachments } : {}),
                         sender: item.sender,
                         ...(item.mentions.length > 0 ? { mentions: item.mentions } : {}),
@@ -2908,8 +2933,20 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
             }
 
             if (currentTurn.turnDone) {
-              if (execExit._tag === "Failure" && !handle.interruptRequested) {
-                yield* Deferred.failCause(currentTurn.turnDone, execExit.cause).pipe(Effect.ignore);
+              if (execExit._tag === "Failure" && !wasInterruptRequested) {
+                if (Cause.hasInterruptsOnly(execExit.cause)) {
+                  yield* Deferred.fail(
+                    currentTurn.turnDone,
+                    new BotError({
+                      message: errorMessage ?? UNEXPECTED_INTERRUPTION_MESSAGE,
+                      failureReason: failureReason ?? "provider_error",
+                    }),
+                  ).pipe(Effect.ignore);
+                } else {
+                  yield* Deferred.failCause(currentTurn.turnDone, execExit.cause).pipe(
+                    Effect.ignore,
+                  );
+                }
               } else if (settledBotForTurn) {
                 yield* Deferred.succeed(currentTurn.turnDone, settledBotForTurn).pipe(
                   Effect.ignore,
@@ -3996,7 +4033,9 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
           const itemAttachments = preCheck.item.attachments ?? [];
           nativeSteered = yield* preCheck.running.controller
             .trySteer({
-              text: makeEffectiveRequestText(preCheck.item.text.trim(), itemAttachments),
+              text:
+                preCheck.item.promptText ??
+                makeEffectiveRequestText(preCheck.item.text.trim(), itemAttachments),
               sender: preCheck.item.sender,
               attachments: itemAttachments,
             })
@@ -4055,6 +4094,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                   now,
                   userMessage: {
                     id: `msg_${yield* random.uuidV4()}`,
+                    role: item.role ?? "user",
                     sender: item.sender,
                     text: trimmedText,
                     attachments: itemAttachments,
@@ -4086,8 +4126,9 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               );
               running.pendingSteerRestarts.push({
                 rawText: trimmedText,
-                text: effectiveRequestText,
+                text: item.promptText ?? effectiveRequestText,
                 sender: item.sender,
+                ...(item.role ? { role: item.role } : {}),
                 attachments: itemAttachments,
                 mentions: [],
                 ...(existingWaiter ? { turnDone: existingWaiter } : {}),
@@ -4152,6 +4193,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 now,
                 userMessage: {
                   id: userMsgId,
+                  role: item.role ?? "user",
                   sender: item.sender,
                   text: trimmedText,
                   attachments: itemAttachments,
@@ -4203,6 +4245,7 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
               now,
               userMessage: {
                 id: userMsgId,
+                role: item.role ?? "user",
                 sender: item.sender,
                 text: trimmedText,
                 attachments: itemAttachments,
@@ -4227,8 +4270,9 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
             yield* publishNow;
             yield* startSessionLoop(handle, {
               rawText: trimmedText,
-              text: effectiveRequestText,
+              text: item.promptText ?? effectiveRequestText,
               sender: item.sender,
+              ...(item.role ? { role: item.role } : {}),
               attachments: itemAttachments,
               mentions: [],
               userMessageId: userMsgId,
@@ -4280,6 +4324,11 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
             if (!existingItem) {
               return yield* new BotError({ message: "Queued message not found." });
             }
+            if (existingItem.role === "system") {
+              return yield* new BotError({
+                message: "System callback notices in the queue cannot be edited.",
+              });
+            }
             const existingIds = new Set((existingItem.attachments ?? []).map((a) => a.id));
             for (const attachment of incomingAttachments) {
               if (!existingIds.has(attachment.id) && !attachmentIsPendingUpload(attachment)) {
@@ -4329,6 +4378,14 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 Effect.provideService(FileSystem.FileSystem, fs),
               );
               return yield* new BotError({ message: "Queued message not found." });
+            }
+            if (existingItem.role === "system") {
+              yield* releaseClaimedAttachments(claimed.claimedPaths).pipe(
+                Effect.provideService(FileSystem.FileSystem, fs),
+              );
+              return yield* new BotError({
+                message: "System callback notices in the queue cannot be edited.",
+              });
             }
             const now = yield* nowIso();
             const updatedItem: BotQueuedMessage = {

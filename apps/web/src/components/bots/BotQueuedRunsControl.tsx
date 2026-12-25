@@ -188,7 +188,7 @@ export function BotQueuedRunsControl({
       return true;
     },
     editLatest(repeat) {
-      const latest = props.queuedMessages.at(-1);
+      const latest = props.queuedMessages.findLast((item) => item.role !== "system");
       if (
         !latest ||
         !props.canOperateBot ||
@@ -211,6 +211,15 @@ export function BotQueuedRunsControl({
 
   const collapsible = items.length > QUEUE_VISIBLE_ROWS;
   const visibleItems = collapsible && !showAll ? items.slice(0, QUEUE_VISIBLE_ROWS - 1) : items;
+  const lastEditableIndex = items.findLastIndex((candidate) => candidate.role !== "system");
+
+  const systemPromoteDisabledReason = !props.canOperateBot
+    ? gt("当前连接仅支持只读浏览。")
+    : props.botPaused
+      ? gt("Bot 已暂停，恢复后可处理")
+      : props.isStopping
+        ? gt("正在停止当前回复，请稍候")
+        : null;
 
   return (
     <section
@@ -223,15 +232,86 @@ export function BotQueuedRunsControl({
     >
       <ol id={queueListId} className="flex flex-col gap-2">
         {visibleItems.map((item, position) => {
-          const isEditing = props.editingQueuedMessageId === item.id;
+          const isSystem = item.role === "system";
+          const isEditing = !isSystem && props.editingQueuedMessageId === item.id;
           const itemAttachments = item.attachments ?? [];
           const hasText = item.text.trim().length > 0;
           const itemDisabled = busyId !== null || !props.canOperateBot;
-          const showSendNow = canSendItem(item) && !isEditing;
+          const canSend = canSendItem(item);
+          const showSendNow = canSend && !isEditing;
+
+          if (isSystem) {
+            return (
+              <li
+                key={item.id}
+                data-bot-queued-role="system"
+                aria-label={gt("待处理的协作回传（第 {position} / {total} 项）", {
+                  position: position + 1,
+                  total: items.length,
+                })}
+                aria-posinset={position + 1}
+                aria-setsize={items.length}
+                className="group/queued flex w-full flex-col items-center gap-1"
+              >
+                <div className="my-0.5 inline-flex max-w-[min(94%,620px)] flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-full bg-muted/60 px-3 py-1 text-xs text-muted-foreground">
+                  <span className="shrink-0 rounded-full bg-background/80 px-1.5 py-0.5 text-2xs font-medium text-foreground/80">
+                    <T>待处理</T>
+                  </span>
+                  <span className="min-w-0 wrap-break-word text-foreground/90">{item.text}</span>
+                  {item.held && !props.isRunning ? (
+                    <span className="shrink-0 rounded-sm bg-background/70 px-1.5 py-0.5 text-2xs font-medium text-muted-foreground">
+                      <T>已暂停</T>
+                    </span>
+                  ) : null}
+                  <span className="shrink-0 text-2xs text-muted-foreground/75 tabular-nums">
+                    {formatBotMessageTime(item.createdAt)}
+                  </span>
+                  <span className="inline-flex shrink-0 items-center gap-0.5">
+                    <SharedTooltipTrigger
+                      render={<span className="flex shrink-0" />}
+                      label={
+                        systemPromoteDisabledReason ??
+                        (props.isRunning ? gt("插队立即处理此协作回传") : gt("立即处理此协作回传"))
+                      }
+                    >
+                      <Button
+                        size="xs"
+                        variant="ghost-muted"
+                        disabled={itemDisabled || !canSend}
+                        onClick={() => {
+                          void sendQueuedMessage(item);
+                        }}
+                      >
+                        <ArrowUpIcon />
+                        <T>立即处理</T>
+                      </Button>
+                    </SharedTooltipTrigger>
+                    <SharedTooltipTrigger
+                      render={
+                        <Button
+                          size="icon-xs"
+                          variant="ghost-muted"
+                          aria-label={gt("忽略本次自动提醒（原协作卡片结果仍保留）")}
+                          disabled={itemDisabled}
+                          onClick={() => {
+                            void removeQueuedMessage(item.id);
+                          }}
+                        />
+                      }
+                      label={<T>忽略本次自动提醒（原协作卡片结果仍保留）</T>}
+                    >
+                      <XIcon />
+                    </SharedTooltipTrigger>
+                  </span>
+                </div>
+              </li>
+            );
+          }
 
           return (
             <li
               key={item.id}
+              data-bot-queued-role="user"
               aria-label={gt("Queued message {position} of {total}, not sent", {
                 position: position + 1,
                 total: items.length,
@@ -329,7 +409,7 @@ export function BotQueuedRunsControl({
                       render={<span className="flex shrink-0" />}
                       label={
                         props.editBlockedReason ??
-                        (position === items.length - 1 && props.editShortcutLabel
+                        (position === lastEditableIndex && props.editShortcutLabel
                           ? gt("Edit in the composer ({shortcut})", {
                               shortcut: props.editShortcutLabel,
                             })

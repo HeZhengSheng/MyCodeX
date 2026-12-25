@@ -1176,7 +1176,7 @@ it("shows red stop button while running with empty composer, guards double click
   await expect.element(screen.getByText("正在输出一半的内容")).toBeVisible();
   const interruptedTag = screen.container.querySelector('[data-bot-message-interrupted="true"]');
   expect(interruptedTag).not.toBeNull();
-  expect(interruptedTag?.textContent).toContain("Interrupted");
+  expect(interruptedTag?.textContent).toContain("已中断");
 });
 
 it("switches between steer and queue per settings, supports modifier override, and forces queue on @Bot mentions", async () => {
@@ -1586,4 +1586,212 @@ it("splits header inspector toggle from the on-demand main tab and remembers act
       return prefs.lastConversationByKey?.[`${ENV_ID}:${BOT_ID}`];
     })
     .toEqual({ kind: "direct", sessionId: "sess_main" });
+});
+
+it("renders queued system callbacks distinctly without edit, preserves order alongside user drafts, and skips system callbacks on ArrowUp edit", async () => {
+  using _scope = createProfileScope();
+  const nowIso = IsoDateTime.make("2026-12-25T09:00:00.000Z");
+  const mixedQueue: BotQueuedMessage[] = [
+    {
+      id: "q_user_1",
+      role: "user",
+      text: "我自己的排队草稿",
+      sender: "我 (主人)",
+      createdAt: nowIso,
+    },
+    {
+      id: "q_sys_1",
+      role: "system",
+      text: "📩 协作任务已完成 · @Ethan",
+      promptText: "[系统协作回传] 详细内容",
+      sender: "协作回传 · Ethan",
+      createdAt: nowIso,
+    },
+  ];
+  const mainSession: BotSession = {
+    id: SESSION_ID,
+    title: "主对话",
+    messages: [
+      {
+        id: "msg_u_1",
+        role: "user",
+        sender: "我 (主人)",
+        text: "先干活",
+        createdAt: nowIso,
+      },
+      {
+        id: "msg_b_running",
+        role: "bot",
+        sender: "Alam",
+        text: "正在回复中",
+        status: "running",
+        startedAt: nowIso,
+        createdAt: nowIso,
+      },
+    ],
+    queuedMessages: mixedQueue,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  mockDirectory.mockReturnValue({
+    bots: [{ ...makeBot(mainSession.messages), sessions: [mainSession] }],
+    dispatches: [],
+  });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={SESSION_ID} />
+    </SidebarProvider>,
+  );
+
+  const items = Array.from(screen.container.querySelectorAll('[data-bot-queue="true"] ol > li'));
+  expect(items.length).toBe(2);
+  expect(items[0]?.getAttribute("data-bot-queued-role")).toBe("user");
+  expect(items[1]?.getAttribute("data-bot-queued-role")).toBe("system");
+
+  // User draft stays right-aligned with dashed bubble and edit button; system callback has no edit button.
+  expect(items[0]?.querySelector('button[aria-label="Edit queued message"]')).not.toBeNull();
+  expect(items[1]?.querySelector('button[aria-label="Edit queued message"]')).toBeNull();
+  expect(items[1]?.textContent).toContain("待处理");
+  expect(items[1]?.textContent).toContain("协作任务已完成 · @Ethan");
+
+  // Promote button on system callback is labeled 立即处理 and triggers promoteBotQueuedMessage.
+  const handleNowBtn = screen.getByRole("button", { name: "立即处理" });
+  await expect.element(handleNowBtn).toBeVisible();
+  await userEvent.click(handleNowBtn);
+  expect(mockPromoteQueued).toHaveBeenCalledWith({
+    environmentId: ENV_ID,
+    input: { botId: BOT_ID, sessionId: SESSION_ID, queuedMessageId: "q_sys_1" },
+  });
+
+  // Dismiss button on system callback clarifies it only ignores the wakeup reminder.
+  const dismissBtn = items[1]?.querySelector(
+    'button[aria-label="忽略本次自动提醒（原协作卡片结果仍保留）"]',
+  ) as HTMLButtonElement | null;
+  expect(dismissBtn).not.toBeNull();
+  await userEvent.click(dismissBtn!);
+  expect(mockCancelQueued).toHaveBeenCalledWith({
+    environmentId: ENV_ID,
+    input: { botId: BOT_ID, sessionId: SESSION_ID, queuedMessageId: "q_sys_1" },
+  });
+
+  // Pressing ArrowUp in empty composer skips the trailing system callback and edits q_user_1.
+  const editor = screen.container.querySelector('[contenteditable="true"]') as HTMLElement;
+  await userEvent.click(editor);
+  await userEvent.keyboard("{ArrowUp}");
+  await expect.poll(() => editor.textContent ?? "").toContain("我自己的排队草稿");
+  expect(editor.textContent ?? "").not.toContain("协作任务已完成");
+});
+
+it("shows fallback reason, collapsible long error details, and in-place retry for failed replies", async () => {
+  using _scope = createProfileScope();
+  const nowIso = IsoDateTime.make("2026-12-25T09:05:00.000Z");
+  mockSendMessage.mockImplementation(async () => ({ _tag: "Success" as const, value: {} }));
+
+  const longError =
+    "执行失败（grok-4.7-high）：upstream stream reset\n" +
+    "TraceId: abc-123-def-456\n" +
+    "Detail: ".repeat(35);
+
+  const failedMessages: BotChatMessage[] = [
+    {
+      id: "msg_u_empty",
+      role: "user",
+      sender: "我 (主人)",
+      text: "换成grok",
+      createdAt: nowIso,
+    },
+    {
+      id: "msg_b_empty_fail",
+      role: "bot",
+      sender: "Alam",
+      text: "",
+      status: "failed",
+      failureReason: "provider_error",
+      createdAt: nowIso,
+    },
+    {
+      id: "msg_u_long",
+      role: "user",
+      sender: "我 (主人)",
+      text: "再试一次长报错",
+      createdAt: nowIso,
+    },
+    {
+      id: "msg_b_long_fail",
+      role: "bot",
+      sender: "Alam",
+      text: `⚠️ ${longError}`,
+      status: "failed",
+      failureReason: "provider_error",
+      createdAt: nowIso,
+    },
+  ];
+
+  mockDirectory.mockReturnValue({
+    bots: [makeBot(failedMessages)],
+    dispatches: [],
+  });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={SESSION_ID} />
+    </SidebarProvider>,
+  );
+
+  // Empty failed message renders explicit fallback explanation instead of a silent pill.
+  await expect.element(screen.getByText(/未返回具体原因/)).toBeVisible();
+
+  // Long error details are collapsed behind 查看详情 until toggled open.
+  const detailsEl = screen.container.querySelector(
+    '[data-bot-timeline-item-id="msg_b_long_fail"] details',
+  ) as HTMLDetailsElement | null;
+  expect(detailsEl).not.toBeNull();
+  expect(detailsEl?.open).toBe(false);
+  const summaryBtn = detailsEl?.querySelector("summary") as HTMLElement;
+  await userEvent.click(summaryBtn);
+  expect(detailsEl?.open).toBe(true);
+  expect(detailsEl?.textContent).toContain("TraceId: abc-123-def-456");
+
+  // Retry button resends the corresponding preceding user message.
+  const retryButtons = screen.getByRole("button", { name: "重试" }).all();
+  expect(retryButtons.length).toBe(2);
+  await userEvent.click(retryButtons[0]!);
+  expect(mockSendMessage).toHaveBeenLastCalledWith({
+    environmentId: ENV_ID,
+    input: {
+      botId: BOT_ID,
+      sessionId: SESSION_ID,
+      text: "换成grok",
+      waitForCompletion: false,
+    },
+  });
+
+  // While a reply is running, retry buttons are disabled to prevent duplicate triggers.
+  mockDirectory.mockReturnValue({
+    bots: [
+      makeBot([
+        ...failedMessages,
+        {
+          id: "msg_b_running_now",
+          role: "bot",
+          sender: "Alam",
+          text: "",
+          status: "running",
+          startedAt: nowIso,
+          createdAt: nowIso,
+        },
+      ]),
+    ],
+    dispatches: [],
+  });
+  await screen.rerender(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={SESSION_ID} />
+    </SidebarProvider>,
+  );
+  for (const btn of screen.getByRole("button", { name: "重试" }).all()) {
+    await expect.element(btn).toBeDisabled();
+  }
 });

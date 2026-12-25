@@ -2783,3 +2783,268 @@ it.effect(
       }).pipe(Effect.provide(appLayer));
     }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect(
+  "treats unrequested provider interrupted/cancelled terminals as failed with error reason, fallback, and partial text preservation",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "mxcode-bot-unreq-int-" });
+      const instanceId = ProviderInstanceId.make("grok-test");
+      const serverConfigLayer = ServerConfig.layerTest(baseDir, baseDir).pipe(
+        Layer.provide(NodeServices.layer),
+      );
+      const botServiceLayer = BotService.layer.pipe(
+        Layer.provideMerge(serverConfigLayer),
+        Layer.provideMerge(NodeCrypto.layer),
+        Layer.provideMerge(NodeServices.layer),
+      );
+      const settingsLayer = ServerSettings.ServerSettingsService.layerTest();
+      const projectionLayer = Layer.mock(ProjectionStoreV2)({
+        getThreadSnapshot: () => Effect.die("unused"),
+      });
+
+      const driver = ProviderDriverKind.make("grok-build");
+      const startedModels: string[] = [];
+      let scenario: "reason_no_fallback" | "empty_with_fallback" | "partial_text" =
+        "reason_no_fallback";
+
+      const mockAdapter = {
+        openSession: ({
+          threadId,
+          providerSessionId,
+        }: ProviderAdapter.ProviderAdapterV2OpenSessionInput) =>
+          Effect.gen(function* () {
+            const pubsub = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const now = yield* DateTime.now;
+            const providerThreadId = ProviderThreadId.make(`pth:${threadId}`);
+            return {
+              providerSession: {
+                id: providerSessionId,
+                capabilities: { turns: { supportsActiveSteering: false } },
+              } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime["providerSession"],
+              providerSessionId,
+              events: Stream.fromPubSub(pubsub),
+              subscribeEvents: Effect.gen(function* () {
+                const sub = yield* PubSub.subscribe(pubsub);
+                return { events: Stream.fromSubscription(sub), close: Effect.void };
+              }),
+              ensureThread: () =>
+                Effect.succeed({
+                  id: providerThreadId,
+                  driver,
+                  providerInstanceId: instanceId,
+                  providerSessionId,
+                  appThreadId: threadId,
+                  ownerNodeId: null,
+                  nativeThreadRef: null,
+                  nativeConversationHeadRef: null,
+                  status: "active" as const,
+                  firstRunOrdinal: 1,
+                  lastRunOrdinal: 1,
+                  handoffIds: [],
+                  forkedFrom: null,
+                  createdAt: now,
+                  updatedAt: now,
+                }),
+              resumeThread: () => Effect.die("unused"),
+              startTurn: (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+                Effect.gen(function* () {
+                  const model = turnInput.modelSelection.model;
+                  startedModels.push(model);
+                  const providerTurnId = ProviderTurnId.make(`pturn:${startedModels.length}`);
+                  yield* Effect.forkDetach(
+                    Effect.gen(function* () {
+                      yield* PubSub.publish(pubsub, {
+                        type: "provider_turn.updated",
+                        driver,
+                        providerTurn: {
+                          id: providerTurnId,
+                          providerThreadId,
+                          providerSessionId,
+                          appThreadId: threadId,
+                          runId: turnInput.runId,
+                          runAttemptId: turnInput.attemptId,
+                          ordinal: startedModels.length,
+                          status: "running",
+                          createdAt: now,
+                          updatedAt: now,
+                        } as never,
+                      });
+                      if (scenario === "reason_no_fallback") {
+                        yield* PubSub.publish(pubsub, {
+                          type: "turn.terminal",
+                          driver,
+                          providerThreadId,
+                          providerTurnId,
+                          runOrdinal: 1 as never,
+                          status: "interrupted",
+                          failure: null,
+                          reason: "Grok upstream closed stream",
+                          threadDisposition: "reusable",
+                        });
+                        return;
+                      }
+                      if (scenario === "empty_with_fallback") {
+                        if (model === "grok-4.7-high") {
+                          yield* PubSub.publish(pubsub, {
+                            type: "turn.terminal",
+                            driver,
+                            providerThreadId,
+                            providerTurnId,
+                            runOrdinal: 1 as never,
+                            status: "cancelled",
+                            failure: null,
+                            threadDisposition: "reusable",
+                          });
+                        } else {
+                          yield* PubSub.publish(pubsub, {
+                            type: "message.updated",
+                            driver,
+                            message: {
+                              id: MessageId.make(`assistant:${turnInput.message.messageId}`),
+                              threadId,
+                              runId: turnInput.runId,
+                              nodeId: turnInput.rootNodeId,
+                              role: "assistant",
+                              createdBy: "agent",
+                              creationSource: "provider",
+                              text: "备用模型已接管回复",
+                              attachments: [],
+                              streaming: false,
+                              createdAt: now,
+                              updatedAt: now,
+                            },
+                          });
+                          yield* PubSub.publish(pubsub, {
+                            type: "turn.terminal",
+                            driver,
+                            providerThreadId,
+                            providerTurnId,
+                            runOrdinal: 1 as never,
+                            status: "completed",
+                            failure: null,
+                            threadDisposition: "reusable",
+                          });
+                        }
+                        return;
+                      }
+                      yield* PubSub.publish(pubsub, {
+                        type: "message.updated",
+                        driver,
+                        message: {
+                          id: MessageId.make(`assistant:${turnInput.message.messageId}`),
+                          threadId,
+                          runId: turnInput.runId,
+                          nodeId: turnInput.rootNodeId,
+                          role: "assistant",
+                          createdBy: "agent",
+                          creationSource: "provider",
+                          text: "已经输出的前半段",
+                          attachments: [],
+                          streaming: true,
+                          createdAt: now,
+                          updatedAt: now,
+                        },
+                      });
+                      yield* PubSub.publish(pubsub, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId,
+                        providerTurnId,
+                        runOrdinal: 1 as never,
+                        status: "interrupted",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    }),
+                  );
+                }),
+              interruptTurn: () => Effect.void,
+              respondToRuntimeRequest: () => Effect.void,
+              readThreadSnapshot: () => Effect.die("unused"),
+              rollbackThread: () => Effect.die("unused"),
+              forkThread: () => Effect.die("unused"),
+            };
+          }),
+      } as unknown as ProviderAdapter.ProviderAdapterV2["Service"];
+
+      const mockInstance = {
+        instanceId,
+        driverKind: "grok-build",
+        enabled: true,
+        orchestrationAdapter: mockAdapter,
+      } as unknown as ProviderInstance;
+      const providerLayer = Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+        listInstances: Effect.succeed([mockInstance]),
+        getInstance: (id) => Effect.succeed(id === instanceId ? mockInstance : undefined),
+      });
+
+      const appLayer = BotRunner.layer.pipe(
+        Layer.provideMerge(BotToolRelay.layer.pipe(Layer.provide(botServiceLayer))),
+        Layer.provideMerge(botServiceLayer),
+        Layer.provideMerge(providerLayer),
+        Layer.provideMerge(Layer.mock(TextGenerators.TextGenerators)({})),
+        Layer.provideMerge(settingsLayer),
+        Layer.provideMerge(McpProviderSessions.layer),
+        Layer.provideMerge(projectionLayer),
+        Layer.provideMerge(NodeCrypto.layer),
+        Layer.provideMerge(NodeServices.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        yield* BotRunner;
+        const bots = yield* BotService;
+
+        // 1. Unrequested interrupted with failure message fails and preserves exact reason.
+        const noFallbackBot = (yield* bots.upsert({
+          name: "Alam",
+          soul: "产品",
+          primaryModel: `${instanceId}::grok-4.7-high`,
+        })).bot;
+        const res1 = yield* bots.sendMessage({
+          botId: noFallbackBot.id,
+          sessionId: noFallbackBot.sessions![0]!.id,
+          text: "换成grok",
+        });
+        const msg1 = res1.bot.sessions![0]!.messages.at(-1);
+        assert.strictEqual(msg1?.status, "failed");
+        assert.strictEqual(msg1?.failureReason, "provider_error");
+        assert.include(msg1?.text ?? "", "Grok upstream closed stream");
+
+        // 2. Unrequested cancelled with no text triggers fallback model when configured.
+        scenario = "empty_with_fallback";
+        const withFallbackBot = (yield* bots.upsert({
+          name: "Alam2",
+          soul: "产品",
+          primaryModel: `${instanceId}::grok-4.7-high`,
+          fallbackModel: `${instanceId}::gpt-fallback`,
+        })).bot;
+        const res2 = yield* bots.sendMessage({
+          botId: withFallbackBot.id,
+          sessionId: withFallbackBot.sessions![0]!.id,
+          text: "触发兜底",
+        });
+        const msg2 = res2.bot.sessions![0]!.messages.at(-1);
+        assert.strictEqual(msg2?.status, "completed");
+        assert.strictEqual(msg2?.text, "备用模型已接管回复");
+        assert.deepStrictEqual(startedModels.slice(-2), ["grok-4.7-high", "gpt-fallback"]);
+
+        // 3. Unrequested interrupted after partial text preserves partial text and appends fallback reason.
+        scenario = "partial_text";
+        const res3 = yield* bots.sendMessage({
+          botId: noFallbackBot.id,
+          sessionId: noFallbackBot.sessions![0]!.id,
+          text: "半截中断",
+        });
+        const msg3 = res3.bot.sessions![0]!.messages.at(-1);
+        assert.strictEqual(msg3?.status, "failed");
+        assert.strictEqual(msg3?.failureReason, "provider_error");
+        assert.include(msg3?.text ?? "", "已经输出的前半段");
+        assert.include(msg3?.text ?? "", "模型服务意外中断了本次回复");
+
+        yield* bots.remove({ id: noFallbackBot.id });
+        yield* bots.remove({ id: withFallbackBot.id });
+      }).pipe(Effect.provide(appLayer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
