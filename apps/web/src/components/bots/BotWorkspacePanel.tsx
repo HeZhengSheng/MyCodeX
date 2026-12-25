@@ -2828,7 +2828,7 @@ export function BotWorkspacePanel({
                 <T>
                   来自{" "}
                   <strong className="font-semibold text-foreground">
-                    {collaborationLabels?.sourceName}
+                    <Var>{collaborationLabels?.sourceName}</Var>
                   </strong>{" "}
                   的只读协作视图 · <Var>{formatSessionTime(collaboration.updatedAt)}</Var>
                 </T>

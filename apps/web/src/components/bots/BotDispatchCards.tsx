@@ -221,12 +221,16 @@ export function BotDispatchCard({
             {card.status === "completed" ? (
               <T>
                 已完成协同 ·{" "}
-                <strong className="font-medium text-foreground">@{card.botName}</strong>
+                <strong className="font-medium text-foreground">
+                  @<Var>{card.botName}</Var>
+                </strong>
               </T>
             ) : (
               <T>
                 已取消协同 ·{" "}
-                <strong className="font-medium text-foreground">@{card.botName}</strong>
+                <strong className="font-medium text-foreground">
+                  @<Var>{card.botName}</Var>
+                </strong>
               </T>
             )}
           </span>
