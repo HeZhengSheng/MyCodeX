@@ -33,7 +33,11 @@ const mockDirectory = vi.fn<
 
 const mockSendMessage = vi.fn();
 const mockUpsertBot = vi.fn(async () => ({ _tag: "Success" as const, value: {} }));
+const mockDeleteSession = vi.fn(async () => ({ _tag: "Success" as const, value: {} }));
+const mockSetConversationArchived = vi.fn(async () => ({ _tag: "Success" as const, value: {} }));
+const mockNavigate = vi.fn();
 const mockProviders = vi.fn<() => ReadonlyArray<ServerProvider>>(() => []);
+let mockCanArchive = true;
 
 vi.mock("./botMentions", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./botMentions")>();
@@ -51,6 +55,23 @@ vi.mock("../../state/environments", async (importOriginal) => {
   };
 });
 
+vi.mock("../../state/server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../state/server")>();
+  const { Atom } = await import("effect/reactivity");
+  const allow = Atom.make(true);
+  const deny = Atom.make(false);
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      setBotConversationArchived: {
+        ...actual.serverEnvironment.setBotConversationArchived,
+        permissionAtom: () => (mockCanArchive ? allow : deny),
+      },
+    },
+  };
+});
+
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand: (cmd: { label?: string }) => {
     if (cmd?.label === "environment-data:server:bot:send-message") {
@@ -58,6 +79,12 @@ vi.mock("../../state/use-atom-command", () => ({
     }
     if (cmd?.label === "environment-data:server:bot:upsert") {
       return mockUpsertBot;
+    }
+    if (cmd?.label === "environment-data:server:bot:delete-session") {
+      return mockDeleteSession;
+    }
+    if (cmd?.label === "environment-data:server:bot:set-conversation-archived") {
+      return mockSetConversationArchived;
     }
     return vi.fn(async () => ({ _tag: "Success" as const, value: {} }));
   },
@@ -70,7 +97,7 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
     Link: ({ children, className }: { children?: React.ReactNode; className?: string }) => (
       <a className={className}>{children}</a>
     ),
-    useNavigate: () => vi.fn(),
+    useNavigate: () => mockNavigate,
   };
 });
 
@@ -114,12 +141,17 @@ function makeBot(messages: BotRecord["messages"]): BotRecord {
   };
 }
 
-function createProfileScope() {
+function createProfileScope(options?: { canArchive?: boolean }) {
+  mockCanArchive = options?.canArchive ?? true;
   return {
     [Symbol.dispose]() {
+      mockCanArchive = true;
       setUserProfile(null);
       mockSendMessage.mockReset();
       mockUpsertBot.mockClear();
+      mockDeleteSession.mockClear();
+      mockSetConversationArchived.mockClear();
+      mockNavigate.mockReset();
       mockProviders.mockReset();
       mockProviders.mockReturnValue([]);
     },
@@ -723,4 +755,119 @@ it("caps top side tabs and supports search, clear, keyboard navigation, and coll
   // ArrowDown moves keyboard focus/highlight without getting trapped by search input.
   await userEvent.keyboard("{ArrowDown}");
   expect(document.activeElement).not.toBe(searchInput.element());
+});
+
+it("deletes empty side sessions on tab close and hides archive for empty direct sessions in the menu while still archiving non-empty ones", async () => {
+  using _scope = createProfileScope({ canArchive: true });
+  await page.viewport(1280, 720);
+
+  const mainMessages = makeTurnMessages(1, "主对话");
+  const nonEmptyMessages = makeTurnMessages(1, "有消息支线");
+  const main: BotSession = {
+    ...makeTestSession("sess_main", "主对话", 0, mainMessages),
+    updatedAt: IsoDateTime.make("2026-12-24T10:20:00.000Z"),
+  };
+  const nonEmptySide = makeTestSession("sess_non_empty", "有消息支线", 5, nonEmptyMessages);
+  const emptySelectedSide = makeTestSession("sess_empty_selected", "空白支线", 10, []);
+
+  mockDirectory.mockReturnValue({
+    bots: [
+      {
+        ...makeBot(mainMessages),
+        sessions: [main, nonEmptySide, emptySelectedSide],
+      },
+    ],
+    dispatches: [],
+  });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <BotWorkspacePanel
+        botId={BOT_ID}
+        environmentId={ENV_ID}
+        sessionId={BotSessionId.make("sess_empty_selected")}
+      />
+    </SidebarProvider>,
+  );
+
+  // Empty side tab exposes delete instead of archive; non-empty side tab exposes archive.
+  const deleteEmptyTabBtn = screen.getByRole("button", { name: "删除 空白支线" });
+  await expect.element(deleteEmptyTabBtn).toBeVisible();
+  expect(screen.container.querySelector('button[aria-label="归档 空白支线"]')).toBeNull();
+  const archiveNonEmptyTabBtn = screen.container.querySelector(
+    'button[aria-label="归档 有消息支线"]',
+  ) as HTMLButtonElement | null;
+  expect(archiveNonEmptyTabBtn).not.toBeNull();
+
+  // Clicking × on the selected empty side tab deletes it directly without archiving and switches back to main.
+  await userEvent.click(deleteEmptyTabBtn);
+  expect(mockDeleteSession).toHaveBeenCalledTimes(1);
+  expect(mockDeleteSession).toHaveBeenCalledWith({
+    environmentId: ENV_ID,
+    input: { botId: BOT_ID, sessionId: BotSessionId.make("sess_empty_selected") },
+  });
+  expect(mockSetConversationArchived).not.toHaveBeenCalled();
+  expect(mockNavigate).toHaveBeenCalledWith({
+    to: "/bots/$botId",
+    params: { botId: BOT_ID },
+    search: { environmentId: ENV_ID, sessionId: SESSION_ID },
+  });
+
+  // Clicking × on a non-empty side tab still archives it.
+  await userEvent.click(archiveNonEmptyTabBtn!);
+  expect(mockSetConversationArchived).toHaveBeenCalledTimes(1);
+  expect(mockSetConversationArchived).toHaveBeenCalledWith({
+    environmentId: ENV_ID,
+    input: {
+      botId: BOT_ID,
+      conversation: { kind: "direct", sessionId: BotSessionId.make("sess_non_empty") },
+      archived: true,
+    },
+  });
+  expect(mockDeleteSession).toHaveBeenCalledTimes(1);
+
+  // In the all-conversations menu, empty side sessions hide the archive button while non-empty ones keep it.
+  await userEvent.click(screen.getByRole("button", { name: "全部对话、协作与归档" }));
+  await expect.element(page.getByRole("menuitem", { name: /空白支线/ })).toBeVisible();
+  const menuPopup = document.querySelector('[data-slot="menu-popup"]');
+  expect(menuPopup).not.toBeNull();
+  expect(menuPopup?.querySelector('button[aria-label="归档 空白支线"]')).toBeNull();
+  expect(menuPopup?.querySelector('button[aria-label="归档 有消息支线"]')).not.toBeNull();
+});
+
+it("still allows deleting an empty side tab even when archive permission is disabled", async () => {
+  using _scope = createProfileScope({ canArchive: false });
+  await page.viewport(1280, 720);
+
+  const main = makeTestSession("sess_main", "主对话", 0, []);
+  const emptySide = makeTestSession("sess_empty_no_perm", "无归档权限空白", 5, []);
+
+  mockDirectory.mockReturnValue({
+    bots: [
+      {
+        ...makeBot([]),
+        sessions: [main, emptySide],
+      },
+    ],
+    dispatches: [],
+  });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <BotWorkspacePanel
+        botId={BOT_ID}
+        environmentId={ENV_ID}
+        sessionId={BotSessionId.make("sess_empty_no_perm")}
+      />
+    </SidebarProvider>,
+  );
+
+  const deleteEmptyTabBtn = screen.getByRole("button", { name: "删除 无归档权限空白" });
+  await expect.element(deleteEmptyTabBtn).toBeVisible();
+  await userEvent.click(deleteEmptyTabBtn);
+  expect(mockDeleteSession).toHaveBeenCalledWith({
+    environmentId: ENV_ID,
+    input: { botId: BOT_ID, sessionId: BotSessionId.make("sess_empty_no_perm") },
+  });
+  expect(mockSetConversationArchived).not.toHaveBeenCalled();
 });

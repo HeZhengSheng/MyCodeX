@@ -15,6 +15,7 @@ import {
   botConversationList,
   deriveBotCollaborationMinimapItems,
   deriveBotDirectMinimapItems,
+  isBotSessionEmpty,
   matchesBotConversationQuery,
   partitionBotSidebarConversations,
   selectBotTopSideSessions,
@@ -198,5 +199,41 @@ describe("bot minimap item derivation", () => {
       { id: "d1", rowIndex: 0, userText: "协作问题 1", assistantText: "协作结论 1" },
       { id: "d2", rowIndex: 1, userText: "摘要问题 2", assistantText: "流式输出 2" },
     ]);
+  });
+});
+
+describe("isBotSessionEmpty", () => {
+  it("treats sessions without direct messages as empty and ignores dispatch-scoped entries", () => {
+    const ts = IsoDateTime.make("2026-12-24T10:00:00.000Z");
+    const empty = makeSession("sess_empty", "空白", 0, 0);
+    const dispatchOnly: BotSession = {
+      ...makeSession("sess_dispatch_only", "仅调度", 1, 1),
+      messages: [
+        {
+          id: "m_disp",
+          role: "bot",
+          sender: "Ethan",
+          text: "协作消息",
+          dispatchId: "disp_1",
+          createdAt: ts,
+        },
+      ],
+    };
+    const nonEmpty: BotSession = {
+      ...makeSession("sess_direct", "有消息", 2, 2),
+      messages: [
+        {
+          id: "m_user",
+          role: "user",
+          sender: "Hank",
+          text: "你好",
+          createdAt: ts,
+        },
+      ],
+    };
+
+    expect(isBotSessionEmpty(empty)).toBe(true);
+    expect(isBotSessionEmpty(dispatchOnly)).toBe(true);
+    expect(isBotSessionEmpty(nonEmpty)).toBe(false);
   });
 });

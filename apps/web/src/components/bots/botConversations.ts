@@ -23,6 +23,10 @@ interface BotCollaboration {
   readonly busy: boolean;
 }
 
+export function isBotSessionEmpty(session: BotSession): boolean {
+  return !session.messages.some((message) => message.dispatchId === undefined);
+}
+
 export function botDirectSessions(bot: BotRecord, defaultTitle: string): readonly BotSession[] {
   if (bot.sessions?.length) return bot.sessions;
   const messages = bot.messages.filter((message) => message.dispatchId === undefined);

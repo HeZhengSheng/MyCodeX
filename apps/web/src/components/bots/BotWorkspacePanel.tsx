@@ -157,6 +157,7 @@ import {
   botDirectSessions,
   deriveBotCollaborationMinimapItems,
   deriveBotDirectMinimapItems,
+  isBotSessionEmpty,
   matchesBotConversationQuery,
   selectBotTopSideSessions,
   sliceBotTimelineWindow,
@@ -1702,6 +1703,7 @@ export function BotWorkspacePanel({
               {visibleSideSessions.map((session) => {
                 const isSelected = activeSession?.id === session.id;
                 const isRenaming = renamingSessionId === session.id;
+                const isEmpty = isBotSessionEmpty(session);
 
                 if (isRenaming) {
                   return (
@@ -1750,13 +1752,21 @@ export function BotWorkspacePanel({
                     >
                       {session.title}
                     </button>
-                    {canArchive ? (
+                    {isEmpty || canArchive ? (
                       <button
                         type="button"
-                        aria-label={gt("归档 {title}", { title: session.title })}
+                        aria-label={
+                          isEmpty
+                            ? gt("删除 {title}", { title: session.title })
+                            : gt("归档 {title}", { title: session.title })
+                        }
                         disabled={sessionBusy || isSessionBusy}
                         onClick={(event) => {
                           event.stopPropagation();
+                          if (isEmpty) {
+                            void handleDeleteSession(session.id);
+                            return;
+                          }
                           void handleArchiveConversation({
                             kind: "direct",
                             session,
@@ -1865,6 +1875,7 @@ export function BotWorkspacePanel({
                         {filteredDirectSessions.map((session) => {
                           const isMain = session.id === mainSessionId;
                           const isSelected = activeSession?.id === session.id;
+                          const isEmpty = isBotSessionEmpty(session);
                           return (
                             <MenuItem
                               key={session.id}
@@ -1901,7 +1912,7 @@ export function BotWorkspacePanel({
                                 >
                                   <PencilIcon className="size-3" />
                                 </button>
-                                {!isMain && canArchive ? (
+                                {!isMain && canArchive && !isEmpty ? (
                                   <button
                                     type="button"
                                     aria-label={gt("归档 {title}", { title: session.title })}
