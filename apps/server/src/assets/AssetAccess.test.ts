@@ -491,6 +491,50 @@ describe("AssetAccess", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "serves draft-workspace-file images from Chinese and spaced paths and rejects missing files",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-draft-cjk-" });
+        const artifactDir = path.join(root, "测试 目录");
+        yield* fs.makeDirectory(artifactDir, { recursive: true });
+        for (const [name, mimeType, bytes] of [
+          ["对比 图.png", "image/png", screenshotPng],
+          ["照片 1.jpg", "image/jpeg", Buffer.from("jpg bytes")],
+          ["预览 图.webp", "image/webp", Buffer.from("webp bytes")],
+        ] as const) {
+          const filePath = path.join(artifactDir, name);
+          yield* fs.writeFile(filePath, bytes);
+          const result = yield* issueAssetUrl({
+            resource: { _tag: "draft-workspace-file", cwd: root, path: filePath },
+            workspaceRoot: root,
+          });
+          const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+          const separator = suffix.indexOf("/");
+          const asset = yield* resolveAsset(
+            suffix.slice(0, separator),
+            suffix.slice(separator + 1),
+          );
+          expect(asset).toMatchObject({
+            kind: "file",
+            path: yield* fs.realPath(filePath),
+            mimeType,
+          });
+        }
+        const missingError = yield* issueAssetUrl({
+          resource: {
+            _tag: "draft-workspace-file",
+            cwd: root,
+            path: path.join(artifactDir, "不存在.png"),
+          },
+          workspaceRoot: root,
+        }).pipe(Effect.flip);
+        expect(missingError._tag).toBe("AssetWorkspaceAssetNotFoundError");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect.skipIf(!symlinksSupported)(
     "rejects draft media symlinks targeting disallowed types",
     () =>

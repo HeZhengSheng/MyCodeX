@@ -583,6 +583,7 @@ function BotTimelineMessageRow({
                       text={displayBotText}
                       cwd={bot.workspaceDir}
                       environmentId={primaryEnvironmentId}
+                      onImageExpand={onExpandImage}
                     />
                   </div>
                   <div className="mb-1 flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover/msg:opacity-100">

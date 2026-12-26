@@ -72,7 +72,7 @@ import {
   classifyMarkdownImageSource,
   markdownImageSourceFragment,
 } from "@t3tools/client-runtime/markdown-images";
-import { mediaUrlReference } from "@t3tools/client-runtime/media-reference";
+import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import { mediaKindFromPath, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { InlineAudioPreview } from "./files/InlineAudioPreview";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
@@ -1885,6 +1885,33 @@ const CHAT_MARKDOWN_COMPONENTS = {
           onImageExpand={imageExpand}
         />
       );
+    }
+    if (imageSource._tag === "WorkspaceFile" && environmentId !== null && cwd) {
+      // Keep relative destinations relative so the server enforces workspace containment.
+      const resourcePath = imageSource.relative
+        ? mediaFileReference(imageSource.path, cwd).relativePath
+        : imageSource.path;
+      if (resourcePath) {
+        return (
+          <ChatMarkdownAssetImage
+            environmentId={environmentId}
+            resource={{
+              _tag: "draft-workspace-file",
+              cwd,
+              path: resourcePath,
+            }}
+            alt={altText}
+            kind={kind}
+            copyMarkdown={copyMarkdown}
+            srcFragment={markdownImageSourceFragment(classifiedSrc)}
+            standalone={standalone}
+            style={authoredSizeStyle}
+            workspaceRoot={cwd}
+            workspaceMutationId={workspaceMutationId}
+            onImageExpand={imageExpand}
+          />
+        );
+      }
     }
     return <ChatMarkdownImageFallback alt={altText} copyMarkdown={copyMarkdown} kind={kind} />;
   },

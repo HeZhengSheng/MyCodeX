@@ -142,9 +142,11 @@ function ChatMarkdownMediaUnavailableLabel(props: {
         ? gt("Video unavailable")
         : gt("Image unavailable");
   return (
-    <span data-thread-find-ignore className="inline-flex items-center gap-1.5">
+    <span data-thread-find-ignore className="inline-flex max-w-full items-center gap-1.5 text-left">
       <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
-      {[label, props.alt, props.detail].filter(Boolean).join(" · ")}
+      <span className="min-w-0 wrap-break-word">
+        {[label, props.alt, props.detail].filter(Boolean).join(" · ")}
+      </span>
     </span>
   );
 }
@@ -161,7 +163,7 @@ export function ChatMarkdownImageFallback(props: {
       data-markdown-copy={props.copyMarkdown}
       className={cn(
         CHAT_MARKDOWN_MEDIA_LAYOUT_CLASS_NAME,
-        "rounded-md border border-border/40 bg-muted/40 px-2 py-1 text-xs text-muted-foreground",
+        "mt-1 mb-0.5 max-w-full rounded-md border border-border/40 bg-muted/40 px-2 py-1 align-middle text-xs wrap-break-word text-muted-foreground",
       )}
     >
       <ChatMarkdownMediaUnavailableLabel alt={props.alt} kind={props.kind} detail={props.detail} />
