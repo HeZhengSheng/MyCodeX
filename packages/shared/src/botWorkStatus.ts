@@ -123,6 +123,10 @@ function collectRunningDirectCandidates(bot: BotRecord): BotRunningCandidate[] {
   return candidates;
 }
 
+export function isActiveQueuedDispatch(entry: BotDispatchRequest): boolean {
+  return entry.status === "queued" && entry.held !== true;
+}
+
 function collectBotActivity(input: {
   readonly bot: BotRecord;
   readonly dispatches: readonly BotDispatchRequest[];
@@ -141,9 +145,7 @@ function collectBotActivity(input: {
     }))
     .sort((a, b) => b.timestampMs - a.timestampMs);
 
-  const activeQueuedDispatches = dispatches.filter(
-    (entry) => entry.status === "queued" && entry.held !== true,
-  );
+  const activeQueuedDispatches = dispatches.filter(isActiveQueuedDispatch);
   const running: BotRunningCandidate[] = [];
 
   for (const dispatch of dispatches) {

@@ -7,6 +7,7 @@ import {
   type BotSession,
   type ProjectId,
 } from "@t3tools/contracts";
+import { isActiveQueuedDispatch } from "@t3tools/shared/botWorkStatus";
 
 import type { TimelineMinimapItem } from "../chat/timelineMinimapItems";
 
@@ -18,6 +19,7 @@ export const BOT_TIMELINE_WINDOW_STEP = 40;
 interface BotCollaboration {
   readonly id: string;
   readonly latest: BotDispatchRequest;
+  readonly queuedDispatches: readonly BotDispatchRequest[];
   readonly dispatches: readonly BotDispatchRequest[];
   readonly updatedAt: string;
   readonly busy: boolean;
@@ -53,6 +55,7 @@ function botCollaborations(dispatches: readonly BotDispatchRequest[]): BotCollab
     id,
     latest: entries[entries.length - 1]!,
     dispatches: entries,
+    queuedDispatches: entries.filter(isActiveQueuedDispatch),
     updatedAt: entries.reduce((latest, entry) => {
       const timestamp = entry.updatedAt ?? entry.createdAt;
       return timestamp > latest ? timestamp : latest;
@@ -158,11 +161,13 @@ export function partitionBotSidebarConversations(
     };
   }
 
-  const topOthers = otherEntries.slice(0, limit);
-  const selectedExtra = selectedId
-    ? otherEntries.slice(limit).find((entry) => entry.id === selectedId)
-    : undefined;
-  const collapsedOthers = selectedExtra ? [...topOthers, selectedExtra] : topOthers;
+  const collapsedOthers = otherEntries.filter(
+    (entry, index) =>
+      index < limit ||
+      entry.id === selectedId ||
+      (entry.kind === "collaboration" &&
+        (entry.queuedDispatches.length > 0 || isBotConversationRunning(entry))),
+  );
   const canCollapse = otherEntries.length > collapsedOthers.length;
   const visibleOthers = showAll && canCollapse ? otherEntries : collapsedOthers;
 

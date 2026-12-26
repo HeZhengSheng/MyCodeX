@@ -248,6 +248,20 @@ function formatMessageTime(iso: string): string {
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 }
 
+function revealCollaborationTab(tab: HTMLDivElement | null) {
+  const strip = tab?.parentElement;
+  if (!strip) return;
+  const reveal = () => {
+    strip.scrollLeft = strip.scrollWidth;
+  };
+  reveal();
+  const stopObserving = observeResize(strip, reveal);
+  return () => {
+    stopObserving();
+    strip.scrollLeft = 0;
+  };
+}
+
 function focusRenameInput(input: HTMLInputElement | null) {
   if (!input) return;
   input.focus();
@@ -2508,11 +2522,17 @@ export function BotWorkspacePanel({
               })}
 
               {collaboration ? (
-                <div className="flex h-7.5 max-w-44 shrink-0 items-center gap-1.5 rounded-lg border border-dashed border-input bg-card pr-1.5 pl-2.5 text-xs font-medium text-foreground [-webkit-app-region:no-drag]">
-                  <span style={{ color: accentColor }} className="text-3xs font-semibold">
+                <div
+                  key={collaboration.id}
+                  ref={revealCollaborationTab}
+                  className="flex h-7.5 max-w-[min(100%,11rem)] shrink-0 items-center gap-1.5 rounded-lg border border-dashed border-input bg-card pr-1.5 pl-2.5 text-xs font-medium text-foreground [-webkit-app-region:no-drag] max-sm:gap-1 max-sm:px-1"
+                >
+                  <span className="shrink-0 rounded-sm bg-foreground/10 px-1 py-0.5 text-2xs font-medium whitespace-nowrap">
                     {gt("协作")}
                   </span>
-                  <span className="truncate">{collaborationLabels?.title ?? gt("协作会话")}</span>
+                  <span className="min-w-0 truncate">
+                    {collaborationLabels?.title ?? gt("协作会话")}
+                  </span>
                   {mainSessionId ? (
                     <button
                       type="button"

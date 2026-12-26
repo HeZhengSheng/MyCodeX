@@ -114,6 +114,27 @@ describe("partitionBotSidebarConversations", () => {
     expect(expanded.hiddenCount).toBe(0);
     expect(expanded.canCollapse).toBe(true);
 
+    const waiting = makeDispatch("waiting", 3, { status: "queued" });
+    const grouped = botConversationList(
+      [main, ...sides],
+      [
+        waiting,
+        { ...waiting, id: "also_waiting" },
+        { ...waiting, id: "held", held: true },
+        makeDispatch("stopped", 2, { status: "cancelled" }),
+        makeDispatch("active", 1, { status: "running" }),
+      ],
+    );
+    const visible = partitionBotSidebarConversations(grouped, undefined, false).visibleEntries;
+    expect(
+      visible
+        .slice(5)
+        .map(
+          (entry) =>
+            entry.kind === "collaboration" && entry.queuedDispatches.map((task) => task.id),
+        ),
+    ).toEqual([["waiting", "also_waiting"], []]);
+
     const onlyMain = partitionBotSidebarConversations(
       botConversationList([main], []),
       undefined,

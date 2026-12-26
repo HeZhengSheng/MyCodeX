@@ -460,18 +460,25 @@ it("renders concise source-based live running status with trailing queue count a
   const queuedDispatch: BotDispatchRequest = {
     ...runningDispatch,
     id: "disp_q",
+    source: {
+      kind: "bot",
+      botId: alam.id,
+      sessionId: BotSessionId.make("sess_q"),
+      messageId: "msg_q",
+    },
+    queueAheadCount: 1,
     status: "queued",
     turnItems: undefined,
   };
 
-  await using screen = await render(
+  const row = (dispatches: readonly BotDispatchRequest[]) => (
     <ul>
       <BotSidebarRow
         bot={ethan}
         summary="上轮已完成"
         latestAt={nowIso}
-        dispatches={[runningDispatch, queuedDispatch]}
-        conversations={[]}
+        dispatches={dispatches}
+        conversations={botConversationList([], dispatches)}
         directory={[alam, ethan]}
         projects={new Map()}
         selectedId={undefined}
@@ -479,30 +486,33 @@ it("renders concise source-based live running status with trailing queue count a
         active={false}
         onOpen={vi.fn()}
       />
-    </ul>,
+    </ul>
   );
+  await using screen = await render(row([runningDispatch, queuedDispatch]));
 
   await expect.element(screen.getByText("正在执行来自 Alam 的任务（另有 1 项排队）")).toBeVisible();
+  await userEvent.hover(screen.container.querySelector("li > div > button")!);
+  await userEvent.click(screen.getByRole("button", { name: "对话列表 · Ethan" }));
+  const queued = screen.getByRole("img", { name: /queued/ });
+  expect(queued.elements()).toHaveLength(1);
+  await userEvent.hover(queued);
+  await vi.waitFor(() => {
+    expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toContain("1 ahead");
+  });
   expect(screen.container.textContent).not.toContain("在跑测试验手感");
   expect(screen.container.textContent).not.toContain("正在思考并执行步骤");
 
+  const waitingRow = queued.element().closest("button")!;
   await screen.rerender(
-    <ul>
-      <BotSidebarRow
-        bot={ethan}
-        summary="上轮已完成"
-        latestAt={nowIso}
-        dispatches={[{ ...runningDispatch, status: "needs_confirmation" }]}
-        conversations={[]}
-        directory={[alam, ethan]}
-        projects={new Map()}
-        selectedId={undefined}
-        onOpenConversation={vi.fn()}
-        active={false}
-        onOpen={vi.fn()}
-      />
-    </ul>,
+    row([
+      { ...runningDispatch, status: "failed" },
+      { ...queuedDispatch, status: "running" },
+    ]),
   );
+  expect(queued.elements()).toHaveLength(0);
+  expect(waitingRow.querySelector('[data-conversation-status="running"]')).not.toBeNull();
+  expect(screen.container.textContent).not.toContain("另有");
+  await screen.rerender(row([{ ...runningDispatch, status: "needs_confirmation" }]));
   await expect.element(screen.getByText("等待你确认一条协作请求")).toBeVisible();
 
   await screen.rerender(

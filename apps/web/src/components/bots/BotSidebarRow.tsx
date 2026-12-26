@@ -6,6 +6,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   CircleDashedIcon,
+  ClockIcon,
   FolderInputIcon,
   MessageSquarePlusIcon,
   MoreHorizontalIcon,
@@ -44,6 +45,33 @@ import {
   type BotConversation,
 } from "./botConversations";
 import type { BotSidebarGroup } from "./botSidebarPrefs";
+
+function QueuedIndicator({ tasks }: { tasks: readonly BotDispatchRequest[] }) {
+  const gt = useGT();
+  const ahead = tasks[0]?.queueAheadCount;
+  const label =
+    tasks.length === 1 && ahead !== undefined && ahead > 0
+      ? gt("{count, plural, one {queued, {count} ahead} other {queued, {count} ahead}}", {
+          count: ahead,
+        })
+      : gt("{count, plural, one {{count} queued} other {{count} queued}}", { count: tasks.length });
+  return (
+    <SharedTooltipTrigger
+      label={label}
+      render={
+        <span
+          role="img"
+          aria-label={label}
+          data-conversation-status="queued"
+          className="inline-flex shrink-0 items-center gap-0.5 text-3xs text-warning"
+        >
+          <ClockIcon aria-hidden className="size-3" strokeWidth={2.5} />
+          {tasks.length > 1 ? tasks.length : null}
+        </span>
+      }
+    />
+  );
+}
 
 interface VirtualPointAnchor {
   getBoundingClientRect: () => DOMRect;
@@ -476,6 +504,9 @@ export function BotSidebarRow({
                         data-conversation-status="running"
                         className="size-2.5 shrink-0 rounded-full border-2 border-success"
                       />
+                    ) : null}
+                    {entry.kind === "collaboration" && entry.queuedDispatches.length > 0 ? (
+                      <QueuedIndicator tasks={entry.queuedDispatches} />
                     ) : null}
                     {entryUnread ? (
                       <span
