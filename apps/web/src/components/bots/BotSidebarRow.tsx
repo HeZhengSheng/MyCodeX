@@ -108,10 +108,12 @@ function getArchiveBlockLabel(
 function BotProviderBadgeChip({
   info,
   paused,
+  selected,
   now,
 }: {
   info: BotProviderBadgeInfo;
   paused: boolean;
+  selected: boolean;
   now: number;
 }) {
   const gt = useGT();
@@ -131,8 +133,9 @@ function BotProviderBadgeChip({
           }
           data-bot-provider-unavailable={isMuted ? "true" : undefined}
           className={cn(
-            "pointer-events-auto absolute -right-1 -bottom-0.5 inline-flex h-4 items-center justify-center rounded-full border ring-2 ring-sidebar select-none",
-            hasShortLabel ? "gap-0.5 px-1" : "w-4",
+            "pointer-events-auto absolute -right-1.5 -bottom-1 inline-flex h-3.5 items-center justify-center rounded-full border ring-1 select-none",
+            selected ? "ring-sidebar-row-active" : "ring-sidebar",
+            hasShortLabel ? "gap-px px-0.5" : "w-3.5",
             isMuted
               ? "border-border/70 bg-muted text-muted-foreground"
               : "border-border/80 bg-card text-foreground",
@@ -149,17 +152,17 @@ function BotProviderBadgeChip({
                 acpRegistryIconUrl={info.acpRegistryIconUrl}
                 showBadge={false}
                 size="compact"
-                className="size-2.75"
-                iconClassName="size-2.75"
+                className="size-2.25"
+                iconClassName="size-2.25"
               />
               {hasShortLabel ? (
-                <span className="text-4xs leading-none font-bold tracking-tight tabular-nums">
+                <span className="pr-px text-4xs leading-none font-bold tracking-tight tabular-nums">
                   {info.shortLabel}
                 </span>
               ) : null}
             </>
           ) : (
-            <CircleDashedIcon aria-hidden className="size-2.5 shrink-0" />
+            <CircleDashedIcon aria-hidden className="size-2.25 shrink-0" />
           )}
         </span>
       }
@@ -326,7 +329,12 @@ export function BotSidebarRow({
             status={status}
             cornerBadge={
               providerBadge ? (
-                <BotProviderBadgeChip info={providerBadge} paused={bot.paused} now={now} />
+                <BotProviderBadgeChip
+                  info={providerBadge}
+                  paused={bot.paused}
+                  selected={isMainSelected}
+                  now={now}
+                />
               ) : null
             }
           />
