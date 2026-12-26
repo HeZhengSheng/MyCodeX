@@ -1,4 +1,4 @@
-import type { BotDispatchRequest, BotRecord, ProjectId } from "@t3tools/contracts";
+import type { BotDispatchRequest, BotRecord, BotSession, ProjectId } from "@t3tools/contracts";
 import { deriveBotSidebarStatus } from "@t3tools/shared/botWorkStatus";
 import { useGT, useMessages } from "gt-react";
 import {
@@ -12,6 +12,7 @@ import {
   MessageSquarePlusIcon,
   MoreHorizontalIcon,
   PauseIcon,
+  PencilIcon,
   PinIcon,
   PinOffIcon,
   PlayIcon,
@@ -43,6 +44,7 @@ import {
   botCollaborationLabels,
   getBotConversationArchiveBlockReason,
   isBotConversationRunning,
+  matchesBotConversationQuery,
   partitionBotSidebarConversations,
   selectBotBatchArchivableConversations,
   type BotConversation,
@@ -83,6 +85,12 @@ function QueuedIndicator({
 
 interface VirtualPointAnchor {
   getBoundingClientRect: () => DOMRect;
+}
+
+function focusRenameInput(input: HTMLInputElement | null) {
+  if (!input) return;
+  input.focus();
+  input.select();
 }
 
 function getArchiveBlockLabel(
@@ -178,9 +186,11 @@ export function BotSidebarRow({
   providerBadge,
   dispatches,
   conversations,
+  archivedConversations = [],
   directory,
   projects,
   selectedId,
+  searchQuery = "",
   onOpenConversation,
   active,
   onOpen,
@@ -200,7 +210,10 @@ export function BotSidebarRow({
   canArchive = false,
   archiveBusy = false,
   onArchiveConversation,
+  onRestoreConversation,
   onBatchArchiveConversations,
+  onRenameSession,
+  onDeleteSession,
 }: {
   bot: BotRecord;
   summary: string;
@@ -209,9 +222,11 @@ export function BotSidebarRow({
   providerBadge?: BotProviderBadgeInfo;
   dispatches: readonly BotDispatchRequest[];
   conversations: readonly BotConversation[];
+  archivedConversations?: readonly BotConversation[];
   directory: readonly BotRecord[];
   projects: ReadonlyMap<ProjectId, string>;
   selectedId: string | undefined;
+  searchQuery?: string | undefined;
   onOpenConversation: (entry: BotConversation) => void;
   active: boolean;
   onOpen: () => void;
@@ -231,18 +246,24 @@ export function BotSidebarRow({
   canArchive?: boolean;
   archiveBusy?: boolean;
   onArchiveConversation?: (entry: BotConversation) => void;
+  onRestoreConversation?: (entry: BotConversation) => void;
   onBatchArchiveConversations?: (entries: readonly BotConversation[]) => void;
+  onRenameSession?: (session: BotSession, nextTitle: string) => void;
+  onDeleteSession?: (session: BotSession) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
   const [expanded, setExpanded] = useState(false);
   const [showAllConversations, setShowAllConversations] = useState(false);
+  const [archivedExpanded, setArchivedExpanded] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [contextAnchor, setContextAnchor] = useState<VirtualPointAnchor | null>(null);
   const [subMenuState, setSubMenuState] = useState<{
     readonly entry: BotConversation;
     readonly anchor: VirtualPointAnchor;
   } | null>(null);
+  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
 
   const sidebarStatus = deriveBotSidebarStatus({
     bot,
@@ -263,6 +284,20 @@ export function BotSidebarRow({
   const relativeTime = (timestamp: string) => formatRelativeTimeLabel(timestamp, undefined, m);
 
   const previewText = sidebarStatus.text;
+  const collaborationFallback = {
+    project: gt("项目"),
+    bot: gt("Bot"),
+    title: gt("协作会话"),
+    taskTitle: gt("协作任务"),
+  };
+  const getEntryTitle = (entry: BotConversation) =>
+    entry.kind === "direct"
+      ? { title: entry.session.title, sourceName: undefined, summary: undefined }
+      : {
+          ...botCollaborationLabels(entry, directory, projects, collaborationFallback),
+          summary: entry.latest.summary,
+        };
+  const searchActive = searchQuery.trim().length > 0;
   const { mainEntry, visibleEntries, hiddenCount, canCollapse } = partitionBotSidebarConversations(
     conversations,
     selectedId,
@@ -271,7 +306,34 @@ export function BotSidebarRow({
     unreadConversationIds,
     bot.paused,
   );
-  const hasSubConversations = visibleEntries.length > 0 || hiddenCount > 0 || canCollapse;
+  const matchedActiveEntries = searchActive
+    ? conversations.filter((entry) => {
+        if (entry.id === mainEntry?.id) return false;
+        const info = getEntryTitle(entry);
+        return matchesBotConversationQuery(searchQuery, [
+          info.title,
+          info.sourceName,
+          info.summary,
+        ]);
+      })
+    : [];
+  const matchedArchivedEntries = searchActive
+    ? archivedConversations.filter((entry) => {
+        const info = getEntryTitle(entry);
+        return matchesBotConversationQuery(searchQuery, [
+          info.title,
+          info.sourceName,
+          info.summary,
+        ]);
+      })
+    : [];
+  const displayedActiveEntries = searchActive ? matchedActiveEntries : visibleEntries;
+  const displayedArchivedEntries = searchActive ? matchedArchivedEntries : archivedConversations;
+  const showArchivedInline =
+    (searchActive && matchedArchivedEntries.length > 0) ||
+    (!searchActive && expanded && archivedExpanded && archivedConversations.length > 0);
+  const hasSubConversations =
+    visibleEntries.length > 0 || hiddenCount > 0 || canCollapse || archivedConversations.length > 0;
   const batchArchivable =
     canArchive && onBatchArchiveConversations
       ? selectBotBatchArchivableConversations(conversations, mainEntry?.id, unreadConversationIds)
@@ -281,6 +343,24 @@ export function BotSidebarRow({
   const isSubSelected = active && !isMainSelected;
   const showActionsAlways = expanded || menuOpen;
   const actionSpacerClass = hasSubConversations ? "min-w-12" : "min-w-6";
+
+  const canOpenSubContextMenu = (entry: BotConversation) => {
+    if (entry.kind === "direct") {
+      return Boolean(
+        onRenameSession ||
+        (entry.id !== mainEntry?.id && onDeleteSession) ||
+        (canArchive && onArchiveConversation),
+      );
+    }
+    return Boolean(canArchive && onArchiveConversation);
+  };
+
+  const commitRename = (session: BotSession) => {
+    const nextTitle = renameDraft.trim();
+    setRenamingSessionId(null);
+    if (!nextTitle || nextTitle === session.title) return;
+    onRenameSession?.(session, nextTitle);
+  };
 
   const openContextMenu = (clientX: number, clientY: number) => {
     setSubMenuState(null);
@@ -292,7 +372,7 @@ export function BotSidebarRow({
   };
 
   const openSubContextMenu = (entry: BotConversation, clientX: number, clientY: number) => {
-    if (!canArchive || !onArchiveConversation) return;
+    if (!canOpenSubContextMenu(entry)) return;
     setMenuOpen(false);
     setSubMenuState({
       entry,
@@ -423,7 +503,10 @@ export function BotSidebarRow({
               onClick={() => {
                 const next = !expanded;
                 setExpanded(next);
-                if (!next) setShowAllConversations(false);
+                if (!next) {
+                  setShowAllConversations(false);
+                  setArchivedExpanded(false);
+                }
               }}
               className="grid size-5.5 shrink-0 cursor-pointer place-items-center rounded-sm text-sidebar-muted-foreground hover:bg-card hover:text-sidebar-foreground focus-visible:outline-ring"
             >
@@ -470,7 +553,7 @@ export function BotSidebarRow({
               {onNewThread ? (
                 <MenuItem onClick={onNewThread}>
                   <MessageSquarePlusIcon />
-                  {gt("新开支线对话")}
+                  {gt("新对话")}
                 </MenuItem>
               ) : null}
               {onOpenInspector ? (
@@ -527,6 +610,46 @@ export function BotSidebarRow({
                 </MenuItem>
               ) : null}
 
+              {archivedConversations.length > 0 ? (
+                <MenuSub>
+                  <MenuSubTrigger>
+                    <ArchiveIcon />
+                    {gt("已归档（{count}）", { count: archivedConversations.length })}
+                  </MenuSubTrigger>
+                  <MenuSubPopup className="max-h-72 w-64 overflow-y-auto">
+                    {archivedConversations.map((entry) => {
+                      const { title } = getEntryTitle(entry);
+                      return (
+                        <MenuItem
+                          key={entry.id}
+                          onClick={() => onOpenConversation(entry)}
+                          className="justify-between"
+                        >
+                          <span className="flex min-w-0 flex-1 items-center gap-2 text-muted-foreground">
+                            <ArchiveIcon className="size-3.5 shrink-0" />
+                            <span className="truncate">{title}</span>
+                          </span>
+                          {canArchive && onRestoreConversation ? (
+                            <button
+                              type="button"
+                              disabled={archiveBusy}
+                              aria-label={gt("恢复 {title}", { title })}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onRestoreConversation(entry);
+                              }}
+                              className="ms-2 shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-2xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
+                            >
+                              {gt("恢复")}
+                            </button>
+                          ) : null}
+                        </MenuItem>
+                      );
+                    })}
+                  </MenuSubPopup>
+                </MenuSub>
+              ) : null}
+
               {onTogglePaused ? (
                 <>
                   <MenuSeparator />
@@ -548,18 +671,11 @@ export function BotSidebarRow({
         </div>
       </div>
 
-      {visibleEntries.length > 0 ? (
+      {displayedActiveEntries.length > 0 ||
+      (displayedArchivedEntries.length > 0 && (searchActive || expanded)) ? (
         <ul className="ms-[27px] my-0.5 space-y-0.5 border-s border-sidebar-border ps-2.5">
-          {visibleEntries.map((entry) => {
-            const { title } =
-              entry.kind === "direct"
-                ? { title: entry.session.title }
-                : botCollaborationLabels(entry, directory, projects, {
-                    project: gt("项目"),
-                    bot: gt("Bot"),
-                    title: gt("协作会话"),
-                    taskTitle: gt("协作任务"),
-                  });
+          {displayedActiveEntries.map((entry) => {
+            const { title } = getEntryTitle(entry);
             const selected = entry.id === selectedId;
             const entryRunning = isBotConversationRunning(entry);
             const queued =
@@ -571,12 +687,39 @@ export function BotSidebarRow({
             const showHoverArchive =
               canArchive && Boolean(onArchiveConversation) && archiveBlockReason === null;
             const isSubMenuTarget = subMenuState?.entry.id === entry.id;
+            const isRenaming = entry.kind === "direct" && renamingSessionId === entry.id;
+            if (isRenaming) {
+              return (
+                <li key={entry.id}>
+                  <div className="flex h-7 items-center rounded-lg border border-ring bg-card px-2">
+                    <input
+                      ref={focusRenameInput}
+                      type="text"
+                      value={renameDraft}
+                      aria-label={gt("重命名对话")}
+                      onChange={(event) => setRenameDraft(event.currentTarget.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          commitRename(entry.session);
+                        } else if (event.key === "Escape") {
+                          event.preventDefault();
+                          setRenamingSessionId(null);
+                        }
+                      }}
+                      onBlur={() => commitRename(entry.session)}
+                      className="w-full min-w-0 bg-transparent text-xs text-foreground outline-none"
+                    />
+                  </div>
+                </li>
+              );
+            }
             return (
               <li key={entry.id}>
                 <div
                   className="group/sub-row relative flex min-w-0 items-center"
                   onContextMenu={(event) => {
-                    if (!canArchive || !onArchiveConversation) return;
+                    if (!canOpenSubContextMenu(entry)) return;
                     event.preventDefault();
                     openSubContextMenu(entry, event.clientX, event.clientY);
                   }}
@@ -653,7 +796,7 @@ export function BotSidebarRow({
               </li>
             );
           })}
-          {expanded && (hiddenCount > 0 || canCollapse || showBatchArchive) ? (
+          {!searchActive && expanded && (hiddenCount > 0 || canCollapse || showBatchArchive) ? (
             <li className="flex items-center justify-between gap-1">
               {hiddenCount > 0 || canCollapse ? (
                 <button
@@ -688,49 +831,135 @@ export function BotSidebarRow({
               ) : null}
             </li>
           ) : null}
+          {!searchActive && expanded && archivedConversations.length > 0 ? (
+            <li>
+              <button
+                type="button"
+                aria-expanded={archivedExpanded}
+                onClick={() => setArchivedExpanded((prev) => !prev)}
+                className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-left text-2xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-ring"
+              >
+                {archivedExpanded ? (
+                  <ChevronDownIcon aria-hidden className="size-3 shrink-0" />
+                ) : (
+                  <ChevronRightIcon aria-hidden className="size-3 shrink-0" />
+                )}
+                <ArchiveIcon aria-hidden className="size-3 shrink-0" />
+                <span className="truncate">
+                  {gt("已归档（{count}）", { count: archivedConversations.length })}
+                </span>
+              </button>
+            </li>
+          ) : null}
+          {showArchivedInline
+            ? displayedArchivedEntries.map((entry) => {
+                const { title } = getEntryTitle(entry);
+                const selected = entry.id === selectedId;
+                return (
+                  <li key={entry.id}>
+                    <div className="flex min-w-0 items-center justify-between gap-1 rounded-lg pr-1">
+                      <button
+                        type="button"
+                        aria-current={selected ? "page" : undefined}
+                        onClick={() => onOpenConversation(entry)}
+                        className={cn(
+                          "flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover focus-visible:outline-ring",
+                          selected && "bg-sidebar-row-active font-medium text-sidebar-foreground",
+                        )}
+                      >
+                        <ArchiveIcon aria-hidden className="size-3 shrink-0" />
+                        <span className="min-w-0 truncate">{title}</span>
+                      </button>
+                      {canArchive && onRestoreConversation ? (
+                        <button
+                          type="button"
+                          disabled={archiveBusy}
+                          aria-label={gt("恢复 {title}", { title })}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onRestoreConversation(entry);
+                          }}
+                          className="shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-3xs font-medium text-sidebar-muted-foreground hover:bg-card hover:text-sidebar-foreground focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-45"
+                        >
+                          {gt("恢复")}
+                        </button>
+                      ) : null}
+                    </div>
+                  </li>
+                );
+              })
+            : null}
         </ul>
       ) : null}
 
-      {canArchive && onArchiveConversation ? (
-        <Menu
-          open={subMenuState !== null}
-          onOpenChange={(open) => {
-            if (!open) setSubMenuState(null);
-          }}
-        >
-          <MenuPopup align="start" anchor={subMenuState?.anchor ?? undefined}>
-            {subMenuState
-              ? (() => {
-                  const reason = getBotConversationArchiveBlockReason(
-                    subMenuState.entry,
-                    mainEntry?.id,
-                  );
-                  if (reason !== null) {
-                    return (
-                      <MenuItem disabled>
-                        <ArchiveIcon />
-                        {getArchiveBlockLabel(reason, gt)}
+      <Menu
+        open={subMenuState !== null}
+        onOpenChange={(open) => {
+          if (!open) setSubMenuState(null);
+        }}
+      >
+        <MenuPopup align="start" anchor={subMenuState?.anchor ?? undefined}>
+          {subMenuState
+            ? (() => {
+                const target = subMenuState.entry;
+                const isDirect = target.kind === "direct";
+                const isMain = isDirect && target.id === mainEntry?.id;
+                const reason = getBotConversationArchiveBlockReason(target, mainEntry?.id);
+                return (
+                  <>
+                    {isDirect && onRenameSession ? (
+                      <MenuItem
+                        onClick={() => {
+                          setSubMenuState(null);
+                          setRenamingSessionId(target.id);
+                          setRenameDraft(target.session.title);
+                        }}
+                      >
+                        <PencilIcon />
+                        {gt("重命名")}
                       </MenuItem>
-                    );
-                  }
-                  return (
-                    <MenuItem
-                      disabled={archiveBusy}
-                      onClick={() => {
-                        const target = subMenuState.entry;
-                        setSubMenuState(null);
-                        onArchiveConversation(target);
-                      }}
-                    >
-                      <ArchiveIcon />
-                      {gt("归档")}
-                    </MenuItem>
-                  );
-                })()
-              : null}
-          </MenuPopup>
-        </Menu>
-      ) : null}
+                    ) : null}
+                    {canArchive && onArchiveConversation ? (
+                      reason !== null ? (
+                        <MenuItem disabled>
+                          <ArchiveIcon />
+                          {getArchiveBlockLabel(reason, gt)}
+                        </MenuItem>
+                      ) : (
+                        <MenuItem
+                          disabled={archiveBusy}
+                          onClick={() => {
+                            setSubMenuState(null);
+                            onArchiveConversation(target);
+                          }}
+                        >
+                          <ArchiveIcon />
+                          {gt("归档")}
+                        </MenuItem>
+                      )
+                    ) : null}
+                    {isDirect && !isMain && onDeleteSession ? (
+                      <>
+                        <MenuSeparator />
+                        <MenuItem
+                          variant="destructive"
+                          disabled={archiveBusy}
+                          onClick={() => {
+                            setSubMenuState(null);
+                            onDeleteSession(target.session);
+                          }}
+                        >
+                          <Trash2Icon />
+                          {gt("删除")}
+                        </MenuItem>
+                      </>
+                    ) : null}
+                  </>
+                );
+              })()
+            : null}
+        </MenuPopup>
+      </Menu>
     </li>
   );
 }

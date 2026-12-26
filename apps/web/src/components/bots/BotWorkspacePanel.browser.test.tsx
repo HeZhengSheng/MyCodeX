@@ -935,43 +935,9 @@ it("caps top side tabs and supports search, clear, keyboard navigation, and coll
   expect(tabButtons.length).toBe(5);
   expect(screen.container.textContent).toContain("支线话题 1");
 
-  // Open the all-conversations dropdown menu.
-  const menuTrigger = screen.getByRole("button", { name: "全部对话、协作与归档" });
-  await userEvent.click(menuTrigger);
-
-  // Archived section is collapsed by default and toggles open/closed.
-  const archivedToggle = page.getByRole("button", { name: "已归档（1）" });
-  await expect.element(archivedToggle).toBeVisible();
-  expect(archivedToggle.element().getAttribute("aria-expanded")).toBe("false");
-  await expect.poll(() => document.body.textContent ?? "").not.toContain("已归档历史讨论");
-
-  await userEvent.click(archivedToggle);
-  expect(archivedToggle.element().getAttribute("aria-expanded")).toBe("true");
-  await expect.element(page.getByText("已归档历史讨论")).toBeVisible();
-
-  await userEvent.click(archivedToggle);
-  expect(archivedToggle.element().getAttribute("aria-expanded")).toBe("false");
-
-  // Search filters by collaboration source name and clears back cleanly.
-  const searchInput = page.getByRole("textbox", { name: "搜索对话或协作记录" });
-  await expect.element(searchInput).toBeVisible();
-  await userEvent.type(searchInput, "Bob");
-  await expect.element(page.getByText("数仓建模讨论")).toBeVisible();
-  await expect
-    .poll(() => document.querySelector('[data-slot="menu-popup"]')?.textContent ?? "")
-    .not.toContain("支线话题 7");
-
-  // Clear button restores all active conversations and keeps focus in the search box.
-  const clearBtn = page.getByRole("button", { name: "清空搜索" });
-  await userEvent.click(clearBtn);
-  await expect
-    .poll(() => document.querySelector('[data-slot="menu-popup"]')?.textContent ?? "")
-    .toContain("支线话题 7");
-  expect(document.activeElement).toBe(searchInput.element());
-
-  // ArrowDown moves keyboard focus/highlight without getting trapped by search input.
-  await userEvent.keyboard("{ArrowDown}");
-  expect(document.activeElement).not.toBe(searchInput.element());
+  // Legacy top-right all-conversations dropdown has been removed in favor of the left sidebar.
+  expect(screen.container.querySelector('button[aria-label="全部对话、协作与归档"]')).toBeNull();
+  await expect.element(screen.getByRole("button", { name: "新对话" })).toBeVisible();
 });
 
 it("deletes empty side sessions on tab close and hides archive for empty direct sessions in the menu while still archiving non-empty ones", async () => {
@@ -1042,14 +1008,6 @@ it("deletes empty side sessions on tab close and hides archive for empty direct 
     },
   });
   expect(mockDeleteSession).toHaveBeenCalledTimes(1);
-
-  // In the all-conversations menu, empty side sessions hide the archive button while non-empty ones keep it.
-  await userEvent.click(screen.getByRole("button", { name: "全部对话、协作与归档" }));
-  await expect.element(page.getByRole("menuitem", { name: /空白支线/ })).toBeVisible();
-  const menuPopup = document.querySelector('[data-slot="menu-popup"]');
-  expect(menuPopup).not.toBeNull();
-  expect(menuPopup?.querySelector('button[aria-label="归档 空白支线"]')).toBeNull();
-  expect(menuPopup?.querySelector('button[aria-label="归档 有消息支线"]')).not.toBeNull();
 });
 
 it("still allows deleting an empty side tab even when archive permission is disabled", async () => {
@@ -2135,107 +2093,7 @@ it("shows an empty branch queue behind another session and clears it on cancella
   expect(strip()).toBeNull();
 });
 
-it("adds archive action for idle collaboration records in the header dropdown, hides it for busy or read-only records, and supports restore", async () => {
-  const ts = IsoDateTime.make("2026-12-25T10:00:00.000Z");
-  const main = makeTestSession("sess_main", "主对话", 0, makeTurnMessages(1, "主对话"));
-  const idleCollab: BotDispatchRequest = {
-    id: "disp_idle",
-    source: {
-      kind: "project",
-      projectId: ProjectId.make("proj_1"),
-      threadId: ThreadId.make("thread_idle"),
-      messageId: "msg_idle" as never,
-    },
-    botId: BOT_ID,
-    botName: "Ethan",
-    mode: "ask",
-    sourceTitle: "已完协作项",
-    summary: "done",
-    status: "completed",
-    depth: 1,
-    callChain: [BOT_ID],
-    createdAt: ts,
-    updatedAt: ts,
-  };
-  const runningCollab: BotDispatchRequest = {
-    ...idleCollab,
-    id: "disp_run",
-    source: {
-      kind: "project",
-      projectId: ProjectId.make("proj_1"),
-      threadId: ThreadId.make("thread_run"),
-      messageId: "msg_run" as never,
-    },
-    sourceTitle: "忙碌协作项",
-    status: "running",
-  };
-  const archivedCollab: BotDispatchRequest = {
-    ...idleCollab,
-    id: "disp_arch",
-    source: {
-      kind: "project",
-      projectId: ProjectId.make("proj_1"),
-      threadId: ThreadId.make("thread_arch"),
-      messageId: "msg_arch" as never,
-    },
-    sourceTitle: "已归档协作项",
-    archivedAt: ts,
-  };
-  const idleCollabId = JSON.stringify(["project", "proj_1", "thread_idle"]);
-
-  mockDirectory.mockReturnValue({
-    bots: [{ ...makeBot(main.messages), sessions: [main] }],
-    dispatches: [idleCollab, runningCollab, archivedCollab],
-  });
-
-  using _scope = createProfileScope({ canArchive: true });
-  await page.viewport(1280, 720);
-
-  await using screen = await render(
-    <SidebarProvider>
-      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} collaborationId={idleCollabId} />
-    </SidebarProvider>,
-  );
-
-  await userEvent.click(screen.getByRole("button", { name: "全部对话、协作与归档" }));
-  const menuPopup = document.querySelector('[data-slot="menu-popup"]');
-  expect(menuPopup?.querySelector('button[aria-label="归档 忙碌协作项"]')).toBeNull();
-  const archiveBtn = menuPopup?.querySelector(
-    'button[aria-label="归档 已完协作项"]',
-  ) as HTMLButtonElement | null;
-  expect(archiveBtn).not.toBeNull();
-  await userEvent.click(archiveBtn!);
-
-  expect(mockSetConversationArchived).toHaveBeenCalledWith({
-    environmentId: ENV_ID,
-    input: {
-      botId: BOT_ID,
-      conversation: { kind: "collaboration", dispatchId: "disp_idle" },
-      archived: true,
-    },
-  });
-  // Archiving the active collaboration smoothly falls back to the main chat.
-  expect(mockNavigate).toHaveBeenCalledWith({
-    to: "/bots/$botId",
-    params: { botId: BOT_ID },
-    search: { environmentId: ENV_ID, sessionId: main.id },
-  });
-
-  // Restore archived collaboration from 已归档（1）.
-  mockSetConversationArchived.mockClear();
-  await userEvent.click(page.getByRole("button", { name: "已归档（1）" }));
-  await userEvent.click(page.getByRole("button", { name: "恢复归档" }));
-  expect(mockSetConversationArchived).toHaveBeenCalledWith({
-    environmentId: ENV_ID,
-    input: {
-      botId: BOT_ID,
-      conversation: { kind: "collaboration", dispatchId: "disp_arch" },
-      archived: false,
-    },
-  });
-});
-
-it("hides collaboration archive action in the header dropdown when archive permission is disabled", async () => {
+it("omits legacy header dropdown when viewing collaboration records", async () => {
   const ts = IsoDateTime.make("2026-12-25T10:00:00.000Z");
   const main = makeTestSession("sess_main", "主对话", 0, makeTurnMessages(1, "主对话"));
   const idleCollab: BotDispatchRequest = {
@@ -2271,12 +2129,10 @@ it("hides collaboration archive action in the header dropdown when archive permi
     </SidebarProvider>,
   );
 
-  await userEvent.click(screen.getByRole("button", { name: "全部对话、协作与归档" }));
-  const menuPopup = document.querySelector('[data-slot="menu-popup"]');
-  expect(menuPopup?.querySelector('button[aria-label="归档 只读协作项"]')).toBeNull();
+  expect(screen.container.querySelector('button[aria-label="全部对话、协作与归档"]')).toBeNull();
 });
 
-it("displays task summary instead of 1+1 in collaboration tab, dropdown records, and detail view when sourced from a bot main chat", async () => {
+it("displays task summary instead of 1+1 in collaboration tab and detail view when sourced from a bot main chat", async () => {
   const ts = IsoDateTime.make("2026-12-26T10:00:00.000Z");
   const ethanMain = makeTestSession("sess_ethan_main", "主对话", 0, makeTurnMessages(1, "主对话"));
   const alamId = BotId.make("bot_source_alam");
@@ -2330,10 +2186,5 @@ it("displays task summary instead of 1+1 in collaboration tab, dropdown records,
   expect(screen.container.textContent).not.toContain("1+1");
   // Detail banner shows source Bot name.
   expect(screen.container.textContent).toContain("Alam");
-
-  // Top dropdown collaboration records also display the task summary.
-  await userEvent.click(screen.getByRole("button", { name: "全部对话、协作与归档" }));
-  const menuPopup = document.querySelector('[data-slot="menu-popup"]');
-  expect(menuPopup?.textContent).toContain("补齐 Bot 子对话归档入口");
-  expect(menuPopup?.textContent).not.toContain("1+1");
+  expect(screen.container.querySelector('button[aria-label="全部对话、协作与归档"]')).toBeNull();
 });

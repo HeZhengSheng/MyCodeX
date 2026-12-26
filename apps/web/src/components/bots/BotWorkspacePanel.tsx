@@ -35,15 +35,11 @@ import {
   CopyIcon,
   ExternalLinkIcon,
   InfoIcon,
-  MessageSquareIcon,
-  MessagesSquareIcon,
   PaperclipIcon,
-  PencilIcon,
   PlayIcon,
-  PlusIcon,
   RotateCcwIcon,
   Settings2Icon,
-  Trash2Icon,
+  SquarePenIcon,
   XIcon,
   // oxlint-disable-next-line mxcode/no-sparkles-icon -- Decorative four-point marker from the Bot prompt design.
   SparkleIcon,
@@ -141,16 +137,7 @@ import { decodeModelRef, encodeModelRef, formatBotModelDisplay } from "../settin
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
-import {
-  Menu,
-  MenuGroup,
-  MenuGroupLabel,
-  MenuItem,
-  MenuPopup,
-  MenuSearchInput,
-  MenuSeparator,
-  MenuTrigger,
-} from "../ui/menu";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
@@ -182,7 +169,6 @@ import {
   deriveBotDirectMinimapItems,
   getBotConversationArchiveBlockReason,
   isBotSessionEmpty,
-  matchesBotConversationQuery,
   selectBotTopSideSessions,
   sliceBotTimelineWindow,
   syncBotHistoryWindowState,
@@ -748,9 +734,6 @@ export function BotWorkspacePanel({
   const [renamingSessionId, setRenamingSessionId] = useState<BotSessionId | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [sessionBusy, setSessionBusy] = useState(false);
-  const [allMenuOpen, setAllMenuOpen] = useState(false);
-  const [menuSearchQuery, setMenuSearchQuery] = useState("");
-  const [archivedMenuExpanded, setArchivedMenuExpanded] = useState(false);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [minimapHasPersistentGutter, setMinimapHasPersistentGutter] = useState(false);
   const [minimapHitStrip, setMinimapHitStrip] = useState({ left: 0, width: 0 });
@@ -856,11 +839,6 @@ export function BotWorkspacePanel({
     .toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
   const mainSessionId = activeDirectSessions[0]?.id;
   const sideSessions = activeDirectSessions.slice(1);
-
-  const activeCollaborations = activeConversations.filter(
-    (entry): entry is Extract<BotConversation, { kind: "collaboration" }> =>
-      entry.kind === "collaboration",
-  );
 
   const selectedConversation =
     conversations.find((entry) =>
@@ -2328,44 +2306,11 @@ export function BotWorkspacePanel({
     activeSession?.id,
     renamingSessionId,
   ]);
-  const menuSearchActive = menuSearchQuery.trim().length > 0;
-  const mainDisplayLabel = gt("主对话（默认）");
-  const filteredDirectSessions = activeDirectSessions.filter((session) => {
-    const isMain = session.id === mainSessionId;
-    return matchesBotConversationQuery(menuSearchQuery, [
-      session.title,
-      isMain ? mainDisplayLabel : undefined,
-      isMain ? defaultSessionTitle : undefined,
-    ]);
-  });
-  const filteredCollaborations = activeCollaborations
-    .map((entry) => ({
-      entry,
-      labels: botCollaborationLabels(entry, bots, projectNames, collaborationFallback),
-    }))
-    .filter(({ entry, labels }) =>
-      matchesBotConversationQuery(menuSearchQuery, [
-        labels.title,
-        labels.sourceName,
-        entry.latest.summary,
-      ]),
-    );
-  const filteredArchivedConversations = archivedConversations
-    .map((entry) => {
-      const labels =
-        entry.kind === "collaboration"
-          ? botCollaborationLabels(entry, bots, projectNames, collaborationFallback)
-          : null;
-      return {
-        entry,
-        title: entry.kind === "direct" ? entry.session.title : (labels?.title ?? gt("协作会话")),
-        sourceName: labels?.sourceName,
-        summary: entry.kind === "collaboration" ? entry.latest.summary : undefined,
-      };
-    })
-    .filter(({ title, sourceName, summary }) =>
-      matchesBotConversationQuery(menuSearchQuery, [title, sourceName, summary]),
-    );
+  const hasVisibleHeaderTabs =
+    Boolean(showMainTab && mainSessionId) ||
+    visibleSideSessions.length > 0 ||
+    collaboration !== undefined ||
+    activeSession?.archivedAt !== undefined;
   const retryUserMessageByReplyId = new Map<string, BotChatMessage>();
   let latestRetryableUserMsg: BotChatMessage | undefined;
   for (const entry of visibleMessages) {
@@ -2385,12 +2330,6 @@ export function BotWorkspacePanel({
         ? gt("当前有回复正在进行，请完成后重试。")
         : null;
   const isRetryDisabled = retryDisabledReason !== null;
-
-  const isArchivedSectionExpanded = menuSearchActive || archivedMenuExpanded;
-  const hasAnyMenuMatches =
-    filteredDirectSessions.length > 0 ||
-    filteredCollaborations.length > 0 ||
-    filteredArchivedConversations.length > 0;
 
   return (
     <SidebarInset
@@ -2433,436 +2372,176 @@ export function BotWorkspacePanel({
 
             <span aria-hidden className="mx-1 h-4.5 w-px shrink-0 bg-border/80" />
 
-            {/* Side Thread Tabs Strip (on-demand fixed main tab + capped recent side threads + active collab/archived) */}
-            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {showMainTab && mainSessionId ? (
-                <button
-                  type="button"
-                  aria-current={isMainChatSelected ? "page" : undefined}
-                  onClick={() => selectConversation({ sessionId: mainSessionId })}
-                  className={cn(
-                    "flex h-7.5 shrink-0 cursor-pointer items-center rounded-lg px-2.5 text-xs whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]",
-                    isMainChatSelected
-                      ? "bg-card font-medium text-foreground ring-1 ring-inset ring-border/80"
-                      : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
-                  )}
-                >
-                  {gt("主对话")}
-                </button>
-              ) : null}
-
-              {visibleSideSessions.map((session) => {
-                const isSelected = activeSession?.id === session.id;
-                const isRenaming = renamingSessionId === session.id;
-                const isEmpty = isBotSessionEmpty(session);
-
-                if (isRenaming) {
-                  return (
-                    <div
-                      key={session.id}
-                      className="flex h-7.5 shrink-0 items-center rounded-lg border border-ring bg-card px-2 [-webkit-app-region:no-drag]"
-                    >
-                      <input
-                        ref={focusRenameInput}
-                        type="text"
-                        value={renameDraft}
-                        aria-label={gt("重命名对话")}
-                        onChange={(event) => setRenameDraft(event.currentTarget.value)}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter") {
-                            event.preventDefault();
-                            void handleCommitRename();
-                          } else if (event.key === "Escape") {
-                            event.preventDefault();
-                            setRenamingSessionId(null);
-                          }
-                        }}
-                        onBlur={() => void handleCommitRename()}
-                        className="w-28 bg-transparent text-xs text-foreground outline-none"
-                      />
-                    </div>
-                  );
-                }
-
-                return (
-                  <div
-                    key={session.id}
+            {/* Side Thread Tabs Strip (on-demand main tab + capped recent side threads + active collab/archived) */}
+            {hasVisibleHeaderTabs ? (
+              <div className="flex min-w-0 items-center gap-1 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {showMainTab && mainSessionId ? (
+                  <button
+                    type="button"
+                    aria-current={isMainChatSelected ? "page" : undefined}
+                    onClick={() => selectConversation({ sessionId: mainSessionId })}
                     className={cn(
-                      "group/tab flex h-7.5 max-w-42 shrink-0 items-center gap-1.5 rounded-lg pr-1.5 pl-2.5 text-xs transition-colors [-webkit-app-region:no-drag]",
-                      isSelected
-                        ? "bg-card font-medium text-foreground ring-1 ring-inset ring-border/80"
+                      "flex h-7.5 shrink-0 cursor-pointer items-center rounded-lg px-2.5 text-xs whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [-webkit-app-region:no-drag]",
+                      isMainChatSelected
+                        ? "bg-muted font-medium text-foreground"
                         : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
                     )}
                   >
-                    <button
-                      type="button"
-                      aria-current={isSelected ? "page" : undefined}
-                      onClick={() => selectConversation({ sessionId: session.id })}
-                      onDoubleClick={() => handleStartRename(session)}
-                      className="truncate text-left focus-visible:outline-none"
+                    {gt("主对话")}
+                  </button>
+                ) : null}
+
+                {visibleSideSessions.map((session) => {
+                  const isSelected = activeSession?.id === session.id;
+                  const isRenaming = renamingSessionId === session.id;
+                  const isEmpty = isBotSessionEmpty(session);
+
+                  if (isRenaming) {
+                    return (
+                      <div
+                        key={session.id}
+                        className="flex h-7.5 shrink-0 items-center rounded-lg border border-ring bg-card px-2 [-webkit-app-region:no-drag]"
+                      >
+                        <input
+                          ref={focusRenameInput}
+                          type="text"
+                          value={renameDraft}
+                          aria-label={gt("重命名对话")}
+                          onChange={(event) => setRenameDraft(event.currentTarget.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              void handleCommitRename();
+                            } else if (event.key === "Escape") {
+                              event.preventDefault();
+                              setRenamingSessionId(null);
+                            }
+                          }}
+                          onBlur={() => void handleCommitRename()}
+                          className="w-28 bg-transparent text-xs text-foreground outline-none"
+                        />
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={session.id}
+                      className={cn(
+                        "group/tab flex h-7.5 max-w-42 shrink-0 items-center gap-1.5 rounded-lg pr-1.5 pl-2.5 text-xs transition-colors [-webkit-app-region:no-drag]",
+                        isSelected
+                          ? "bg-muted font-medium text-foreground"
+                          : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+                      )}
                     >
-                      {session.title}
-                    </button>
-                    {isEmpty || canArchive
-                      ? (() => {
-                          const tabArchiveBlocked =
-                            !isEmpty &&
-                            getBotConversationArchiveBlockReason(
-                              {
-                                kind: "direct",
-                                session,
-                                id: session.id,
-                                updatedAt: session.updatedAt,
-                              },
-                              mainSessionId,
-                            ) !== null;
-                          return (
-                            <button
-                              type="button"
-                              aria-label={
-                                isEmpty
-                                  ? gt("删除 {title}", { title: session.title })
-                                  : gt("归档 {title}", { title: session.title })
-                              }
-                              disabled={sessionBusy || tabArchiveBlocked}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                if (isEmpty) {
-                                  void handleDeleteSession(session.id);
-                                  return;
-                                }
-                                void handleArchiveConversation({
+                      <button
+                        type="button"
+                        aria-current={isSelected ? "page" : undefined}
+                        onClick={() => selectConversation({ sessionId: session.id })}
+                        onDoubleClick={() => handleStartRename(session)}
+                        className="truncate text-left focus-visible:outline-none"
+                      >
+                        {session.title}
+                      </button>
+                      {isEmpty || canArchive
+                        ? (() => {
+                            const tabArchiveBlocked =
+                              !isEmpty &&
+                              getBotConversationArchiveBlockReason(
+                                {
                                   kind: "direct",
                                   session,
                                   id: session.id,
                                   updatedAt: session.updatedAt,
-                                });
-                              }}
-                              className={cn(
-                                "grid size-4 shrink-0 place-items-center rounded-sm text-muted-foreground transition-opacity hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-35",
-                                !isSelected &&
-                                  "pointer-fine:opacity-0 pointer-fine:group-hover/tab:opacity-100 pointer-fine:group-focus-within/tab:opacity-100",
-                              )}
-                            >
-                              <XIcon className="size-3" />
-                            </button>
-                          );
-                        })()
-                      : null}
-                  </div>
-                );
-              })}
-
-              {collaboration ? (
-                <div
-                  key={collaboration.id}
-                  ref={revealCollaborationTab}
-                  className="flex h-7.5 max-w-[min(100%,11rem)] shrink-0 items-center gap-1.5 rounded-lg border border-dashed border-input bg-card pr-1.5 pl-2.5 text-xs font-medium text-foreground [-webkit-app-region:no-drag] max-sm:gap-1 max-sm:px-1"
-                >
-                  <span className="shrink-0 rounded-sm bg-foreground/10 px-1 py-0.5 text-2xs font-medium whitespace-nowrap">
-                    {gt("协作")}
-                  </span>
-                  <span className="min-w-0 truncate">
-                    {collaborationLabels?.title ?? gt("协作会话")}
-                  </span>
-                  {mainSessionId ? (
-                    <button
-                      type="button"
-                      aria-label={gt("关闭协作标签")}
-                      onClick={() => selectConversation({ sessionId: mainSessionId })}
-                      className="grid size-4 shrink-0 cursor-pointer place-items-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground"
-                    >
-                      <XIcon className="size-3" />
-                    </button>
-                  ) : null}
-                </div>
-              ) : null}
-
-              {activeSession?.archivedAt ? (
-                <div className="flex h-7.5 shrink-0 items-center gap-1 rounded-lg bg-muted px-2.5 text-xs font-medium text-muted-foreground [-webkit-app-region:no-drag]">
-                  <ArchiveIcon className="size-3 shrink-0" />
-                  <span className="max-w-32 truncate">{activeSession.title}</span>
-                </div>
-              ) : null}
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1">
-              <SharedTooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    disabled={sessionBusy}
-                    aria-label={gt("新开支线对话")}
-                    onClick={() => void handleCreateSession()}
-                    className="grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                  />
-                }
-                label={<T>新开支线对话</T>}
-              >
-                <PlusIcon className="size-4" />
-              </SharedTooltipTrigger>
-
-              <Menu
-                open={allMenuOpen}
-                onOpenChange={(open) => {
-                  setAllMenuOpen(open);
-                  if (!open) {
-                    setMenuSearchQuery("");
-                    setArchivedMenuExpanded(false);
-                  }
-                }}
-              >
-                <MenuTrigger
-                  render={
-                    <button
-                      type="button"
-                      aria-label={gt("全部对话、协作与归档")}
-                      className="grid size-7 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                    />
-                  }
-                >
-                  <ChevronDownIcon className="size-4" />
-                </MenuTrigger>
-                <MenuPopup align="end" className="w-80">
-                  <MenuSearchInput
-                    autoFocus
-                    value={menuSearchQuery}
-                    onChange={(event) => setMenuSearchQuery(event.currentTarget.value)}
-                    onClear={() => setMenuSearchQuery("")}
-                    clearLabel={gt("清空搜索")}
-                    placeholder={gt("搜索对话或协作来源…")}
-                    aria-label={gt("搜索对话或协作记录")}
-                  />
-
-                  <div className="max-h-[min(22rem,calc(var(--available-height,32rem)-3.75rem))] overflow-y-auto">
-                    {menuSearchActive && !hasAnyMenuMatches ? (
-                      <div className="px-2.5 py-4 text-center text-xs text-muted-foreground">
-                        {gt("暂无匹配的对话或协作记录")}
-                      </div>
-                    ) : null}
-
-                    {!menuSearchActive || filteredDirectSessions.length > 0 ? (
-                      <MenuGroup>
-                        <MenuGroupLabel>{gt("直接对话")}</MenuGroupLabel>
-                        {filteredDirectSessions.map((session) => {
-                          const isMain = session.id === mainSessionId;
-                          const isSelected = activeSession?.id === session.id;
-                          const isEmpty = isBotSessionEmpty(session);
-                          const directBlockReason = getBotConversationArchiveBlockReason(
-                            {
-                              kind: "direct",
-                              session,
-                              id: session.id,
-                              updatedAt: session.updatedAt,
-                            },
-                            mainSessionId,
-                          );
-                          return (
-                            <MenuItem
-                              key={session.id}
-                              onClick={() => selectConversation({ sessionId: session.id })}
-                              className="justify-between"
-                            >
-                              <span className="flex min-w-0 flex-1 items-center gap-2">
-                                <MessageSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                                <span className={cn("truncate", isSelected && "font-semibold")}>
-                                  {isMain &&
-                                  (session.title === "默认对话" ||
-                                    session.title === "新对话" ||
-                                    session.title === "主对话")
-                                    ? mainDisplayLabel
-                                    : session.title}
-                                </span>
-                              </span>
-                              <span className="ms-2 flex shrink-0 items-center gap-1">
-                                {isSelected ? (
-                                  <CheckIcon
-                                    style={{ color: accentColor }}
-                                    className="size-3.5 shrink-0"
-                                  />
-                                ) : null}
-                                <button
-                                  type="button"
-                                  aria-label={gt("重命名对话")}
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    setAllMenuOpen(false);
-                                    handleStartRename(session);
-                                  }}
-                                  className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                                >
-                                  <PencilIcon className="size-3" />
-                                </button>
-                                {!isMain && canArchive && !isEmpty && directBlockReason === null ? (
-                                  <button
-                                    type="button"
-                                    disabled={sessionBusy}
-                                    aria-label={gt("归档 {title}", { title: session.title })}
-                                    onClick={(event) => {
-                                      event.stopPropagation();
-                                      void handleArchiveConversation({
-                                        kind: "direct",
-                                        session,
-                                        id: session.id,
-                                        updatedAt: session.updatedAt,
-                                      });
-                                    }}
-                                    className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
-                                  >
-                                    <ArchiveIcon className="size-3" />
-                                  </button>
-                                ) : null}
-                                {!isMain ? (
-                                  <button
-                                    type="button"
-                                    aria-label={gt("删除对话")}
-                                    onClick={(event) => {
-                                      event.stopPropagation();
-                                      void handleDeleteSession(session.id);
-                                    }}
-                                    className="rounded p-0.5 text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
-                                  >
-                                    <Trash2Icon className="size-3" />
-                                  </button>
-                                ) : null}
-                              </span>
-                            </MenuItem>
-                          );
-                        })}
-                      </MenuGroup>
-                    ) : null}
-
-                    {!menuSearchActive || filteredCollaborations.length > 0 ? (
-                      <>
-                        {!menuSearchActive || filteredDirectSessions.length > 0 ? (
-                          <MenuSeparator />
-                        ) : null}
-                        <MenuGroup>
-                          <MenuGroupLabel>{gt("协作记录（只读）")}</MenuGroupLabel>
-                          {filteredCollaborations.length > 0 ? (
-                            filteredCollaborations.map(({ entry, labels }) => {
-                              const needsConfirm = entry.latest.status === "needs_confirmation";
-                              const collabBlockReason = getBotConversationArchiveBlockReason(
-                                entry,
+                                },
                                 mainSessionId,
-                              );
-                              return (
-                                <MenuItem
-                                  key={entry.id}
-                                  onClick={() => selectConversation(botConversationSearch(entry))}
-                                  className="justify-between"
-                                >
-                                  <span className="flex min-w-0 flex-1 items-center gap-2">
-                                    <MessagesSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                                    <span className="min-w-0 flex-1">
-                                      <span className="block truncate">{labels.title}</span>
-                                      <span className="block truncate text-2xs text-muted-foreground">
-                                        {labels.sourceName} · {formatSessionTime(entry.updatedAt)}
-                                      </span>
-                                    </span>
-                                  </span>
-                                  <span className="ms-2 flex shrink-0 items-center gap-1">
-                                    <span
-                                      className={cn(
-                                        "shrink-0 rounded-sm px-1.5 py-0.5 text-3xs font-medium",
-                                        needsConfirm
-                                          ? "bg-warning/15 text-warning"
-                                          : "bg-muted text-muted-foreground",
-                                      )}
-                                    >
-                                      {needsConfirm ? gt("待确认") : gt("协作")}
-                                    </span>
-                                    {canArchive && collabBlockReason === null ? (
-                                      <button
-                                        type="button"
-                                        disabled={sessionBusy}
-                                        aria-label={gt("归档 {title}", { title: labels.title })}
-                                        onClick={(event) => {
-                                          event.stopPropagation();
-                                          void handleArchiveConversation(entry);
-                                        }}
-                                        className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
-                                      >
-                                        <ArchiveIcon className="size-3" />
-                                      </button>
-                                    ) : null}
-                                  </span>
-                                </MenuItem>
-                              );
-                            })
-                          ) : (
-                            <div className="px-2.5 py-1.5 text-xs text-muted-foreground/75">
-                              {gt("暂无协作记录")}
-                            </div>
-                          )}
-                        </MenuGroup>
-                      </>
-                    ) : null}
+                              ) !== null;
+                            return (
+                              <button
+                                type="button"
+                                aria-label={
+                                  isEmpty
+                                    ? gt("删除 {title}", { title: session.title })
+                                    : gt("归档 {title}", { title: session.title })
+                                }
+                                disabled={sessionBusy || tabArchiveBlocked}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  if (isEmpty) {
+                                    void handleDeleteSession(session.id);
+                                    return;
+                                  }
+                                  void handleArchiveConversation({
+                                    kind: "direct",
+                                    session,
+                                    id: session.id,
+                                    updatedAt: session.updatedAt,
+                                  });
+                                }}
+                                className={cn(
+                                  "grid size-4 shrink-0 place-items-center rounded-sm text-muted-foreground transition-opacity hover:bg-foreground/10 hover:text-foreground disabled:pointer-events-none disabled:opacity-35",
+                                  !isSelected &&
+                                    "pointer-fine:opacity-0 pointer-fine:group-hover/tab:opacity-100 pointer-fine:group-focus-within/tab:opacity-100",
+                                )}
+                              >
+                                <XIcon className="size-3" />
+                              </button>
+                            );
+                          })()
+                        : null}
+                    </div>
+                  );
+                })}
 
-                    {filteredArchivedConversations.length > 0 ? (
-                      <>
-                        {!menuSearchActive ||
-                        filteredDirectSessions.length > 0 ||
-                        filteredCollaborations.length > 0 ? (
-                          <MenuSeparator />
-                        ) : null}
-                        <MenuGroup>
-                          <button
-                            type="button"
-                            aria-expanded={isArchivedSectionExpanded}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setArchivedMenuExpanded((prev) => !prev);
-                            }}
-                            className="flex w-full cursor-pointer items-center justify-between rounded-sm px-2 py-1.5 text-left font-medium text-muted-foreground text-xs hover:bg-accent/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                          >
-                            <span>
-                              {gt("已归档（{count}）", {
-                                count: filteredArchivedConversations.length,
-                              })}
-                            </span>
-                            <ChevronDownIcon
-                              aria-hidden="true"
-                              className={cn(
-                                "size-3.5 shrink-0 transition-transform",
-                                !isArchivedSectionExpanded && "-rotate-90",
-                              )}
-                            />
-                          </button>
-                          {isArchivedSectionExpanded
-                            ? filteredArchivedConversations.map(({ entry, title }) => (
-                                <MenuItem
-                                  key={entry.id}
-                                  onClick={() => selectConversation(botConversationSearch(entry))}
-                                  className="justify-between"
-                                >
-                                  <span className="flex min-w-0 flex-1 items-center gap-2 text-muted-foreground">
-                                    <ArchiveIcon className="size-3.5 shrink-0" />
-                                    <span className="truncate">{title}</span>
-                                  </span>
-                                  {canArchive ? (
-                                    <button
-                                      type="button"
-                                      aria-label={gt("恢复归档")}
-                                      onClick={(event) => {
-                                        event.stopPropagation();
-                                        void handleArchiveConversation(entry);
-                                      }}
-                                      className="ms-2 shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-2xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
-                                    >
-                                      <T>恢复</T>
-                                    </button>
-                                  ) : null}
-                                </MenuItem>
-                              ))
-                            : null}
-                        </MenuGroup>
-                      </>
+                {collaboration ? (
+                  <div
+                    key={collaboration.id}
+                    ref={revealCollaborationTab}
+                    className="flex h-7.5 max-w-[min(100%,11rem)] shrink-0 items-center gap-1.5 rounded-lg border border-dashed border-border bg-muted pr-1.5 pl-2.5 text-xs font-medium text-foreground [-webkit-app-region:no-drag] max-sm:gap-1 max-sm:px-1"
+                  >
+                    <span className="shrink-0 rounded-sm bg-foreground/10 px-1 py-0.5 text-2xs font-medium whitespace-nowrap">
+                      {gt("协作")}
+                    </span>
+                    <span className="min-w-0 truncate">
+                      {collaborationLabels?.title ?? gt("协作会话")}
+                    </span>
+                    {mainSessionId ? (
+                      <button
+                        type="button"
+                        aria-label={gt("关闭协作标签")}
+                        onClick={() => selectConversation({ sessionId: mainSessionId })}
+                        className="grid size-4 shrink-0 cursor-pointer place-items-center rounded-sm text-muted-foreground hover:bg-foreground/10 hover:text-foreground"
+                      >
+                        <XIcon className="size-3" />
+                      </button>
                     ) : null}
                   </div>
-                </MenuPopup>
-              </Menu>
-            </div>
+                ) : null}
+
+                {activeSession?.archivedAt ? (
+                  <div className="flex h-7.5 shrink-0 items-center gap-1 rounded-lg bg-muted px-2.5 text-xs font-medium text-muted-foreground [-webkit-app-region:no-drag]">
+                    <ArchiveIcon className="size-3 shrink-0" />
+                    <span className="max-w-32 truncate">{activeSession.title}</span>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            <SharedTooltipTrigger
+              render={
+                <button
+                  type="button"
+                  disabled={sessionBusy}
+                  aria-label={gt("新对话")}
+                  onClick={() => void handleCreateSession()}
+                  className="flex h-7.5 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-45 [-webkit-app-region:no-drag]"
+                />
+              }
+              label={<T>新对话</T>}
+            >
+              <SquarePenIcon className="size-3.5 shrink-0" />
+              <span className="max-sm:hidden">{gt("新对话")}</span>
+            </SharedTooltipTrigger>
           </div>
         </WorkspacePageHeader>
 
@@ -3042,8 +2721,8 @@ export function BotWorkspacePanel({
                         disabled={sessionBusy}
                         onClick={() => void handleCreateSession()}
                       >
-                        <PlusIcon className="size-3.5" />
-                        <T>新建对话</T>
+                        <SquarePenIcon className="size-3.5" />
+                        <T>新对话</T>
                       </Button>
                     </div>
                   ) : visibleMessages.length === 0 && sessionQueuedMessages.length === 0 ? (

@@ -782,3 +782,123 @@ it("displays collaboration task summary instead of legacy main-chat title 1+1 in
   await expect.element(subRow).toBeVisible();
   expect(screen.container.querySelector("ul ul")?.textContent).not.toContain("1+1");
 });
+
+it("handles rename, delete, archived restore, new chat copy, and search hits from the sidebar", async () => {
+  const ts = IsoDateTime.make("2026-12-26T10:00:00.000Z");
+  const userMsg = { id: "u1", role: "user" as const, sender: "Owner", text: "Hi", createdAt: ts };
+  const main = makeSession("sess_main", "主对话", 0);
+  const side: BotSession = { ...makeSession("sess_side", "需求评审", 5), messages: [userMsg] };
+  const archivedSide: BotSession = {
+    ...makeSession("sess_arch", "已归档旧方案", 1),
+    messages: [userMsg],
+    archivedAt: ts,
+  };
+  const archivedCollab: BotDispatchRequest = {
+    id: "disp_arch_1",
+    source: {
+      kind: "project",
+      projectId: ProjectId.make("proj_1"),
+      threadId: ThreadId.make("thread_arch_1"),
+      messageId: "msg_arch_1" as never,
+    },
+    botId: BOT_ID,
+    botName: "Alam",
+    mode: "ask",
+    sourceTitle: "历史协作归档",
+    sourceName: "MX Code",
+    summary: "旧协作结论",
+    status: "completed",
+    depth: 1,
+    callChain: [BOT_ID],
+    createdAt: ts,
+    updatedAt: ts,
+    archivedAt: ts,
+  };
+  const bot = makeBot([main, side, archivedSide]);
+  const activeConversations = botConversationList([main, side], []);
+  const archivedConversations = botConversationList([archivedSide], [archivedCollab]);
+  const onNewThread = vi.fn();
+  const onRenameSession = vi.fn();
+  const onDeleteSession = vi.fn();
+  const onRestoreConversation = vi.fn();
+
+  const renderRow = (props?: {
+    conversations?: typeof activeConversations;
+    archived?: typeof archivedConversations;
+    searchQuery?: string;
+  }) => (
+    <ul>
+      <BotSidebarRow
+        bot={bot}
+        summary="最近动态"
+        latestAt={ts}
+        dispatches={[archivedCollab]}
+        conversations={props?.conversations ?? activeConversations}
+        archivedConversations={props?.archived ?? archivedConversations}
+        directory={[bot]}
+        projects={new Map([[ProjectId.make("proj_1"), "MX Code"]])}
+        selectedId={undefined}
+        searchQuery={props?.searchQuery}
+        onOpenConversation={vi.fn()}
+        active={false}
+        onOpen={vi.fn()}
+        onNewThread={onNewThread}
+        canArchive
+        onArchiveConversation={vi.fn()}
+        onRestoreConversation={onRestoreConversation}
+        onRenameSession={onRenameSession}
+        onDeleteSession={onDeleteSession}
+      />
+    </ul>
+  );
+
+  await using screen = await render(renderRow());
+
+  // Bot more menu uses "新对话" (no legacy "新开支线对话") and exposes "已归档（2）" with restore.
+  await userEvent.hover(screen.container.querySelector("li > div > button")!);
+  await userEvent.click(screen.getByRole("button", { name: "更多操作 · Alam" }));
+  await expect.element(page.getByRole("menuitem", { name: "新对话" })).toBeVisible();
+  expect(document.body.textContent ?? "").not.toContain("新开支线");
+  const archivedSub = page.getByRole("menuitem", { name: "已归档（2）" });
+  await expect.element(archivedSub).toBeVisible();
+  await userEvent.hover(archivedSub);
+  await expect.element(page.getByText("已归档旧方案")).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "恢复 已归档旧方案" }));
+  expect(onRestoreConversation).toHaveBeenCalledTimes(1);
+  expect(onRestoreConversation.mock.calls[0]?.[0]?.id).toBe("sess_arch");
+  await userEvent.keyboard("{Escape}");
+
+  // Expand list -> right-click sub-conversation supports rename & delete.
+  await userEvent.click(screen.getByRole("button", { name: "对话列表 · Alam" }));
+  const sideBtn = screen.getByRole("button", { name: /^需求评审/ });
+  await userEvent.click(sideBtn, { button: "right" });
+  await expect.element(page.getByRole("menuitem", { name: "重命名" })).toBeVisible();
+  await expect.element(page.getByRole("menuitem", { name: "删除" })).toBeVisible();
+  await userEvent.click(page.getByRole("menuitem", { name: "重命名" }));
+  const renameInput = screen.getByRole("textbox", { name: "重命名对话" });
+  await expect.element(renameInput).toBeVisible();
+  await userEvent.clear(renameInput);
+  await userEvent.type(renameInput, "新需求评审{Enter}");
+  expect(onRenameSession).toHaveBeenCalledWith(side, "新需求评审");
+
+  await userEvent.click(screen.getByRole("button", { name: /^需求评审/ }), { button: "right" });
+  await userEvent.click(page.getByRole("menuitem", { name: "删除" }));
+  expect(onDeleteSession).toHaveBeenCalledWith(side);
+
+  // Even when only main chat remains active, archived items keep the expand arrow visible and restorable inline.
+  onRestoreConversation.mockClear();
+  await screen.rerender(renderRow({ conversations: botConversationList([main], []) }));
+  await expect.element(screen.getByRole("button", { name: "对话列表 · Alam" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "已归档（2）" }));
+  await userEvent.click(screen.getByRole("button", { name: "恢复 历史协作归档" }));
+  expect(onRestoreConversation).toHaveBeenCalledTimes(1);
+  expect(onRestoreConversation.mock.calls[0]?.[0]?.kind).toBe("collaboration");
+
+  // Searching auto-reveals matching archived conversation with restore action even when collapsed.
+  await userEvent.click(screen.getByRole("button", { name: "对话列表 · Alam" }));
+  await screen.rerender(renderRow({ searchQuery: "旧方案" }));
+  await expect
+    .element(screen.getByRole("button", { name: "已归档旧方案", exact: true }))
+    .toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "恢复 已归档旧方案" })).toBeVisible();
+});

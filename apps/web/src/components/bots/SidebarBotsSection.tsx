@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import type { BotDispatchRequest, BotRecord, EnvironmentId } from "@t3tools/contracts";
+import type { BotDispatchRequest, BotRecord, BotSession, EnvironmentId } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 import {
   ChevronDownIcon,
@@ -52,11 +52,14 @@ import {
   type BotRunningWorkSummary,
 } from "./PauseBotConfirmDialog";
 import {
+  botCollaborationLabels,
   botConversationArchived,
   botConversationList,
   botConversationSearch,
   botDirectSessions,
   getBotConversationArchiveBlockReason,
+  isBotSessionEmpty,
+  matchesBotConversationQuery,
   partitionBotSidebarConversations,
   type BotConversation,
 } from "./botConversations";
@@ -86,6 +89,7 @@ interface SidebarBotEntry {
   readonly environmentId: EnvironmentId;
   readonly entries: readonly BotDispatchRequest[];
   readonly conversations: readonly BotConversation[];
+  readonly archivedConversations: readonly BotConversation[];
   readonly directory: readonly BotRecord[];
   readonly summary: string;
   readonly latestAt: string;
@@ -104,7 +108,13 @@ function SidebarBotArchiveRow({
   ...rowProps
 }: Omit<
   Parameters<typeof BotSidebarRow>[0],
-  "canArchive" | "archiveBusy" | "onArchiveConversation" | "onBatchArchiveConversations"
+  | "canArchive"
+  | "archiveBusy"
+  | "onArchiveConversation"
+  | "onRestoreConversation"
+  | "onBatchArchiveConversations"
+  | "onRenameSession"
+  | "onDeleteSession"
 > & {
   readonly environmentId: EnvironmentId;
   readonly mainEntry: Extract<BotConversation, { kind: "direct" }> | undefined;
@@ -117,9 +127,11 @@ function SidebarBotArchiveRow({
     serverEnvironment.setBotConversationArchived.permissionAtom(environmentId),
   );
   const setConversationArchived = useAtomCommand(serverEnvironment.setBotConversationArchived);
+  const renameSession = useAtomCommand(serverEnvironment.renameBotSession);
+  const deleteSession = useAtomCommand(serverEnvironment.deleteBotSession);
   const [archiveBusy, setArchiveBusy] = useState(false);
 
-  const archiveOne = (entry: BotConversation) =>
+  const setArchiveState = (entry: BotConversation, archived: boolean) =>
     setConversationArchived({
       environmentId,
       input: {
@@ -128,18 +140,18 @@ function SidebarBotArchiveRow({
           entry.kind === "direct"
             ? { kind: "direct", sessionId: entry.id }
             : { kind: "collaboration", dispatchId: entry.latest.id },
-        archived: true,
+        archived,
       },
     });
 
-  const handleArchiveConversation = async (entry: BotConversation) => {
+  const handleSetConversationArchived = async (entry: BotConversation, archived: boolean) => {
     if (!canArchive || archiveBusy) return;
-    if (getBotConversationArchiveBlockReason(entry, mainEntry?.id) !== null) return;
+    if (archived && getBotConversationArchiveBlockReason(entry, mainEntry?.id) !== null) return;
     setArchiveBusy(true);
-    const result = await archiveOne(entry);
+    const result = await setArchiveState(entry, archived);
     setArchiveBusy(false);
     if (result._tag === "Success") {
-      if (isCurrentRoute && selectedId === entry.id) {
+      if (archived && isCurrentRoute && selectedId === entry.id) {
         onFallbackToMain();
       }
       return;
@@ -148,7 +160,62 @@ function SidebarBotArchiveRow({
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("归档失败"),
+        title: archived ? gt("归档失败") : gt("恢复归档失败"),
+        description:
+          error instanceof Error
+            ? (thrownErrorMessage(error, messages) ?? error.message)
+            : gt("操作失败，请稍后重试。"),
+      });
+    }
+  };
+
+  const handleRenameSession = async (session: BotSession, nextTitle: string) => {
+    if (archiveBusy) return;
+    setArchiveBusy(true);
+    const result = await renameSession({
+      environmentId,
+      input: { botId: bot.id, sessionId: session.id, title: nextTitle },
+    });
+    setArchiveBusy(false);
+    if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt("重命名失败"),
+        description:
+          error instanceof Error
+            ? (thrownErrorMessage(error, messages) ?? error.message)
+            : gt("操作失败，请稍后重试。"),
+      });
+    }
+  };
+
+  const handleDeleteSession = async (session: BotSession) => {
+    if (archiveBusy || session.id === mainEntry?.id) return;
+    if (!isBotSessionEmpty(session)) {
+      const confirmed = await requestConfirmDialog(
+        gt("确定要删除对话「{title}」吗？删除后无法恢复。", { title: session.title }),
+        { variant: "destructive" },
+      );
+      if (confirmed === false) return;
+    }
+    setArchiveBusy(true);
+    const result = await deleteSession({
+      environmentId,
+      input: { botId: bot.id, sessionId: session.id },
+    });
+    setArchiveBusy(false);
+    if (result._tag === "Success") {
+      if (isCurrentRoute && selectedId === session.id) {
+        onFallbackToMain();
+      }
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt("删除对话失败"),
         description:
           error instanceof Error
             ? (thrownErrorMessage(error, messages) ?? error.message)
@@ -165,7 +232,7 @@ function SidebarBotArchiveRow({
     let archivedSelected = false;
     for (const entry of targets) {
       if (getBotConversationArchiveBlockReason(entry, mainEntry?.id) !== null) continue;
-      const result = await archiveOne(entry);
+      const result = await setArchiveState(entry, true);
       if (result._tag === "Success") {
         archivedCount += 1;
         if (isCurrentRoute && selectedId === entry.id) {
@@ -188,7 +255,7 @@ function SidebarBotArchiveRow({
                 archived: archivedCount,
                 failed: failedCount,
               })
-            : gt("已归档 {count} 条旧会话，可在顶栏「已归档」中恢复", {
+            : gt("已归档 {count} 条旧会话，可在左侧「已归档」中恢复", {
                 count: archivedCount,
               }),
       });
@@ -207,8 +274,11 @@ function SidebarBotArchiveRow({
       selectedId={selectedId}
       canArchive={canArchive}
       archiveBusy={archiveBusy}
-      onArchiveConversation={(entry) => void handleArchiveConversation(entry)}
+      onArchiveConversation={(entry) => void handleSetConversationArchived(entry, true)}
+      onRestoreConversation={(entry) => void handleSetConversationArchived(entry, false)}
       onBatchArchiveConversations={(entries) => void handleBatchArchiveConversations(entries)}
+      onRenameSession={(session, nextTitle) => void handleRenameSession(session, nextTitle)}
+      onDeleteSession={(session) => void handleDeleteSession(session)}
     />
   );
 }
@@ -274,12 +344,11 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
       }
       return bots.map((bot) => {
         const entries = dispatchesByBot.get(bot.id) ?? [];
-        const sessions = botDirectSessions(bot, defaultSessionTitle).filter(
-          (session) => !session.archivedAt,
-        );
-        const conversations = botConversationList(sessions, entries).filter(
-          (entry) => !botConversationArchived(entry),
-        );
+        const allSessions = botDirectSessions(bot, defaultSessionTitle);
+        const sessions = allSessions.filter((session) => !session.archivedAt);
+        const allConversations = botConversationList(allSessions, entries);
+        const conversations = allConversations.filter((entry) => !botConversationArchived(entry));
+        const archivedConversations = allConversations.filter(botConversationArchived);
         const message = sessions
           .flatMap((session) => session.messages)
           .filter(
@@ -308,6 +377,7 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
           environmentId,
           entries,
           conversations,
+          archivedConversations,
           directory: bots,
           summary,
           latestAt,
@@ -329,13 +399,48 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
     0,
   );
 
+  const collaborationFallback = {
+    project: gt("项目"),
+    bot: gt("Bot"),
+    title: gt("协作会话"),
+    taskTitle: gt("协作任务"),
+  };
   const baseMatchingEntries = allEntries.filter(
-    ({ bot, summary, needsConfirmation, unreadCount }) => {
+    ({
+      bot,
+      environmentId,
+      directory,
+      conversations,
+      archivedConversations,
+      summary,
+      needsConfirmation,
+      unreadCount,
+    }) => {
       if (prefs.filterMode === "unread" && !needsConfirmation && unreadCount === 0) return false;
       if (!foldedQuery) return true;
-      return [bot.name, bot.roleTitle ?? "", summary, bot.soul].some((value) =>
-        value.toLocaleLowerCase().includes(foldedQuery),
+      if (
+        [bot.name, bot.roleTitle ?? "", summary, bot.soul].some((value) =>
+          value.toLocaleLowerCase().includes(foldedQuery),
+        )
+      ) {
+        return true;
+      }
+      const envProjects = new Map(
+        projects
+          .filter((project) => project.environmentId === environmentId)
+          .map((project) => [project.id, project.title]),
       );
+      return [...conversations, ...archivedConversations].some((entry) => {
+        if (entry.kind === "direct") {
+          return matchesBotConversationQuery(query, [entry.session.title]);
+        }
+        const labels = botCollaborationLabels(entry, directory, envProjects, collaborationFallback);
+        return matchesBotConversationQuery(query, [
+          labels.title,
+          labels.sourceName,
+          entry.latest.summary,
+        ]);
+      });
     },
   );
   const hiddenPausedCount = showPaused
@@ -406,6 +511,7 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
       environmentId,
       entries,
       conversations,
+      archivedConversations,
       directory,
       latestAt,
       summary,
@@ -447,6 +553,8 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
         })}
         dispatches={entries}
         conversations={conversations}
+        archivedConversations={archivedConversations}
+        searchQuery={query}
         directory={directory}
         projects={
           new Map(
@@ -606,7 +714,7 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
             type="text"
             value={query}
             aria-label={gt("Filter bots")}
-            placeholder={gt("搜索 Bot 或职责…")}
+            placeholder={gt("搜索 Bot、对话或协作…")}
             onChange={(event) => setQuery(event.currentTarget.value)}
             onKeyDown={(event) => {
               if (event.key === "Escape" && query) {

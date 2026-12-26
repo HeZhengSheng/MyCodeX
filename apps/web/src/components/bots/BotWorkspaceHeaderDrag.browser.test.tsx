@@ -229,30 +229,42 @@ it("keeps empty topbar space draggable while each interactive control opts out i
   expect(tabsStrip.classList.contains("[-webkit-app-region:no-drag]")).toBe(false);
   expect(getAppRegion(tabsStrip)).not.toBe("no-drag");
 
-  // The large empty area to the right of the single tab resolves to the draggable strip, not no-drag.
-  const stripRect = tabsStrip.getBoundingClientRect();
-  const tabRect = tabPill.getBoundingClientRect();
-  expect(stripRect.right - tabRect.right).toBeGreaterThan(200);
-  const emptyPointX = tabRect.right + (stripRect.right - tabRect.right) / 2;
-  const emptyPointY = stripRect.top + stripRect.height / 2;
-  const hitEmpty = document.elementFromPoint(emptyPointX, emptyPointY);
-  expect(hitEmpty).toBe(tabsStrip);
-  expect(getAppRegion(hitEmpty!)).not.toBe("no-drag");
-
   // Interactive controls individually declare no-drag and still respond cleanly.
   const avatarButton = screen.getByRole("button", { name: /Alam/ }).element();
-  const newSideButton = screen.getByRole("button", { name: "新开支线对话" }).element();
-  const allMenuButton = screen.getByRole("button", { name: "全部对话、协作与归档" }).element();
+  const newChatButton = screen.getByRole("button", { name: "新对话" }).element();
   const archiveButton = screen.getByRole("button", { name: "归档 支线需求对齐" }).element();
-  const rightActionsGroup = newSideButton.parentElement as HTMLElement;
+
+  // Top-right legacy dropdown and old copy are gone.
+  expect(screen.container.querySelector('button[aria-label="全部对话、协作与归档"]')).toBeNull();
+  expect(screen.container.querySelector('button[aria-label="新开支线对话"]')).toBeNull();
+
+  // New chat button sits immediately after the tabs strip, borderless & shadowless.
+  expect(
+    Boolean(tabsStrip.compareDocumentPosition(newChatButton) & Node.DOCUMENT_POSITION_FOLLOWING),
+  ).toBe(true);
+  const newChatStyle = getComputedStyle(newChatButton);
+  expect(newChatStyle.borderTopWidth).toBe("0px");
+  expect(newChatStyle.boxShadow).toBe("none");
+
+  // The large empty area to the right of the New Chat button remains draggable.
+  const headerInnerRect = headerInner.getBoundingClientRect();
+  const newChatRect = newChatButton.getBoundingClientRect();
+  expect(headerInnerRect.right - newChatRect.right).toBeGreaterThan(200);
+  const emptyPointX = newChatRect.right + (headerInnerRect.right - newChatRect.right) / 2;
+  const emptyPointY = headerInnerRect.top + headerInnerRect.height / 2;
+  const hitEmpty = document.elementFromPoint(emptyPointX, emptyPointY);
+  expect(hitEmpty).toBe(headerInner);
+  expect(getAppRegion(hitEmpty!)).not.toBe("no-drag");
 
   expect(getAppRegion(avatarButton)).toBe("no-drag");
   expect(getAppRegion(tabPill)).toBe("no-drag");
   expect(getAppRegion(tabButton)).toBe("no-drag");
   expect(getAppRegion(archiveButton)).toBe("no-drag");
-  expect(getAppRegion(newSideButton)).toBe("no-drag");
-  expect(getAppRegion(allMenuButton)).toBe("no-drag");
-  expect(getAppRegion(rightActionsGroup)).not.toBe("no-drag");
+  expect(getAppRegion(newChatButton)).toBe("no-drag");
+
+  // Active tab uses soft background fill with no hard ring/border or shadow.
+  expect(getComputedStyle(tabPill).boxShadow).toBe("none");
+  expect(getComputedStyle(tabPill).borderTopWidth).toBe("0px");
 
   // Double-clicking a tab enters inline rename, whose wrapper & input are both no-drag and submit cleanly.
   await userEvent.dblClick(tabButton);
@@ -273,6 +285,7 @@ it("keeps empty topbar space draggable while each interactive control opts out i
   // Fixed main tab appears before side tabs and opts out of drag.
   const mainTabButton = screen.getByRole("button", { name: "主对话" }).element();
   expect(getAppRegion(mainTabButton)).toBe("no-drag");
+  expect(getComputedStyle(mainTabButton).boxShadow).toBe("none");
   expect(
     Boolean(mainTabButton.compareDocumentPosition(tabPill) & Node.DOCUMENT_POSITION_FOLLOWING),
   ).toBe(true);
@@ -295,12 +308,32 @@ it("keeps empty topbar space draggable while each interactive control opts out i
     search: { environmentId: ENV_ID, sessionId: MAIN_SESSION_ID },
   });
 
-  await userEvent.click(newSideButton);
+  await userEvent.click(newChatButton);
   expect(mockCreateSession).toHaveBeenCalledTimes(1);
+});
 
-  // Dropdown menu button opens the conversation menu.
-  await userEvent.click(allMenuButton);
-  await expect.element(page.getByRole("textbox", { name: "搜索对话或协作记录" })).toBeVisible();
+it("hides main tab when only the main chat exists and places borderless new chat button right after the identity divider", async () => {
+  await page.viewport(1280, 720);
+  const main = makeSession("sess_main", "主对话", 0);
+  mockDirectory.mockReturnValue({
+    bots: [makeBot([main])],
+    dispatches: [],
+  });
+
+  await using screen = await render(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={MAIN_SESSION_ID} />
+    </SidebarProvider>,
+  );
+
+  expect(screen.container.querySelector('button[aria-current="page"]')).toBeNull();
+  expect(screen.container.querySelector('button[aria-label="全部对话、协作与归档"]')).toBeNull();
+  const avatarButton = screen.getByRole("button", { name: /Alam/ }).element();
+  const newChatButton = screen.getByRole("button", { name: "新对话" }).element();
+  expect(getAppRegion(newChatButton)).toBe("no-drag");
+  expect(
+    newChatButton.getBoundingClientRect().left - avatarButton.getBoundingClientRect().right,
+  ).toBeLessThan(40);
 });
 
 it("keeps overflowed tabs scrollable, clickable, and renamable while topbar gaps and collaboration/archived pills behave properly", async () => {
@@ -359,6 +392,13 @@ it("keeps overflowed tabs scrollable, clickable, and renamable while topbar gaps
     const newestTabBtn = screen.getByRole("button", { name: "长标签标题讨论问题_6" }).element();
     const tabsStrip = newestTabBtn.parentElement!.parentElement as HTMLElement;
     expect(tabsStrip.scrollWidth).toBeGreaterThan(tabsStrip.clientWidth);
+
+    // New chat button stays visible and inside the header on narrow overflow viewports.
+    const narrowNewChat = screen.getByRole("button", { name: "新对话" }).element();
+    expect(getAppRegion(narrowNewChat)).toBe("no-drag");
+    expect(narrowNewChat.getBoundingClientRect().right).toBeLessThanOrEqual(
+      header.getBoundingClientRect().right + 1,
+    );
 
     // Fixed main tab is visible and opts out of drag in archived view.
     expect(getAppRegion(screen.getByRole("button", { name: "主对话" }).element())).toBe("no-drag");

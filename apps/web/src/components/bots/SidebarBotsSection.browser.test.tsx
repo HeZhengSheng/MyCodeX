@@ -40,6 +40,13 @@ const mockDirectories = vi.fn<
 const mockPresentations = vi.fn<() => SidebarProviderQuotaPresentations>(() => new Map());
 let mockCanArchive = true;
 const mockSetConversationArchived = vi.fn(async () => ({ _tag: "Success" as const, value: {} }));
+const mockRenameSession = vi.fn(async () => ({ _tag: "Success" as const, value: {} }));
+const mockDeleteSession = vi.fn(async () => ({ _tag: "Success" as const, value: {} }));
+const mockConfirmDialog = vi.fn((..._args: unknown[]) => Promise.resolve(true));
+
+vi.mock("../../confirmDialog", () => ({
+  requestConfirmDialog: (...args: unknown[]) => mockConfirmDialog(...args),
+}));
 
 vi.mock("@effect/atom-react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@effect/atom-react")>()),
@@ -112,10 +119,18 @@ vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
 }));
 
 vi.mock("../../state/use-atom-command", () => ({
-  useAtomCommand: (cmd: { label?: string }) =>
-    cmd?.label === "environment-data:server:bot:set-conversation-archived"
-      ? mockSetConversationArchived
-      : vi.fn(async () => ({ _tag: "Success" as const, value: {} })),
+  useAtomCommand: (cmd: { label?: string }) => {
+    if (cmd?.label === "environment-data:server:bot:set-conversation-archived") {
+      return mockSetConversationArchived;
+    }
+    if (cmd?.label === "environment-data:server:bot:rename-session") {
+      return mockRenameSession;
+    }
+    if (cmd?.label === "environment-data:server:bot:delete-session") {
+      return mockDeleteSession;
+    }
+    return vi.fn(async () => ({ _tag: "Success" as const, value: {} }));
+  },
 }));
 
 function makeSession(
@@ -462,4 +477,95 @@ it("archives active sub-conversations with fallback to main and batch-archives o
           .conversation.sessionId,
     ),
   ).toEqual([selectedIdle.id, anotherIdle.id]);
+});
+
+it("searches conversations, renames/deletes direct sessions, and restores archived entries from the left sidebar", async () => {
+  globalThis.localStorage.clear();
+  mockNavigate.mockClear();
+  mockSetConversationArchived.mockClear();
+  mockRenameSession.mockClear();
+  mockDeleteSession.mockClear();
+  mockConfirmDialog.mockClear();
+  mockCanArchive = true;
+  setBotSidebarFilterMode("all");
+
+  const ts = IsoDateTime.make("2026-12-25T09:50:00.000Z");
+  const userMsg = { id: "u1", role: "user" as const, sender: "Owner", text: "Hi", createdAt: ts };
+  const main = makeSession("sess_main", "主对话", 0, { messages: [userMsg] });
+  const sideNonEmpty = makeSession("sess_side", "接口对齐讨论", 5, { messages: [userMsg] });
+  const sideEmpty = makeSession("sess_empty", "空白草稿", 4, { messages: [] });
+  const archivedSession = makeSession("sess_arch", "去年复盘归档", 1, {
+    messages: [userMsg],
+    archivedAt: ts,
+  });
+  const bot = makeBot("bot_mgmt", "Ethan", false, [main, sideNonEmpty, sideEmpty, archivedSession]);
+  mockLocation.mockReturnValue({
+    pathname: "/bots/bot_mgmt",
+    search: { environmentId: ENV_ID, sessionId: sideNonEmpty.id },
+  });
+  mockDirectories.mockReturnValue([{ environmentId: ENV_ID, bots: [bot], dispatches: [] }]);
+
+  await using screen = await render(<TestSidebarBots />);
+
+  // Sidebar search finds a bot by its archived conversation title and exposes Restore directly.
+  const searchInput = screen.getByRole("textbox", { name: "Filter bots" });
+  await userEvent.type(searchInput, "去年复盘");
+  await expect
+    .element(screen.getByRole("button", { name: "去年复盘归档", exact: true }))
+    .toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "恢复 去年复盘归档" }));
+  expect(mockSetConversationArchived).toHaveBeenCalledWith({
+    environmentId: ENV_ID,
+    input: {
+      botId: bot.id,
+      conversation: { kind: "direct", sessionId: archivedSession.id },
+      archived: false,
+    },
+  });
+
+  // Clearing search restores the bot list; expand row to rename/delete sub-sessions.
+  await userEvent.click(screen.getByRole("button", { name: "Close bot search" }));
+  await userEvent.hover(screen.getByRole("button", { name: /^Ethan / }));
+  await userEvent.click(screen.getByRole("button", { name: "对话列表 · Ethan" }));
+
+  // Rename non-empty session inline via right-click menu.
+  await userEvent.click(screen.getByRole("button", { name: /^接口对齐讨论/ }), {
+    button: "right",
+  });
+  await userEvent.click(page.getByRole("menuitem", { name: "重命名" }));
+  const renameInput = screen.getByRole("textbox", { name: "重命名对话" });
+  await userEvent.clear(renameInput);
+  await userEvent.type(renameInput, "新接口结论{Enter}");
+  expect(mockRenameSession).toHaveBeenCalledWith({
+    environmentId: ENV_ID,
+    input: { botId: bot.id, sessionId: sideNonEmpty.id, title: "新接口结论" },
+  });
+
+  // Delete empty session directly without confirm dialog.
+  await userEvent.click(screen.getByRole("button", { name: /^空白草稿/ }), { button: "right" });
+  await userEvent.click(page.getByRole("menuitem", { name: "删除" }));
+  expect(mockConfirmDialog).not.toHaveBeenCalled();
+  expect(mockDeleteSession).toHaveBeenCalledWith({
+    environmentId: ENV_ID,
+    input: { botId: bot.id, sessionId: sideEmpty.id },
+  });
+
+  // Delete active non-empty session prompts confirmation and falls back to main.
+  mockDeleteSession.mockClear();
+  await userEvent.click(screen.getByRole("button", { name: /^接口对齐讨论/ }), {
+    button: "right",
+  });
+  await userEvent.click(page.getByRole("menuitem", { name: "删除" }));
+  expect(mockConfirmDialog).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => {
+    expect(mockDeleteSession).toHaveBeenCalledWith({
+      environmentId: ENV_ID,
+      input: { botId: bot.id, sessionId: sideNonEmpty.id },
+    });
+  });
+  expect(mockNavigate).toHaveBeenCalledWith({
+    to: "/bots/$botId",
+    params: { botId: bot.id },
+    search: { environmentId: ENV_ID, sessionId: main.id },
+  });
 });
