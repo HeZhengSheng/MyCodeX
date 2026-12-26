@@ -550,6 +550,7 @@ export function BotSidebarRow({
                     project: gt("项目"),
                     bot: gt("Bot"),
                     title: gt("协作会话"),
+                    taskTitle: gt("协作任务"),
                   });
             const selected = entry.id === selectedId;
             const entryRunning = isBotConversationRunning(entry);

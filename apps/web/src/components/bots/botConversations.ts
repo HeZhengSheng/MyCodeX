@@ -13,6 +13,8 @@ import type { TimelineMinimapItem } from "../chat/timelineMinimapItems";
 
 const BOT_SIDEBAR_CONVERSATION_LIMIT = 5;
 const BOT_TOP_SIDE_TAB_LIMIT = 5;
+const MAX_COLLABORATION_TASK_TITLE_CHARS = 28;
+const LEGACY_MAIN_SESSION_PLACEHOLDER_TITLES = new Set(["主对话", "默认对话", "新对话"]);
 export const BOT_TIMELINE_WINDOW_INITIAL = 40;
 export const BOT_TIMELINE_WINDOW_STEP = 40;
 
@@ -70,11 +72,72 @@ function botCollaborations(dispatches: readonly BotDispatchRequest[]): BotCollab
   }));
 }
 
+function isBotMainSessionSource(
+  source: Extract<BotDispatchRequest["source"], { kind: "bot" }>,
+  sourceBot: BotRecord | undefined,
+  sourceName: string,
+  sourceTitle: string | undefined,
+): boolean {
+  if (!source.sessionId) return true;
+  if (sourceBot?.sessions?.length) {
+    const indexed = sourceBot.sessions.map((session, index) => ({ session, index }));
+    // Server createSession prepends newer sessions, so break equal-timestamp ties in favor of the later index.
+    const compare = (
+      a: { session: BotSession; index: number },
+      b: { session: BotSession; index: number },
+    ) => Date.parse(a.session.createdAt) - Date.parse(b.session.createdAt) || b.index - a.index;
+    const activeSessions = indexed.filter(({ session }) => !session.archivedAt).toSorted(compare);
+    const mainSession = activeSessions[0]?.session ?? indexed.toSorted(compare)[0]?.session;
+    return mainSession?.id === source.sessionId;
+  }
+  if (source.sessionId === `sess_default_${source.botId}`) return true;
+  const trimmedSourceTitle = sourceTitle?.trim();
+  if (!trimmedSourceTitle) return false;
+  for (const placeholder of LEGACY_MAIN_SESSION_PLACEHOLDER_TITLES) {
+    if (
+      trimmedSourceTitle === placeholder ||
+      trimmedSourceTitle === `${sourceName} · ${placeholder}`
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function cleanCollaborationTaskText(raw: string | undefined): string {
+  if (!raw) return "";
+  const firstMeaningfulLine = raw
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        .trim()
+        .replace(/^(?:@[A-Za-z0-9_\u4e00-\u9fa5().-]+\s*)+/, "")
+        .replace(/^(?:#{1,6}\s+|[-*+]\s+|>\s+|\d+\.\s+)/, "")
+        .replace(/\*\*([^*]+)\*\*/g, "$1")
+        .replace(/`([^`]+)`/g, "$1")
+        .replace(/\s+/g, " ")
+        .trim(),
+    )
+    .find((line) => line.length > 0);
+  if (!firstMeaningfulLine) return "";
+  return firstMeaningfulLine.length > MAX_COLLABORATION_TASK_TITLE_CHARS
+    ? `${firstMeaningfulLine.slice(0, MAX_COLLABORATION_TASK_TITLE_CHARS)}…`
+    : firstMeaningfulLine;
+}
+
+function deriveCollaborationTaskTitle(latest: BotDispatchRequest, fallbackTitle: string): string {
+  return (
+    cleanCollaborationTaskText(latest.summary) ||
+    cleanCollaborationTaskText(latest.request) ||
+    fallbackTitle
+  );
+}
+
 export function botCollaborationLabels(
   { latest }: BotCollaboration,
   bots: readonly BotRecord[],
   projects: ReadonlyMap<ProjectId, string>,
-  fallback: { project: string; bot: string; title: string },
+  fallback: { project: string; bot: string; title: string; taskTitle?: string },
 ) {
   const { source } = latest;
   const sourceBot = source.kind === "bot" ? bots.find(({ id }) => id === source.botId) : undefined;
@@ -86,8 +149,12 @@ export function botCollaborationLabels(
     source.kind === "project"
       ? (projects.get(source.projectId) ?? latest.sourceName ?? fallback.project)
       : (sourceBot?.name ?? latest.sourceName ?? fallback.bot);
-  const title =
-    sourceSession?.title ?? (latest.sourceTitle || latest.summary.trim() || fallback.title);
+  const isMainBotSource =
+    source.kind === "bot" &&
+    isBotMainSessionSource(source, sourceBot, sourceName, latest.sourceTitle);
+  const title = isMainBotSource
+    ? deriveCollaborationTaskTitle(latest, `${sourceName} · ${fallback.taskTitle ?? "协作任务"}`)
+    : (sourceSession?.title ?? (latest.sourceTitle || latest.summary.trim() || fallback.title));
   return { sourceName, title };
 }
 

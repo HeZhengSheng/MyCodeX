@@ -1244,6 +1244,7 @@ export function BotWorkspacePanel({
     project: gt("项目"),
     bot: gt("Bot"),
     title: gt("协作会话"),
+    taskTitle: gt("协作任务"),
   };
   const collaborationLabels = collaboration
     ? botCollaborationLabels(collaboration, bots, projectNames, collaborationFallback)

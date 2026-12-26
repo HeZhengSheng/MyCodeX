@@ -2626,3 +2626,118 @@ it.effect(
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect(
+  "avoids persisting historical main-chat title like 1+1 into sourceTitle for new dispatches while preserving side session titles",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "bot-main-source-title-" });
+      const layer = BotService.layer.pipe(
+        Layer.provide(
+          ServerConfig.layerTest(baseDir, baseDir).pipe(Layer.provide(NodeServices.layer)),
+        ),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(NodeServices.layer),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* BotService;
+        const { bot: alam } = yield* service.upsert({
+          name: "Alam",
+          roleTitle: "PM",
+          soul: "Coordinate tasks",
+          primaryModel: "mock",
+        });
+        const { bot: ethan } = yield* service.upsert({
+          name: "Ethan",
+          roleTitle: "Dev",
+          soul: "Build features",
+          primaryModel: "mock",
+        });
+        yield* service.setPaused({ id: alam.id, paused: true });
+        yield* service.setPaused({ id: ethan.id, paused: true });
+
+        const mainSessionId = alam.sessions![0]!.id;
+        // Seed main chat with a historical first message "1+1" so its stored title becomes "1+1".
+        yield* service.recordMessage({
+          botId: alam.id,
+          sessionId: mainSessionId,
+          role: "user",
+          sender: "我 (主人)",
+          text: "1+1",
+        });
+        // Create a side session with an explicit descriptive title.
+        const { sessionId: sideSessionId } = yield* service.createSession({
+          botId: alam.id,
+          title: "数仓建模讨论",
+        });
+
+        const sendMain = yield* service
+          .sendMessage({
+            botId: alam.id,
+            sessionId: mainSessionId,
+            text: "请修复协作会话标题问题",
+            mentions: [{ botId: ethan.id, token: ethan.mentionToken! }],
+          })
+          .pipe(Effect.forkChild);
+        const mainReady = yield* service.subscribeList().pipe(
+          Stream.filter(
+            ({ dispatches }) =>
+              !!dispatches?.some(
+                (card) =>
+                  card.botId === ethan.id &&
+                  card.source.kind === "bot" &&
+                  card.source.sessionId === mainSessionId,
+              ),
+          ),
+          Stream.runHead,
+        );
+        assert.strictEqual(mainReady._tag, "Some");
+        if (mainReady._tag === "Some") {
+          const card = mainReady.value.dispatches!.find(
+            (d) =>
+              d.botId === ethan.id &&
+              d.source.kind === "bot" &&
+              d.source.sessionId === mainSessionId,
+          )!;
+          assert.notStrictEqual(card.sourceTitle, "1+1");
+          assert.include(card.sourceTitle ?? "", "请修复协作会话标题问题");
+          yield* service.dispatchAction({ id: card.id, action: "cancel" });
+        }
+        yield* Fiber.join(sendMain);
+
+        const sendSide = yield* service
+          .sendMessage({
+            botId: alam.id,
+            sessionId: sideSessionId,
+            text: "继续核对口径",
+            mentions: [{ botId: ethan.id, token: ethan.mentionToken! }],
+          })
+          .pipe(Effect.forkChild);
+        const sideReady = yield* service.subscribeList().pipe(
+          Stream.filter(
+            ({ dispatches }) =>
+              !!dispatches?.some(
+                (card) =>
+                  card.botId === ethan.id &&
+                  card.source.kind === "bot" &&
+                  card.source.sessionId === sideSessionId,
+              ),
+          ),
+          Stream.runHead,
+        );
+        assert.strictEqual(sideReady._tag, "Some");
+        if (sideReady._tag === "Some") {
+          const card = sideReady.value.dispatches!.find(
+            (d) =>
+              d.botId === ethan.id &&
+              d.source.kind === "bot" &&
+              d.source.sessionId === sideSessionId,
+          )!;
+          assert.strictEqual(card.sourceTitle, "数仓建模讨论");
+          yield* service.dispatchAction({ id: card.id, action: "cancel" });
+        }
+        yield* Fiber.join(sendSide);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(NodeServices.layer)),
+);

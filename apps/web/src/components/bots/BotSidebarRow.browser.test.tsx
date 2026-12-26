@@ -724,3 +724,61 @@ it("supports hover and context-menu archiving on sub-rows, blocks busy rows, hid
   );
   expect(screen.container.textContent).not.toContain("归档旧会话");
 });
+
+it("displays collaboration task summary instead of legacy main-chat title 1+1 in sidebar sub-rows", async () => {
+  const ts = IsoDateTime.make("2026-12-26T10:00:00.000Z");
+  const alamMain = makeSession("sess_alam_main", "1+1", 0);
+  const alam = makeBot([alamMain]);
+  const ethanId = BotId.make("bot_ethan");
+  const ethanMain = makeSession("sess_ethan_main", "主对话", 0);
+  const ethan: BotRecord = {
+    ...makeBot([ethanMain]),
+    id: ethanId,
+    name: "Ethan",
+    roleTitle: "开发工程师",
+  };
+  const fromAlamMain: BotDispatchRequest = {
+    id: "disp_from_alam",
+    source: {
+      kind: "bot",
+      botId: alam.id,
+      sessionId: alamMain.id,
+      messageId: "msg_from_alam",
+    },
+    botId: ethan.id,
+    botName: ethan.name,
+    mode: "ask",
+    sourceName: "Alam",
+    sourceTitle: "1+1",
+    summary: "@Ethan 补齐 Bot 子对话归档入口",
+    request: "@Ethan 补齐 Bot 子对话归档入口",
+    status: "running",
+    depth: 1,
+    callChain: [alam.id, ethan.id],
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  const conversations = botConversationList(ethan.sessions!, [fromAlamMain]);
+
+  await using screen = await render(
+    <ul>
+      <BotSidebarRow
+        bot={ethan}
+        summary="执行中"
+        latestAt={ts}
+        dispatches={[fromAlamMain]}
+        conversations={conversations}
+        directory={[alam, ethan]}
+        projects={new Map()}
+        selectedId={undefined}
+        onOpenConversation={vi.fn()}
+        active={false}
+        onOpen={vi.fn()}
+      />
+    </ul>,
+  );
+
+  const subRow = screen.getByRole("button", { name: /补齐 Bot 子对话归档入口/ });
+  await expect.element(subRow).toBeVisible();
+  expect(screen.container.querySelector("ul ul")?.textContent).not.toContain("1+1");
+});

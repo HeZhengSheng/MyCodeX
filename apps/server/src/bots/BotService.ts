@@ -216,6 +216,19 @@ export function getBotSessions(bot: BotRecord): ReadonlyArray<BotSession> {
   ];
 }
 
+function isMainBotSession(bot: BotRecord, session: BotSession): boolean {
+  const sessions = getBotSessions(bot);
+  const indexed = sessions.map((entry, index) => ({ entry, index }));
+  // createSession prepends newer sessions, so break equal-timestamp ties in favor of the later index.
+  const compare = (
+    a: { entry: BotSession; index: number },
+    b: { entry: BotSession; index: number },
+  ) => Date.parse(a.entry.createdAt) - Date.parse(b.entry.createdAt) || b.index - a.index;
+  const activeSessions = indexed.filter(({ entry }) => !entry.archivedAt).toSorted(compare);
+  const mainSession = activeSessions[0]?.entry ?? indexed.toSorted(compare)[0]?.entry;
+  return mainSession?.id === session.id;
+}
+
 export function botSessionConversationHistory(
   bot: BotRecord,
   session: BotSession,
@@ -2283,14 +2296,21 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
             text: entry.fromDispatch ? `[${entry.sender}]: ${entry.text}` : entry.text,
           })),
         ];
+        const isMainSession = isMainBotSession(bot, session);
+        const derivedSourceTitle =
+          rawText.trim() || attachments.length > 0
+            ? deriveBotSessionTitle(rawText, attachments)
+            : undefined;
+        const resolvedSourceTitle =
+          isMainSession ||
+          session.title === DEFAULT_BOT_SESSION_TITLE ||
+          session.title === LEGACY_BOT_SESSION_TITLE
+            ? derivedSourceTitle
+            : session.title;
         return makeBotContextPack({
           source: { kind: "bot", botId: bot.id, sessionId: session.id, messageId: userMessageId },
-          title: `${bot.name} · ${session.title}`,
-          sourceTitle:
-            session.title === DEFAULT_BOT_SESSION_TITLE ||
-            session.title === LEGACY_BOT_SESSION_TITLE
-              ? deriveBotSessionTitle(rawText, attachments)
-              : session.title,
+          title: isMainSession ? `${bot.name} · 主对话` : `${bot.name} · ${session.title}`,
+          ...(resolvedSourceTitle !== undefined ? { sourceTitle: resolvedSourceTitle } : {}),
           sourceName: bot.name,
           messages: contextMessages,
         });

@@ -2275,3 +2275,65 @@ it("hides collaboration archive action in the header dropdown when archive permi
   const menuPopup = document.querySelector('[data-slot="menu-popup"]');
   expect(menuPopup?.querySelector('button[aria-label="归档 只读协作项"]')).toBeNull();
 });
+
+it("displays task summary instead of 1+1 in collaboration tab, dropdown records, and detail view when sourced from a bot main chat", async () => {
+  const ts = IsoDateTime.make("2026-12-26T10:00:00.000Z");
+  const ethanMain = makeTestSession("sess_ethan_main", "主对话", 0, makeTurnMessages(1, "主对话"));
+  const alamId = BotId.make("bot_source_alam");
+  const alamMain = makeTestSession("sess_alam_main", "1+1", 0, makeTurnMessages(1, "1+1"));
+  const alam = {
+    ...makeBot(alamMain.messages),
+    id: alamId,
+    name: "Alam",
+    roleTitle: "产品经理",
+    sessions: [alamMain],
+  };
+  const fromAlamMain: BotDispatchRequest = {
+    id: "disp_alam_main",
+    source: {
+      kind: "bot",
+      botId: alamId,
+      sessionId: alamMain.id,
+      messageId: "msg_alam_1",
+    },
+    botId: BOT_ID,
+    botName: "Ethan",
+    mode: "ask",
+    sourceName: "Alam",
+    sourceTitle: "1+1",
+    summary: "@Ethan 补齐 Bot 子对话归档入口",
+    request: "@Ethan 补齐 Bot 子对话归档入口",
+    status: "completed",
+    result: "已完成归档入口",
+    depth: 1,
+    callChain: [alamId, BOT_ID],
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  const collabId = JSON.stringify(["bot", alamId, alamMain.id]);
+  mockDirectory.mockReturnValue({
+    bots: [{ ...makeBot(ethanMain.messages), sessions: [ethanMain] }, alam],
+    dispatches: [fromAlamMain],
+  });
+
+  using _scope = createProfileScope({ canArchive: true });
+  await page.viewport(1280, 720);
+
+  await using screen = await render(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} collaborationId={collabId} />
+    </SidebarProvider>,
+  );
+
+  // Header collaboration tab shows task summary, not legacy 1+1.
+  expect(screen.container.textContent).toContain("补齐 Bot 子对话归档入口");
+  expect(screen.container.textContent).not.toContain("1+1");
+  // Detail banner shows source Bot name.
+  expect(screen.container.textContent).toContain("Alam");
+
+  // Top dropdown collaboration records also display the task summary.
+  await userEvent.click(screen.getByRole("button", { name: "全部对话、协作与归档" }));
+  const menuPopup = document.querySelector('[data-slot="menu-popup"]');
+  expect(menuPopup?.textContent).toContain("补齐 Bot 子对话归档入口");
+  expect(menuPopup?.textContent).not.toContain("1+1");
+});

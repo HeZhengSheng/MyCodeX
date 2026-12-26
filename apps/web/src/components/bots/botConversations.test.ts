@@ -6,12 +6,14 @@ import {
   ThreadId,
   type BotChatMessage,
   type BotDispatchRequest,
+  type BotRecord,
   type BotSession,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   BOT_TIMELINE_WINDOW_INITIAL,
+  botCollaborationLabels,
   botConversationList,
   deriveBotCollaborationMinimapItems,
   deriveBotDirectMinimapItems,
@@ -431,5 +433,196 @@ describe("bot archive helpers", () => {
       unread,
     );
     expect(batchTargets.map((entry) => entry.id)).toEqual([collabId("c_done"), "idle"]);
+  });
+});
+
+describe("botCollaborationLabels", () => {
+  const ts = IsoDateTime.make("2026-12-26T10:00:00.000Z");
+  const fallback = { project: "项目", bot: "Bot", title: "协作会话", taskTitle: "协作任务" };
+  const alamId = BotId.make("bot_alam");
+
+  function makeBotRecord(id: BotId, name: string, sessions: BotSession[]): BotRecord {
+    return {
+      id,
+      name,
+      roleTitle: "产品经理",
+      soul: "负责需求收敛",
+      avatarColor: "#0f766e",
+      primaryModel: "gpt-5",
+      workspaceDir: `/tmp/${id}`,
+      knowledgeFiles: [],
+      triggers: [],
+      memories: [],
+      messages: [],
+      sessions,
+      paused: false,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+  }
+
+  it("uses cleaned task summary instead of legacy main-chat title like 1+1", () => {
+    const main = makeSession("sess_alam_main", "1+1", 0, 1);
+    const side = makeSession("sess_alam_side", "数仓建模讨论", 1, 2);
+    const alam = makeBotRecord(alamId, "Alam", [side, main]);
+    const dispatch = makeDispatch("d_main", 5, {
+      source: {
+        kind: "bot",
+        botId: alamId,
+        sessionId: main.id,
+        messageId: "msg_1",
+      },
+      sourceName: "Alam",
+      sourceTitle: "1+1",
+      summary: "\n\n@Ethan **补齐 Bot 子对话归档入口**\n第二行补充说明",
+      request: "@Ethan 原始请求内容",
+    });
+    const collab = botConversationList([], [dispatch]).find(
+      (entry): entry is Extract<typeof entry, { kind: "collaboration" }> =>
+        entry.kind === "collaboration",
+    )!;
+    expect(botCollaborationLabels(collab, [alam], new Map(), fallback)).toEqual({
+      sourceName: "Alam",
+      title: "补齐 Bot 子对话归档入口",
+    });
+  });
+
+  it("identifies earliest unarchived session as main chat and truncates long summaries", () => {
+    const archivedOlder: BotSession = {
+      ...makeSession("sess_archived", "旧主对话", 0, 0),
+      archivedAt: ts,
+    };
+    const activeMain = makeSession("sess_active_main", "1+1", 1, 2);
+    const alam = makeBotRecord(alamId, "Alam", [archivedOlder, activeMain]);
+    const dispatch = makeDispatch("d_long", 6, {
+      source: {
+        kind: "bot",
+        botId: alamId,
+        sessionId: activeMain.id,
+        messageId: "msg_long",
+      },
+      sourceName: "Alam",
+      sourceTitle: "1+1",
+      summary: "修复来自 Bot 主对话的协作会话标题不再显示历史底档测试词并且截断超长文本到可读长度",
+    });
+    const collab = botConversationList([], [dispatch]).find(
+      (entry): entry is Extract<typeof entry, { kind: "collaboration" }> =>
+        entry.kind === "collaboration",
+    )!;
+    expect(botCollaborationLabels(collab, [alam], new Map(), fallback).title).toBe(
+      "修复来自 Bot 主对话的协作会话标题不再显示历史底档测…",
+    );
+  });
+
+  it("falls back to request first line and then sourceName · 协作任务 when summary is empty", () => {
+    const main = makeSession("sess_alam_main", "1+1", 0, 1);
+    const alam = makeBotRecord(alamId, "Alam", [main]);
+
+    const fromRequest = makeDispatch("d_req", 7, {
+      source: { kind: "bot", botId: alamId, sessionId: main.id, messageId: "msg_req" },
+      sourceName: "Alam",
+      sourceTitle: "1+1",
+      summary: "   \n  ",
+      request: "@Ethan\n# 排查主数据同步延迟\n附日志",
+    });
+    const reqCollab = botConversationList([], [fromRequest]).find(
+      (entry): entry is Extract<typeof entry, { kind: "collaboration" }> =>
+        entry.kind === "collaboration",
+    )!;
+    expect(botCollaborationLabels(reqCollab, [alam], new Map(), fallback).title).toBe(
+      "排查主数据同步延迟",
+    );
+
+    const empty = makeDispatch("d_empty", 8, {
+      source: { kind: "bot", botId: alamId, sessionId: main.id, messageId: "msg_empty" },
+      sourceName: "Alam",
+      sourceTitle: "1+1",
+      summary: "",
+      request: "",
+    });
+    const emptyCollab = botConversationList([], [empty]).find(
+      (entry): entry is Extract<typeof entry, { kind: "collaboration" }> =>
+        entry.kind === "collaboration",
+    )!;
+    expect(botCollaborationLabels(emptyCollab, [alam], new Map(), fallback).title).toBe(
+      "Alam · 协作任务",
+    );
+  });
+
+  it("handles legacy bot records without sessionId or with placeholder sourceTitle", () => {
+    const noSession = makeDispatch("d_legacy", 9, {
+      source: { kind: "bot", botId: alamId, messageId: "msg_legacy" },
+      sourceName: "Alam",
+      sourceTitle: "1+1",
+      summary: "核对报表口径差异",
+    });
+    const noSessionCollab = botConversationList([], [noSession]).find(
+      (entry): entry is Extract<typeof entry, { kind: "collaboration" }> =>
+        entry.kind === "collaboration",
+    )!;
+    expect(botCollaborationLabels(noSessionCollab, [], new Map(), fallback)).toEqual({
+      sourceName: "Alam",
+      title: "核对报表口径差异",
+    });
+
+    const placeholderOnly = makeDispatch("d_placeholder", 10, {
+      source: {
+        kind: "bot",
+        botId: alamId,
+        sessionId: BotSessionId.make("sess_deleted_main"),
+        messageId: "msg_placeholder",
+      },
+      sourceName: "Alam",
+      sourceTitle: "Alam · 主对话",
+      summary: "梳理权限清单",
+    });
+    const placeholderCollab = botConversationList([], [placeholderOnly]).find(
+      (entry): entry is Extract<typeof entry, { kind: "collaboration" }> =>
+        entry.kind === "collaboration",
+    )!;
+    expect(botCollaborationLabels(placeholderCollab, [], new Map(), fallback).title).toBe(
+      "梳理权限清单",
+    );
+  });
+
+  it("keeps existing title behavior for bot side sessions and project threads", () => {
+    const main = makeSession("sess_alam_main", "1+1", 0, 1);
+    const side = makeSession("sess_alam_side", "数仓建模讨论", 1, 2);
+    const alam = makeBotRecord(alamId, "Alam", [main, side]);
+
+    const sideDispatch = makeDispatch("d_side", 11, {
+      source: { kind: "bot", botId: alamId, sessionId: side.id, messageId: "msg_side" },
+      sourceName: "Alam",
+      sourceTitle: "旧支线名",
+      summary: "不要覆盖支线标题",
+    });
+    const sideCollab = botConversationList([], [sideDispatch]).find(
+      (entry): entry is Extract<typeof entry, { kind: "collaboration" }> =>
+        entry.kind === "collaboration",
+    )!;
+    expect(botCollaborationLabels(sideCollab, [alam], new Map(), fallback)).toEqual({
+      sourceName: "Alam",
+      title: "数仓建模讨论",
+    });
+
+    const projDispatch = makeDispatch("d_proj", 12, {
+      sourceTitle: "项目源线程标题",
+      summary: "不要覆盖项目标题",
+    });
+    const projCollab = botConversationList([], [projDispatch]).find(
+      (entry): entry is Extract<typeof entry, { kind: "collaboration" }> =>
+        entry.kind === "collaboration",
+    )!;
+    expect(
+      botCollaborationLabels(
+        projCollab,
+        [alam],
+        new Map([[ProjectId.make("proj_1"), "MX Code"]]),
+        fallback,
+      ),
+    ).toEqual({
+      sourceName: "MX Code",
+      title: "项目源线程标题",
+    });
   });
 });
