@@ -1,0 +1,13 @@
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -14,9 +14,6 @@
+   "cpu": [
+     "x64"
+   ],
+-  "bin": {
+-    "rg": "./bin/rg"
+-  },
+   "files": [
+     "bin/**/*",
+     "vendor/**/*",

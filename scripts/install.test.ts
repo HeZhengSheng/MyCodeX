@@ -652,3 +652,15 @@ if (process.env.T3_TEST_INSTALLER === 'first') await fetch(process.env.T3_TEST_O
     }
   });
 });
+
+it.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
+  "keeps WSL's Cursor ripgrep out of Windows command resolution",
+  async () => {
+    const bin = NodePath.resolve(import.meta.dirname, "../node_modules/.bin");
+    for (const name of await NodeFSP.readdir(bin)) {
+      if (!/^rg(?:\.cmd|\.ps1)?$/i.test(name)) continue;
+      const shim = await NodeFSP.readFile(NodePath.join(bin, name), "utf8");
+      expect(shim.replaceAll("\\", "/"), name).not.toContain("@cursor/sdk-linux-");
+    }
+  },
+);

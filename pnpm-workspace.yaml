@@ -196,6 +196,9 @@ packageExtensions:
       vite-plus: "catalog:"
 
 patchedDependencies:
+  # Windows also installs the WSL helper. Keep bin/rg for the SDK but never
+  # export its Linux executable as the shared Windows rg command.
+  "@cursor/sdk-linux-x64@1.5.2": patches/@cursor__sdk-linux-x64@1.5.2.patch
   "@exodus/bytes@1.15.1": patches/@exodus__bytes@1.15.1.patch
   mdast-util-math@3.0.0: patches/mdast-util-math@3.0.0.patch
   micromark-extension-llm-math@3.1.0: patches/micromark-extension-llm-math@3.1.0.patch

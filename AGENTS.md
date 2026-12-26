@@ -75,6 +75,7 @@ MX Code 拥有 2 个核心应用端：**Web** 和**桌面端（Desktop）**。
 
 ## 验证
 
+- Windows PowerShell 搜索时优先调用 `rg.exe`，无需为此把 `node_modules\.bin` 放到 PATH 首位。程序缺失或拒绝访问时，直接改用 `Get-ChildItem` 和 `Select-String`，不要用文件关联打开。
 - 推送前运行 `vp run check:changed`。除非明确要求，否则**不要运行全仓库范围的检查**（`vp check`、`vp run -r test`、`vp run -r typecheck`）——完整测试套件由 CI 负责。
 - 迭代开发时使用 `vp test run <files>`（大文件可加 `-t "<name>"`）和 `vp run typecheck`（`effect-tsgo tsrs --noEmit`）。运行 `node -e` 代码片段时请在所属包目录下执行（`effect` 无法从仓库根目录解析）。
 - 遵循 [15_testing.md](docs/internals/15_testing.md) 中关于测试内容、Bug 修复证明、排空异步任务（禁止 sleep/轮询）、Web 浏览器测试（`await using screen = await render(...)`）以及真实应用[场景测试](docs/internals/15_testing.md#scenarios)（`vp run scenarios:prove`）的规范。
