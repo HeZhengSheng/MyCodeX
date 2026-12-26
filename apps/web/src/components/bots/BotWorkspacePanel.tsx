@@ -926,12 +926,12 @@ export function BotWorkspacePanel({
     activeConversationMemoryId,
   ]);
 
-  const latestActivityAt = conversations[0]?.updatedAt ?? bot?.updatedAt;
+  const latestActivityAt = selectedConversation?.updatedAt;
   // oxlint-disable-next-line mxcode/no-unreasoned-state-sync -- mark active bot conversation read when opened or receiving live messages while focused
   useEffect(() => {
-    if (!bot || !latestActivityAt) return;
-    markBotRead(bot.id, latestActivityAt);
-  }, [bot, latestActivityAt]);
+    if (!requestedConversationMatched || !activeConversationMemoryId || !latestActivityAt) return;
+    markBotRead(botId, latestActivityAt, activeConversationMemoryId);
+  }, [botId, requestedConversationMatched, activeConversationMemoryId, latestActivityAt]);
 
   const currentSessionKey = activeSession ? `${botId}:${activeSession.id}` : null;
   const visibleMessages =
@@ -2984,7 +2984,7 @@ export function BotWorkspacePanel({
                         <T>新建对话</T>
                       </Button>
                     </div>
-                  ) : visibleMessages.length === 0 ? (
+                  ) : visibleMessages.length === 0 && sessionQueuedMessages.length === 0 ? (
                     <div className="flex flex-1 flex-col items-center justify-center gap-4 px-5 py-10 text-center">
                       <BotAvatar
                         name={bot.name}
@@ -3136,7 +3136,10 @@ export function BotWorkspacePanel({
                         </div>
                       ) : null}
 
-                      {!hasUserMessages && canCompose && !bot.paused ? (
+                      {!hasUserMessages &&
+                      sessionQueuedMessages.length === 0 &&
+                      canCompose &&
+                      !bot.paused ? (
                         <div className="mt-4 flex flex-wrap gap-2">
                           {starterPrompts.map((prompt) => {
                             const promptText = messages(prompt);

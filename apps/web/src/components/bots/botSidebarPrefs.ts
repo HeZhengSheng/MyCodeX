@@ -264,10 +264,11 @@ export function assignBotToSidebarGroup(botId: string, groupId: string | null) {
   }));
 }
 
-export function markBotRead(botId: string, timestamp?: string) {
+export function markBotRead(botId: string, timestamp?: string, conversationId?: string) {
+  const key = conversationId ? JSON.stringify([botId, conversationId]) : botId;
   const readAt = timestamp ?? new Date().toISOString();
   writePrefs((prev) => {
-    const current = prev.lastReadAtByBotId[botId];
+    const current = prev.lastReadAtByBotId[key];
     const hasFlag = prev.unreadFlagIds.includes(botId);
     if (!hasFlag && current && current >= readAt) return prev;
     return {
@@ -275,7 +276,7 @@ export function markBotRead(botId: string, timestamp?: string) {
       unreadFlagIds: prev.unreadFlagIds.filter((id) => id !== botId),
       lastReadAtByBotId: {
         ...prev.lastReadAtByBotId,
-        [botId]: current && current > readAt ? current : readAt,
+        [key]: current && current > readAt ? current : readAt,
       },
     };
   });
@@ -369,12 +370,17 @@ function collectBotUnreadEntries(
   dispatches: readonly BotDispatchRequest[],
   prefs: BotSidebarPrefs,
 ): BotUnreadEntry[] {
-  const cutoff = prefs.lastReadAtByBotId[bot.id] ?? prefs.baselineIso;
+  const allReadAt = prefs.lastReadAtByBotId[bot.id] ?? prefs.baselineIso;
+  const cutoffFor = (id: string) => {
+    const readAt = prefs.lastReadAtByBotId[JSON.stringify([bot.id, id])];
+    return readAt && isAfterCutoff(readAt, allReadAt) ? readAt : allReadAt;
+  };
   const entries: BotUnreadEntry[] = [];
   const sessions = bot.sessions ?? [];
 
   for (const session of sessions) {
     if (session.archivedAt) continue;
+    const cutoff = cutoffFor(session.id);
     for (const msgEntry of session.messages) {
       if (!isUnreadDirectMessage(msgEntry, cutoff)) continue;
       entries.push({
@@ -385,6 +391,7 @@ function collectBotUnreadEntries(
   }
   if (sessions.length === 0) {
     const defaultSessionId = BotSessionId.make("sess_default_" + bot.id);
+    const cutoff = cutoffFor(defaultSessionId);
     for (const msgEntry of bot.messages) {
       if (!isUnreadDirectMessage(msgEntry, cutoff)) continue;
       entries.push({
@@ -403,7 +410,7 @@ function collectBotUnreadEntries(
     if (dispatch.archivedAt || latestDispatchByCollab.get(collaborationId)?.archivedAt) continue;
     if (dispatch.status !== "completed" && dispatch.status !== "failed") continue;
     const ts = dispatch.updatedAt ?? dispatch.createdAt;
-    if (!isAfterCutoff(ts, cutoff)) continue;
+    if (!isAfterCutoff(ts, cutoffFor(collaborationId))) continue;
     entries.push({
       timestampMs: parseTimestampMs(ts),
       target: { kind: "collaboration", collaborationId },

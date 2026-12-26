@@ -783,20 +783,6 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
         }
       };
 
-      const computeDispatchQueueAheadCount = (botId: BotId, dispatchId: string): number => {
-        const activeCount = activeBotRun.has(botId) ? 1 : 0;
-        let aheadInQueue = 0;
-        for (const entry of botQueue) {
-          if (entry.botId !== botId) continue;
-          if (entry.kind === "dispatch" && entry.dispatchId === dispatchId) {
-            return activeCount + aheadInQueue;
-          }
-          if (entry.held !== true) {
-            aheadInQueue += 1;
-          }
-        }
-        return activeCount + aheadInQueue;
-      };
       let registeredExecutor: BotTurnExecutor | null = null;
       let reflectionRunner: BotReflectionRunner | undefined;
       const lastProjection = new Map<BotId, StoredBotRecord>();
@@ -960,11 +946,23 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
 
       const list: BotServiceShape["list"] = SubscriptionRef.get(stateRef).pipe(
         Effect.map((bots) => {
+          const aheadByBot = new Map<BotId, number>();
+          const directAhead = new Map<string, number>();
+          const dispatchAhead = new Map<string, number>();
+          // A newly published message can precede its queue slot. Until then it follows the current tail.
+          const queueTail = (id: BotId) => aheadByBot.get(id) ?? (activeBotRun.has(id) ? 1 : 0);
+          for (const entry of botQueue) {
+            if (entry.held) continue;
+            const ahead = queueTail(entry.botId);
+            if (entry.kind === "direct") directAhead.set(entry.queuedMessageId, ahead);
+            else dispatchAhead.set(entry.dispatchId, ahead);
+            aheadByBot.set(entry.botId, ahead + 1);
+          }
           const dispatches = collaboration.list().map((card) =>
             card.status === "queued" && card.held !== true
               ? {
                   ...card,
-                  queueAheadCount: computeDispatchQueueAheadCount(card.botId, card.id),
+                  queueAheadCount: dispatchAhead.get(card.id) ?? queueTail(card.botId),
                 }
               : card,
           );
@@ -976,7 +974,27 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
                 reflectedDispatchIds: _dispatch,
                 growthStartedAt: _startedAt,
                 ...bot
-              }) => mergeLiveReplies(bot),
+              }) => {
+                const live = mergeLiveReplies(bot);
+                if (!live.sessions?.some((session) => session.queuedMessages?.length)) return live;
+                return {
+                  ...live,
+                  sessions: live.sessions.map((session) => {
+                    if (!session.queuedMessages?.length) return session;
+                    return {
+                      ...session,
+                      queuedMessages: session.queuedMessages.map((item) => {
+                        return item.held
+                          ? item
+                          : {
+                              ...item,
+                              queueAheadCount: directAhead.get(item.id) ?? queueTail(bot.id),
+                            };
+                      }),
+                    };
+                  }),
+                };
+              },
             ),
             ...(dispatches.length === 0 ? {} : { dispatches }),
           };

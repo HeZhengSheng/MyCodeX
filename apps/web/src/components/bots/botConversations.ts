@@ -138,6 +138,8 @@ export function partitionBotSidebarConversations(
   selectedId: string | undefined,
   showAll: boolean,
   limit = BOT_SIDEBAR_CONVERSATION_LIMIT,
+  unreadIds?: ReadonlySet<string>,
+  paused = false,
 ): {
   readonly mainEntry: Extract<BotConversation, { kind: "direct" }> | undefined;
   readonly visibleEntries: readonly BotConversation[];
@@ -165,8 +167,12 @@ export function partitionBotSidebarConversations(
     (entry, index) =>
       index < limit ||
       entry.id === selectedId ||
-      (entry.kind === "collaboration" &&
-        (entry.queuedDispatches.length > 0 || isBotConversationRunning(entry))),
+      unreadIds?.has(entry.id) ||
+      isBotConversationRunning(entry) ||
+      (entry.kind === "collaboration"
+        ? entry.dispatches.some((d) => d.status === "needs_confirmation") ||
+          (!paused && entry.queuedDispatches.length > 0)
+        : !paused && entry.session.queuedMessages?.some((item) => !item.held)),
   );
   const canCollapse = otherEntries.length > collapsedOthers.length;
   const visibleOthers = showAll && canCollapse ? otherEntries : collapsedOthers;

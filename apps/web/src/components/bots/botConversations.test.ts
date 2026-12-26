@@ -326,3 +326,29 @@ describe("isBotSessionEmpty", () => {
     expect(isBotSessionEmpty(nonEmpty)).toBe(false);
   });
 });
+
+it("auto-shows every active or unread branch, excluding held work and the main chat", () => {
+  const main = makeSession("main", "main", 0, 0);
+  const sides = Array.from({ length: 7 }, (_, i) => ({
+    ...makeSession("side" + i, "side", i + 1, i + 1),
+    queuedMessages: [
+      { id: "q" + i, text: "task", sender: "me", createdAt: main.createdAt, held: i === 6 },
+    ],
+  }));
+  const entries = botConversationList(
+    [main, ...sides],
+    [
+      makeDispatch("confirm", 9, { status: "needs_confirmation" }),
+      makeDispatch("held", 10, { status: "queued", held: true }),
+      makeDispatch("failed", 11, { status: "failed" }),
+    ],
+  );
+  const unread = new Set(["main", entries[0]!.id]);
+  const auto = partitionBotSidebarConversations(entries, undefined, false, 0, unread);
+  expect(auto.visibleEntries.map((e) => e.id)).toEqual(
+    entries.filter((e) => e.id !== "main" && e.id !== "side6" && e !== entries[1]).map((e) => e.id),
+  );
+  expect(
+    partitionBotSidebarConversations(entries, undefined, false, 0, new Set(), true).visibleEntries,
+  ).toEqual([entries[2]]);
+});

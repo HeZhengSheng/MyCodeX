@@ -810,6 +810,12 @@ it.effect(
         });
         const sideQueuedSession = sideQueuedRes.bot.sessions?.find((s) => s.id === sideSessionId);
         assert.strictEqual(sideQueuedSession?.queuedMessages?.length, 1);
+        const listed = (yield* service.list).bots.find((b) => b.id === created.bot.id);
+        assert.strictEqual(
+          listed?.sessions?.find((s) => s.id === sideSessionId)?.queuedMessages?.[0]
+            ?.queueAheadCount,
+          3,
+        );
         assert.deepStrictEqual(promptsSeen, ["第一轮任务", "其他Bot并行任务"]);
 
         // Stop main session: partial text + settled interrupted turnItem remain, main queued items become held,

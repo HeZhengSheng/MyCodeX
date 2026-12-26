@@ -46,7 +46,11 @@ import {
 } from "./botConversations";
 import type { BotSidebarGroup } from "./botSidebarPrefs";
 
-function QueuedIndicator({ tasks }: { tasks: readonly BotDispatchRequest[] }) {
+function QueuedIndicator({
+  tasks,
+}: {
+  tasks: readonly { readonly queueAheadCount?: number | undefined }[];
+}) {
   const gt = useGT();
   const ahead = tasks[0]?.queueAheadCount;
   const label =
@@ -224,6 +228,9 @@ export function BotSidebarRow({
     conversations,
     selectedId,
     showAllConversations,
+    expanded ? undefined : 0,
+    unreadConversationIds,
+    bot.paused,
   );
   const hasSubConversations = visibleEntries.length > 0 || hiddenCount > 0 || canCollapse;
   const isMainSelected = active && (!selectedId || selectedId === mainEntry?.id);
@@ -469,7 +476,7 @@ export function BotSidebarRow({
         </div>
       </div>
 
-      {expanded && hasSubConversations ? (
+      {visibleEntries.length > 0 ? (
         <ul className="ms-[27px] my-0.5 space-y-0.5 border-s border-sidebar-border ps-2.5">
           {visibleEntries.map((entry) => {
             const { title } =
@@ -482,6 +489,10 @@ export function BotSidebarRow({
                   });
             const selected = entry.id === selectedId;
             const entryRunning = isBotConversationRunning(entry);
+            const queued =
+              entry.kind === "collaboration"
+                ? entry.queuedDispatches
+                : entry.session.queuedMessages?.filter((item) => !item.held);
             const entryUnread = unreadConversationIds?.has(entry.id) ?? false;
             return (
               <li key={entry.id}>
@@ -505,8 +516,8 @@ export function BotSidebarRow({
                         className="size-2.5 shrink-0 rounded-full border-2 border-success"
                       />
                     ) : null}
-                    {entry.kind === "collaboration" && entry.queuedDispatches.length > 0 ? (
-                      <QueuedIndicator tasks={entry.queuedDispatches} />
+                    {!bot.paused && queued && queued.length > 0 ? (
+                      <QueuedIndicator tasks={queued} />
                     ) : null}
                     {entryUnread ? (
                       <span
@@ -530,7 +541,7 @@ export function BotSidebarRow({
               </li>
             );
           })}
-          {hiddenCount > 0 || canCollapse ? (
+          {expanded && (hiddenCount > 0 || canCollapse) ? (
             <li>
               <button
                 type="button"

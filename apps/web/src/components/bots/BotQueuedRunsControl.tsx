@@ -209,6 +209,8 @@ export function BotQueuedRunsControl({
   const items = props.queuedMessages;
   if (items.length === 0) return null;
 
+  const next = items.find((item) => !item.held);
+  const ahead = next?.queueAheadCount;
   const collapsible = items.length > QUEUE_VISIBLE_ROWS;
   const visibleItems = collapsible && !showAll ? items.slice(0, QUEUE_VISIBLE_ROWS - 1) : items;
   const lastEditableIndex = items.findLastIndex((candidate) => candidate.role !== "system");
@@ -230,6 +232,11 @@ export function BotQueuedRunsControl({
       data-bot-queue="true"
       className="mt-3 flex flex-col gap-2"
     >
+      {!props.botPaused && ahead !== undefined && ahead > 0 ? (
+        <p className="text-end text-xs text-muted-foreground">
+          {gt("Bot 正在处理其他任务，前方还有 {count} 项", { count: ahead })}
+        </p>
+      ) : null}
       <ol id={queueListId} className="flex flex-col gap-2">
         {visibleItems.map((item, position) => {
           const isSystem = item.role === "system";

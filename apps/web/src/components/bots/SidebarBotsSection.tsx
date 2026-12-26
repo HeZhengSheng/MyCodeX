@@ -317,7 +317,6 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
           isCurrentRoute ? (search.collaborationId ?? search.sessionId ?? mainEntry?.id) : undefined
         }
         onOpenConversation={(entry) => {
-          markBotRead(bot.id, latestAt);
           if (!botConversationArchived(entry)) {
             setBotLastConversation(
               environmentId,
@@ -341,7 +340,6 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
         groups={prefs.groups}
         currentGroupId={groupByBotId.get(bot.id) ?? null}
         onOpen={() => {
-          markBotRead(bot.id, latestAt);
           if (isMobile) setOpenMobile(false);
           void navigate({
             to: "/bots/$botId",
@@ -365,7 +363,6 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
             input: { botId: bot.id },
           });
           if (result._tag === "Success") {
-            markBotRead(bot.id);
             setBotLastConversation(environmentId, bot.id, {
               kind: "direct",
               sessionId: result.value.sessionId,
@@ -379,7 +376,6 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
           }
         }}
         onOpenInspector={() => {
-          markBotRead(bot.id, latestAt);
           if (isMobile) setOpenMobile(false);
           void navigate({
             to: "/bots/$botId",
@@ -775,19 +771,15 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
         onConfirm={async (abortRunning) => {
           if (!pendingPause || pauseBusy) return;
           setPauseBusy(true);
-          try {
-            await setPaused({
-              environmentId: pendingPause.environmentId,
-              input: {
-                id: pendingPause.bot.id,
-                paused: true,
-                abortRunning,
-              },
-            });
-            setPendingPause(null);
-          } finally {
-            setPauseBusy(false);
-          }
+          await setPaused({
+            environmentId: pendingPause.environmentId,
+            input: {
+              id: pendingPause.bot.id,
+              paused: true,
+              abortRunning,
+            },
+          }).finally(() => setPauseBusy(false));
+          setPendingPause(null);
         }}
       />
     ),

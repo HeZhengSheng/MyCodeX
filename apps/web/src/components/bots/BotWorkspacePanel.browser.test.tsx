@@ -2063,3 +2063,74 @@ it("does not overwrite remembered collaboration conversation while directory or 
 
   await expect.poll(readRemembered).toEqual({ kind: "direct", sessionId: SESSION_ID });
 });
+
+it("shows an empty branch queue behind another session and clears it on cancellation or start", async () => {
+  using _scope = createProfileScope();
+  const now = IsoDateTime.make("2026-12-24T09:02:00.000Z");
+  const running = {
+    id: "busy",
+    role: "bot",
+    sender: "Alam",
+    text: "Working",
+    status: "running",
+    createdAt: now,
+  } as const;
+  const bot = makeBot([running]);
+  const sideId = BotSessionId.make("sess_empty");
+  const queue = [
+    {
+      id: "q_side",
+      queueAheadCount: 1,
+      text: "Queued branch question",
+      sender: "Owner",
+      createdAt: now,
+    },
+  ];
+  const view = (queued: boolean, messages: BotSession["messages"] = []) => {
+    const side: BotSession = {
+      id: sideId,
+      title: "Branch",
+      messages,
+      createdAt: now,
+      updatedAt: now,
+      queuedMessages: queued ? queue : [],
+    };
+    mockDirectory.mockReturnValue({
+      bots: [
+        {
+          ...bot,
+          sessions: [{ ...bot.sessions![0]!, messages: messages.length ? [] : [running] }, side],
+        },
+      ],
+      dispatches: [],
+    });
+    return (
+      <SidebarProvider>
+        <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={sideId} />
+      </SidebarProvider>
+    );
+  };
+  await using screen = await render(view(true));
+  const strip = () => screen.container.querySelector('[data-bot-queue="true"]');
+  expect(strip()?.textContent).toContain("Queued branch question");
+  expect(screen.container.querySelector(".bot-starter-chip")).toBeNull();
+  expect(screen.container.textContent).toContain("前方还有 1 项");
+  await userEvent.click(screen.getByRole("button", { name: "Edit queued message" }));
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(screen.getByRole("button", { name: "Remove queued message" }));
+  expect(mockCancelQueued).toHaveBeenCalledWith({
+    environmentId: ENV_ID,
+    input: { botId: BOT_ID, sessionId: sideId, queuedMessageId: "q_side" },
+  });
+  await screen.rerender(view(false));
+  expect(strip()).toBeNull();
+  expect(screen.container.textContent).toContain("已就绪");
+  await screen.rerender(view(true));
+  expect(strip()).not.toBeNull();
+  await screen.rerender(view(false, [running]));
+  expect(strip()).toBeNull();
+  await screen.rerender(view(true, [running]));
+  expect(strip()).not.toBeNull();
+  await screen.rerender(view(false, [{ ...running, status: "completed" }]));
+  expect(strip()).toBeNull();
+});

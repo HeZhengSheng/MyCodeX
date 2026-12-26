@@ -213,6 +213,7 @@ export const BotMessageDispatchMode = Schema.Literals(["auto", "queue", "steer"]
 export type BotMessageDispatchMode = typeof BotMessageDispatchMode.Type;
 
 export const BotQueuedMessage = Schema.Struct({
+  queueAheadCount: Schema.optional(NonNegativeInt),
   id: TrimmedNonEmptyString,
   text: Schema.String,
   promptText: Schema.optional(Schema.String),

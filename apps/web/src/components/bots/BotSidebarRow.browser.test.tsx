@@ -82,6 +82,8 @@ it("excludes main conversation from sub-list, caps at 5 recent sub-items, keeps 
     </ul>,
   );
 
+  expect(screen.container.textContent).toContain("支线 1");
+  expect(screen.container.textContent).not.toContain("支线 7");
   // Viewing a sub-conversation keeps the main card clickable without aria-current="page".
   const mainCardButton = screen.container.querySelector("li > div > button")!;
   expect(mainCardButton.getAttribute("aria-current")).toBeNull();
@@ -210,6 +212,8 @@ it("separates running teal ring from unread blue dot, preserves collab timestamp
     </ul>,
   );
 
+  expect(screen.container.textContent).toContain("子任务讨论");
+  expect(screen.container.textContent).toContain("未读结果讨论");
   // Main card shows running emerald-green ring, NO blue unread dot on avatar, and unread beside timestamp.
   expect(screen.container.querySelector('[data-avatar-status="running"]')?.className).toContain(
     "ring-success",
@@ -533,4 +537,59 @@ it("renders concise source-based live running status with trailing queue count a
     </ul>,
   );
   await expect.element(screen.getByText("上轮已完成")).toBeVisible();
+});
+
+it("keeps the opened result in place until leaving it and hides a cancelled branch", async () => {
+  const main = makeSession("main", "Main", 0);
+  const side = makeSession("side", "Branch result", 1);
+  const open = vi.fn();
+  const view = (queued: boolean, unread: boolean, selectedId?: string) => {
+    const branch = {
+      ...side,
+      queuedMessages: queued
+        ? [
+            {
+              id: "q",
+              sender: "Owner",
+              text: "Task",
+              createdAt: side.createdAt,
+              queueAheadCount: 2,
+            },
+          ]
+        : [],
+    };
+    const bot = makeBot([main, branch]);
+    return (
+      <ul>
+        <BotSidebarRow
+          bot={bot}
+          summary="Test"
+          latestAt={side.updatedAt}
+          dispatches={[]}
+          conversations={botConversationList([main, branch], [])}
+          directory={[bot]}
+          projects={new Map()}
+          selectedId={selectedId}
+          unreadConversationIds={new Set(unread ? [side.id] : [])}
+          onOpenConversation={open}
+          active={!!selectedId}
+          onOpen={vi.fn()}
+        />
+      </ul>
+    );
+  };
+  await using screen = await render(view(true, false));
+  const row = screen.getByRole("button", { name: /Branch result/ });
+  expect(row.element().querySelector('[data-conversation-status="queued"]')).not.toBeNull();
+  await screen.rerender(view(false, false));
+  expect(row.elements()).toHaveLength(0);
+  await screen.rerender(view(false, true));
+  const original = row.element();
+  await userEvent.click(row);
+  expect(open).toHaveBeenCalledOnce();
+  await screen.rerender(view(false, false, side.id));
+  expect(row.element()).toBe(original);
+  await expect.element(row).toHaveAttribute("aria-current", "page");
+  await screen.rerender(view(false, false, main.id));
+  expect(row.elements()).toHaveLength(0);
 });
