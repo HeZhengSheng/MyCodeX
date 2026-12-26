@@ -35,6 +35,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -1357,7 +1358,7 @@ it.effect(
 );
 
 it.effect(
-  "reuses native provider threads across turns in the same session, syncs updated workspace context, and isolates @Bot dispatches",
+  "keeps provider work alive after send, resumes matching threads, and isolates switches and dispatches",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1384,131 +1385,162 @@ it.effect(
         readonly text: string;
       }> = [];
 
-      const mockAdapter = {
-        instanceId,
-        driver,
-        openSession: (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) =>
-          Effect.gen(function* () {
-            const now = yield* DateTime.now;
-            const pubsub = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-            const makeProviderThread = (nativeRef: string) => ({
-              id: ProviderThreadId.make(`pt-${nativeRef}`),
-              driver,
-              providerInstanceId: instanceId,
-              providerSessionId: input.providerSessionId,
-              appThreadId: input.threadId,
-              ownerNodeId: null,
-              nativeThreadRef: {
-                driver,
-                nativeId: nativeRef,
-                strength: "strong" as const,
-              },
-              nativeConversationHeadRef: null,
-              status: "active" as const,
-              firstRunOrdinal: 1,
-              lastRunOrdinal: 1,
-              handoffIds: [],
-              forkedFrom: null,
-              createdAt: now,
-              updatedAt: now,
-            });
-            return {
-              instanceId,
-              driver,
-              providerSessionId: input.providerSessionId,
-              providerSession: {
-                id: input.providerSessionId,
+      let requestClosed = yield* Deferred.make<void>();
+      const stages: string[] = [];
+      let interruptInit = false;
+      const makeInstance = (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => {
+        const mockAdapter = {
+          instanceId,
+          driver,
+          openSession: (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) =>
+            Effect.gen(function* () {
+              const sessionScope = yield* Effect.scope;
+              const checkScope = (stage: string) =>
+                Effect.gen(function* () {
+                  if (driver === "antigravity") return;
+                  yield* Deferred.await(requestClosed);
+                  const current = yield* Effect.serviceOption(Scope.Scope);
+                  if (
+                    current._tag === "None" ||
+                    current.value !== sessionScope ||
+                    sessionScope.state._tag === "Closed"
+                  ) {
+                    return yield* Effect.interrupt;
+                  }
+                  stages.push(driver + ":" + stage);
+                });
+              const now = yield* DateTime.now;
+              const pubsub = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+              const makeProviderThread = (nativeRef: string) => ({
+                id: ProviderThreadId.make(`pt-${nativeRef}`),
                 driver,
                 providerInstanceId: instanceId,
-                status: "ready" as const,
-                capabilities: { turns: { supportsNativeResume: true } } as never,
+                providerSessionId: input.providerSessionId,
+                appThreadId: input.threadId,
+                ownerNodeId: null,
+                nativeThreadRef: {
+                  driver,
+                  nativeId: nativeRef,
+                  strength: "strong" as const,
+                },
+                nativeConversationHeadRef: null,
+                status: "active" as const,
+                firstRunOrdinal: 1,
+                lastRunOrdinal: 1,
+                handoffIds: [],
+                forkedFrom: null,
                 createdAt: now,
                 updatedAt: now,
-              } as never,
-              events: Stream.fromPubSub(pubsub),
-              ensureThread: () =>
-                Effect.sync(() => {
-                  ensureCount += 1;
-                  return makeProviderThread(`native-${ensureCount}`);
-                }),
-              resumeThread: (resumeInput) =>
-                Effect.sync(() => {
-                  resumeCount += 1;
-                  return makeProviderThread(
-                    resumeInput.providerThread.nativeThreadRef?.nativeId ?? "resumed",
-                  );
-                }),
-              startTurn: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) =>
-                Effect.gen(function* () {
-                  capturedTurns.push({
-                    threadId: turn.threadId,
-                    runOrdinal: turn.runOrdinal,
-                    nativeThreadHasTurns: turn.nativeThreadHasTurns,
-                    text: turn.message.text,
-                  });
-                  const turnNow = yield* DateTime.now;
-                  yield* PubSub.publish(pubsub, {
-                    type: "message.updated",
-                    driver,
-                    message: {
-                      id: turn.message.messageId,
+              });
+              return {
+                instanceId,
+                driver,
+                providerSessionId: input.providerSessionId,
+                providerSession: {
+                  id: input.providerSessionId,
+                  driver,
+                  providerInstanceId: instanceId,
+                  status: "ready" as const,
+                  capabilities: { turns: { supportsNativeResume: true } } as never,
+                  createdAt: now,
+                  updatedAt: now,
+                } as never,
+                events: Stream.fromPubSub(pubsub),
+                ensureThread: () =>
+                  Effect.gen(function* () {
+                    if (interruptInit) return yield* Effect.interrupt;
+                    yield* checkScope("create");
+                    ensureCount += 1;
+                    return makeProviderThread(`native-${ensureCount}`);
+                  }),
+                resumeThread: (resumeInput) =>
+                  Effect.gen(function* () {
+                    yield* checkScope("resume");
+                    resumeCount += 1;
+                    return makeProviderThread(
+                      resumeInput.providerThread.nativeThreadRef?.nativeId ?? "resumed",
+                    );
+                  }),
+                startTurn: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+                  Effect.gen(function* () {
+                    yield* checkScope("start");
+                    capturedTurns.push({
                       threadId: turn.threadId,
-                      role: "assistant",
-                      text: `Reply #${capturedTurns.length}`,
-                      attachments: [],
-                      createdBy: "assistant",
-                      creationSource: "provider",
-                      createdAt: turnNow,
-                      updatedAt: turnNow,
-                      providerTurnId: ProviderTurnId.make(`pturn-${capturedTurns.length}`),
-                      runId: turn.runId,
                       runOrdinal: turn.runOrdinal,
+                      nativeThreadHasTurns: turn.nativeThreadHasTurns,
+                      text: turn.message.text,
+                    });
+                    const turnNow = yield* DateTime.now;
+                    yield* PubSub.publish(pubsub, {
+                      type: "message.updated",
+                      driver,
+                      message: {
+                        id: turn.message.messageId,
+                        threadId: turn.threadId,
+                        role: "assistant",
+                        text: `Reply #${capturedTurns.length}`,
+                        attachments: [],
+                        createdBy: "assistant",
+                        creationSource: "provider",
+                        createdAt: turnNow,
+                        updatedAt: turnNow,
+                        providerTurnId: ProviderTurnId.make(`pturn-${capturedTurns.length}`),
+                        runId: turn.runId,
+                        runOrdinal: turn.runOrdinal,
+                        providerThreadId: turn.providerThread.id,
+                        rawId: null,
+                        scheduledTaskId: null,
+                        senderThreadId: null,
+                      } as never,
+                    });
+                    yield* PubSub.publish(pubsub, {
+                      type: "turn.terminal",
+                      driver,
                       providerThreadId: turn.providerThread.id,
-                      rawId: null,
-                      scheduledTaskId: null,
-                      senderThreadId: null,
-                    } as never,
-                  });
-                  yield* PubSub.publish(pubsub, {
-                    type: "turn.terminal",
-                    driver,
-                    providerThreadId: turn.providerThread.id,
-                    providerTurnId: ProviderTurnId.make(`pturn-${capturedTurns.length}`),
-                    runOrdinal: turn.runOrdinal as never,
-                    status: "completed",
-                    failure: null,
-                    threadDisposition: "reusable",
-                  });
-                }),
-              steerTurn: () => Effect.void,
-              interruptTurn: () => Effect.void,
-              respondToRuntimeRequest: () => Effect.void,
-              readThreadSnapshot: () => Effect.die("unused"),
-              rollbackThread: () => Effect.die("unused"),
-              forkThread: () => Effect.die("unused"),
-            } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
-          }),
-        getCapabilities: () => Effect.succeed({} as never),
-        planSelectionTransition: () => Effect.succeed({} as never),
-      } as unknown as ProviderAdapter.ProviderAdapterV2["Service"];
+                      providerTurnId: ProviderTurnId.make(`pturn-${capturedTurns.length}`),
+                      runOrdinal: turn.runOrdinal as never,
+                      status: "completed",
+                      failure: null,
+                      threadDisposition: "reusable",
+                    });
+                  }),
+                steerTurn: () => Effect.void,
+                interruptTurn: () => Effect.void,
+                respondToRuntimeRequest: () => Effect.void,
+                readThreadSnapshot: () => Effect.die("unused"),
+                rollbackThread: () => Effect.die("unused"),
+                forkThread: () => Effect.die("unused"),
+              } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+            }),
+          getCapabilities: () => Effect.succeed({} as never),
+          planSelectionTransition: () => Effect.succeed({} as never),
+        } as unknown as ProviderAdapter.ProviderAdapterV2["Service"];
 
-      const mockInstance = {
-        instanceId,
-        driver,
-        enabled: true,
-        orchestrationAdapter: mockAdapter,
-        snapshot: {
-          getSnapshot: Effect.succeed({
-            installed: true,
-            auth: { status: "authenticated" },
-            models: [{ slug: "gemini-4-neon", name: "Gemini 4 Neon" }],
-          }),
-        },
-      } as unknown as ProviderInstance;
-
+        return {
+          driverKind: driver,
+          instanceId,
+          driver,
+          enabled: true,
+          orchestrationAdapter: mockAdapter,
+          snapshot: {
+            getSnapshot: Effect.succeed({
+              installed: true,
+              auth: { status: "authenticated" },
+              models: [{ slug: "gemini-4-neon", name: "Gemini 4 Neon" }],
+            }),
+          },
+        } as unknown as ProviderInstance;
+      };
+      const instances = [
+        makeInstance(instanceId, driver),
+        ...["cursor", "codex"].map((kind) =>
+          makeInstance(ProviderInstanceId.make(kind), ProviderDriverKind.make(kind)),
+        ),
+      ];
       const providerLayer = Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-        listInstances: Effect.succeed([mockInstance]),
-        getInstance: (id) => Effect.succeed(id === instanceId ? mockInstance : undefined),
+        listInstances: Effect.succeed(instances),
+        getInstance: (id) =>
+          Effect.succeed(instances.find((instance) => instance.instanceId === id)),
       });
 
       const appLayer = BotRunner.layer.pipe(
@@ -1614,6 +1646,76 @@ it.effect(
         assert.strictEqual(ensureCount, 3); // 1 (session1) + 1 (dispatch) + 1 (session2)
         assert.notStrictEqual(capturedTurns[4]?.threadId, capturedTurns[0]?.threadId);
         assert.notInclude(capturedTurns[4]!.text, "ALPHA-99");
+
+        const botId = created.bot.id;
+        const switchTo = (kind: string) =>
+          bots.upsert({
+            id: botId,
+            name: "分析师",
+            soul: "更新职责 V2",
+            primaryModel: kind + "::test-model",
+          });
+        const send = (text: string) => bots.sendMessage({ botId, sessionId: session1Id, text });
+        const sendAfterRequestCloses = (text: string) =>
+          Effect.gen(function* () {
+            requestClosed = yield* Deferred.make<void>();
+            yield* bots
+              .sendMessage({
+                botId,
+                sessionId: session1Id,
+                text,
+                waitForCompletion: false,
+              })
+              .pipe(Effect.scoped);
+            yield* Deferred.succeed(requestClosed, undefined);
+            const result = yield* bots.subscribeList().pipe(
+              Stream.map((list) =>
+                list.bots
+                  .find((bot) => bot.id === botId)
+                  ?.sessions?.find((session) => session.id === session1Id)
+                  ?.messages.at(-1),
+              ),
+              Stream.filter(
+                (message) =>
+                  message?.role === "bot" &&
+                  (message.status === "completed" || message.status === "failed"),
+              ),
+              Stream.runHead,
+            );
+            assert.strictEqual(result._tag === "Some" && result.value?.status, "completed");
+          });
+        yield* switchTo("cursor");
+        yield* sendAfterRequestCloses("start cursor");
+        yield* sendAfterRequestCloses("resume cursor");
+        yield* switchTo("codex");
+        interruptInit = true;
+        const failed = yield* send("unexpected interruption");
+        assert.include(
+          failed.bot.sessions!.find((session) => session.id === session1Id)!.messages.at(-1)!.text,
+          "模型会话初始化被意外中断",
+        );
+        interruptInit = false;
+        yield* switchTo("cursor");
+        yield* send("back to cursor");
+        yield* switchTo("codex");
+        yield* sendAfterRequestCloses("retry codex");
+        yield* sendAfterRequestCloses("resume codex");
+        const fresh = yield* bots.createSession({ botId });
+        yield* bots.sendMessage({ botId, sessionId: fresh.sessionId, text: "fresh codex" });
+        assert.deepStrictEqual(stages, [
+          "cursor:create",
+          "cursor:start",
+          "cursor:resume",
+          "cursor:start",
+          "cursor:resume",
+          "cursor:start",
+          "codex:create",
+          "codex:start",
+          "codex:resume",
+          "codex:start",
+          "codex:create",
+          "codex:start",
+        ]);
       }).pipe(Effect.provide(appLayer));
     }).pipe(Effect.provide(NodeServices.layer)),
 );

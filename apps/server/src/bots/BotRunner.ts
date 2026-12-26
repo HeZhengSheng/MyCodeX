@@ -27,6 +27,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { EMPTY_MCP_PROVIDER_SESSION_TOOLS } from "@t3tools/provider-core/server/mcpSession";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -34,7 +35,6 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -734,7 +734,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             ? yield* resolveBotMcpServers(settings, sourceProjectId, spawnerOption)
             : [];
         const sessionServers: ResolvedMcpServer[] = [];
-        const sessionScope = yield* Scope.make();
+        const sessionScope = yield* Effect.scope;
         const addRelay = Effect.fn("BotRunner.addRelay")(function* (
           options: Omit<Parameters<typeof botToolRelay.issueGrant>[0], "botId">,
         ) {
@@ -829,13 +829,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
           ...(input.modelOptions?.length ? { options: input.modelOptions } : {}),
         };
 
-        const closeSessionScope = Effect.all(
-          [
-            Scope.close(sessionScope, Exit.void).pipe(Effect.ignore),
-            mcpSessions.clear(threadId).pipe(Effect.ignore),
-          ],
-          { discard: true },
-        );
+        yield* Scope.addFinalizer(sessionScope, mcpSessions.clear(threadId).pipe(Effect.ignore));
 
         let interruptedByUser = false;
         let activeTurn: OrchestrationV2ProviderTurn | undefined;
@@ -888,93 +882,105 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
           );
 
         const controller: BotTurnRuntimeController = {
-          trySteer: Effect.fn("BotRunner.trySteer")(function* (steerInput: BotTurnSteerInput) {
-            if (
-              interruptedByUser ||
-              turnTerminalSettled ||
-              liveSession === undefined ||
-              latestProviderThread === undefined ||
-              activeTurn === undefined ||
-              isTerminalProviderTurnStatus(activeTurn.status)
-            ) {
-              return false;
-            }
-            const turnCaps = liveSession.providerSession.capabilities.turns;
-            if (!turnCaps.supportsActiveSteering) {
-              return false;
-            }
-            if (
-              (steerInput.attachments?.length ?? 0) > 0 &&
-              turnCaps.activeSteeringAcceptsAttachments === false
-            ) {
-              return false;
-            }
-            const steerPrompt = [
-              `## 用户中途补充引导（来自 ${steerInput.sender}）`,
-              steerInput.text,
-              "",
-              `（请根据以上补充引导调整当前回复方向，继续保持「${input.bot.name}」在 SOUL.md 中定义的人格与表达习惯。）`,
-            ].join("\n");
-            const steerRes = yield* liveSession
-              .steerTurn({
-                threadId,
-                runId: RunId.make(`run:${input.bot.id}:${input.replyMessageId}`),
-                providerThread: latestProviderThread,
-                providerTurnId: activeTurn.id,
-                message: {
-                  messageId: MessageId.make(`msg:${input.bot.id}:steer:${yield* random.uuidV4()}`),
-                  text: steerPrompt,
-                  attachments: steerInput.attachments ?? [],
-                  createdBy: "user",
-                  creationSource: "web",
-                },
-              })
-              .pipe(Effect.result);
-            return steerRes._tag === "Success";
-          }),
-          interrupt: Effect.fn("BotRunner.interrupt")(function* () {
-            if (interruptedByUser) return;
-            interruptedByUser = true;
-            if (turnTerminalSettled) return;
-            if (!turnStarted) {
-              yield* resolveOutcome("interrupted");
-              return;
-            }
-            if (
-              liveSession !== undefined &&
-              latestProviderThread !== undefined &&
-              activeTurn !== undefined &&
-              !isTerminalProviderTurnStatus(activeTurn.status)
-            ) {
-              const interruptRes = yield* liveSession
-                .interruptTurn({
+          trySteer: Effect.fn("BotRunner.trySteer")(
+            function* (steerInput: BotTurnSteerInput) {
+              if (
+                interruptedByUser ||
+                turnTerminalSettled ||
+                liveSession === undefined ||
+                latestProviderThread === undefined ||
+                activeTurn === undefined ||
+                isTerminalProviderTurnStatus(activeTurn.status)
+              ) {
+                return false;
+              }
+              const turnCaps = liveSession.providerSession.capabilities.turns;
+              if (!turnCaps.supportsActiveSteering) {
+                return false;
+              }
+              if (
+                (steerInput.attachments?.length ?? 0) > 0 &&
+                turnCaps.activeSteeringAcceptsAttachments === false
+              ) {
+                return false;
+              }
+              const steerPrompt = [
+                `## 用户中途补充引导（来自 ${steerInput.sender}）`,
+                steerInput.text,
+                "",
+                `（请根据以上补充引导调整当前回复方向，继续保持「${input.bot.name}」在 SOUL.md 中定义的人格与表达习惯。）`,
+              ].join("\n");
+              const steerRes = yield* liveSession
+                .steerTurn({
+                  threadId,
+                  runId: RunId.make(`run:${input.bot.id}:${input.replyMessageId}`),
                   providerThread: latestProviderThread,
                   providerTurnId: activeTurn.id,
+                  message: {
+                    messageId: MessageId.make(
+                      `msg:${input.bot.id}:steer:${yield* random.uuidV4()}`,
+                    ),
+                    text: steerPrompt,
+                    attachments: steerInput.attachments ?? [],
+                    createdBy: "user",
+                    creationSource: "web",
+                  },
                 })
                 .pipe(Effect.result);
-              if (interruptRes._tag === "Failure") {
+              return steerRes._tag === "Success";
+            },
+            Effect.provideService(Scope.Scope, sessionScope),
+          ),
+          interrupt: Effect.fn("BotRunner.interrupt")(
+            function* () {
+              if (interruptedByUser) return;
+              interruptedByUser = true;
+              if (turnTerminalSettled) return;
+              if (!turnStarted) {
                 yield* resolveOutcome("interrupted");
                 return;
               }
-            }
-            if (fallbackInterruptFiber === null) {
-              fallbackInterruptFiber = yield* Effect.sleep(
-                Duration.millis(INTERRUPT_WAIT_TIMEOUT_MS),
-              ).pipe(Effect.andThen(resolveOutcome("interrupted")), Effect.forkDetach);
-            }
-          }),
+              if (
+                liveSession !== undefined &&
+                latestProviderThread !== undefined &&
+                activeTurn !== undefined &&
+                !isTerminalProviderTurnStatus(activeTurn.status)
+              ) {
+                const interruptRes = yield* liveSession
+                  .interruptTurn({
+                    providerThread: latestProviderThread,
+                    providerTurnId: activeTurn.id,
+                  })
+                  .pipe(Effect.result);
+                if (interruptRes._tag === "Failure") {
+                  yield* resolveOutcome("interrupted");
+                  return;
+                }
+              }
+              if (fallbackInterruptFiber === null) {
+                fallbackInterruptFiber = yield* Effect.sleep(
+                  Duration.millis(INTERRUPT_WAIT_TIMEOUT_MS),
+                ).pipe(Effect.andThen(resolveOutcome("interrupted")), Effect.forkScoped);
+              }
+            },
+            Effect.provideService(Scope.Scope, sessionScope),
+          ),
         };
 
         if (input.onControllerReady) {
           yield* input.onControllerReady(controller);
         }
         if (interruptedByUser) {
-          yield* closeSessionScope;
           return {
             status: "interrupted",
             text: latestAssistantText,
           } satisfies BotTurnExecutionOutcome;
         }
+
+        const initializationFailure = (cause: Cause.Cause<string>) =>
+          !interruptedByUser && Cause.hasInterruptsOnly(cause)
+            ? Effect.fail("模型会话初始化被意外中断，请重试。")
+            : Effect.failCause(cause);
 
         const session = yield* instance.orchestrationAdapter
           .openSession({
@@ -984,13 +990,11 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             runtimePolicy,
           })
           .pipe(
-            Effect.provideService(Scope.Scope, sessionScope),
-            Effect.tapError(() => closeSessionScope),
             Effect.mapError((err) => `打开模型会话失败：${err.message}`),
+            Effect.catchCause(initializationFailure),
           );
         liveSession = session;
         if (interruptedByUser) {
-          yield* closeSessionScope;
           return {
             status: "interrupted",
             text: latestAssistantText,
@@ -1026,7 +1030,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
               modelSelection,
               runtimePolicy,
             })
-            .pipe(Effect.option);
+            .pipe(Effect.option, Effect.catchCause(initializationFailure));
           if (resumed._tag === "Some") {
             providerThread = resumed.value;
             resumedNativeThread = true;
@@ -1042,12 +1046,11 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
               runtimePolicy,
             })
             .pipe(
-              Effect.tapError(() => closeSessionScope),
               Effect.mapError((err) => `初始化会话线程失败：${err.message}`),
+              Effect.catchCause(initializationFailure),
             );
         }
         if (interruptedByUser) {
-          yield* closeSessionScope;
           return {
             status: "interrupted",
             text: latestAssistantText,
@@ -1106,9 +1109,11 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
 
         const runtimeRequests = new Set<string>();
 
-        const sub = session.subscribeEvents ? yield* session.subscribeEvents : undefined;
+        const sub = session.subscribeEvents
+          ? yield* session.subscribeEvents.pipe(Effect.catchCause(initializationFailure))
+          : undefined;
         const eventStream = sub ? sub.events : session.events;
-        const closeEventSubscription = sub ? sub.close.pipe(Effect.ignore) : Effect.void;
+        if (sub) yield* Scope.addFinalizer(sessionScope, sub.close.pipe(Effect.ignore));
 
         const eventFiber = yield* eventStream.pipe(
           Stream.runForEach((event) =>
@@ -1258,16 +1263,12 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
                 } else {
                   yield* Deferred.fail(completion, "模型未返回有效回复内容。").pipe(Effect.ignore);
                 }
-                yield* closeEventSubscription;
-                yield* closeSessionScope;
               }
             }),
           ),
           Effect.catchCause(() =>
             cancelWatchdogFiber.pipe(
               Effect.andThen(cancelFallbackInterruptFiber),
-              Effect.andThen(closeEventSubscription),
-              Effect.andThen(closeSessionScope),
               Effect.andThen(
                 interruptedByUser
                   ? resolveOutcome("interrupted")
@@ -1282,17 +1283,14 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
               ),
             ),
           ),
-          Effect.forkDetach,
+          Effect.forkScoped,
         );
 
         // Give the forked event consumer one fiber yield to subscribe before startTurn publishes events.
         yield* Effect.yieldNow;
 
         if (interruptedByUser) {
-          yield* Fiber.interrupt(eventFiber).pipe(
-            Effect.andThen(closeEventSubscription),
-            Effect.andThen(closeSessionScope),
-          );
+          yield* Fiber.interrupt(eventFiber);
           return {
             status: "interrupted",
             text: latestAssistantText,
@@ -1347,7 +1345,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
             }).pipe(Effect.ignore);
             return;
           }
-        }).pipe(Effect.forkDetach);
+        }).pipe(Effect.forkScoped);
 
         const startOrTimeout = yield* Effect.raceFirst(
           session.startTurn(turnInput).pipe(
@@ -1356,7 +1354,6 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
               cancelWatchdogFiber.pipe(
                 Effect.andThen(cancelFallbackInterruptFiber),
                 Effect.andThen(Fiber.interrupt(eventFiber)),
-                Effect.andThen(closeSessionScope),
               ),
             ),
             Effect.mapError((err) => `启动模型执行失败：${err.message}`),
@@ -1374,7 +1371,6 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
                   cancelWatchdogFiber.pipe(
                     Effect.andThen(cancelFallbackInterruptFiber),
                     Effect.andThen(Fiber.interrupt(eventFiber)),
-                    Effect.andThen(closeSessionScope),
                   ),
                 ),
               );
@@ -1382,10 +1378,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
         yield* cancelWatchdogFiber;
         yield* cancelFallbackInterruptFiber;
         if (!turnTerminalSettled) {
-          yield* Fiber.interrupt(eventFiber).pipe(
-            Effect.andThen(closeEventSubscription),
-            Effect.andThen(closeSessionScope),
-          );
+          yield* Fiber.interrupt(eventFiber);
         }
 
         const resolvedProviderThread = latestProviderThread ?? providerThread;
@@ -1410,7 +1403,7 @@ export class BotRunner extends Context.Service<BotRunner, BotRunnerShape>()("t3/
         }
 
         return outcome;
-      });
+      }, Effect.scoped);
 
       const decodeToolCall = Schema.decodeUnknownOption(
         Schema.fromJsonString(
