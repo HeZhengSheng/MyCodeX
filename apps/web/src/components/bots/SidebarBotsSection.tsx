@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import type { BotDispatchRequest, BotRecord, EnvironmentId } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import {
   ChevronDownIcon,
   FolderPlusIcon,
@@ -21,9 +21,15 @@ import { useProjects } from "../../state/entities";
 import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../../state/environments";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
 import { Button } from "../ui/button";
+import { toastManager } from "../ui/toast";
 import {
   Menu,
   MenuCheckboxItem,
@@ -50,6 +56,7 @@ import {
   botConversationList,
   botConversationSearch,
   botDirectSessions,
+  getBotConversationArchiveBlockReason,
   partitionBotSidebarConversations,
   type BotConversation,
 } from "./botConversations";
@@ -85,6 +92,125 @@ interface SidebarBotEntry {
   readonly needsConfirmation: boolean;
   readonly unreadCount: number;
   readonly unreadConversationIds: ReadonlySet<string>;
+}
+
+function SidebarBotArchiveRow({
+  environmentId,
+  bot,
+  mainEntry,
+  isCurrentRoute,
+  selectedId,
+  onFallbackToMain,
+  ...rowProps
+}: Omit<
+  Parameters<typeof BotSidebarRow>[0],
+  "canArchive" | "archiveBusy" | "onArchiveConversation" | "onBatchArchiveConversations"
+> & {
+  readonly environmentId: EnvironmentId;
+  readonly mainEntry: Extract<BotConversation, { kind: "direct" }> | undefined;
+  readonly isCurrentRoute: boolean;
+  readonly onFallbackToMain: () => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const canArchive = useAtomValue(
+    serverEnvironment.setBotConversationArchived.permissionAtom(environmentId),
+  );
+  const setConversationArchived = useAtomCommand(serverEnvironment.setBotConversationArchived);
+  const [archiveBusy, setArchiveBusy] = useState(false);
+
+  const archiveOne = (entry: BotConversation) =>
+    setConversationArchived({
+      environmentId,
+      input: {
+        botId: bot.id,
+        conversation:
+          entry.kind === "direct"
+            ? { kind: "direct", sessionId: entry.id }
+            : { kind: "collaboration", dispatchId: entry.latest.id },
+        archived: true,
+      },
+    });
+
+  const handleArchiveConversation = async (entry: BotConversation) => {
+    if (!canArchive || archiveBusy) return;
+    if (getBotConversationArchiveBlockReason(entry, mainEntry?.id) !== null) return;
+    setArchiveBusy(true);
+    const result = await archiveOne(entry);
+    setArchiveBusy(false);
+    if (result._tag === "Success") {
+      if (isCurrentRoute && selectedId === entry.id) {
+        onFallbackToMain();
+      }
+      return;
+    }
+    if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt("归档失败"),
+        description:
+          error instanceof Error
+            ? (thrownErrorMessage(error, messages) ?? error.message)
+            : gt("操作失败，请稍后重试。"),
+      });
+    }
+  };
+
+  const handleBatchArchiveConversations = async (targets: readonly BotConversation[]) => {
+    if (!canArchive || archiveBusy || targets.length === 0) return;
+    setArchiveBusy(true);
+    let archivedCount = 0;
+    let failedCount = 0;
+    let archivedSelected = false;
+    for (const entry of targets) {
+      if (getBotConversationArchiveBlockReason(entry, mainEntry?.id) !== null) continue;
+      const result = await archiveOne(entry);
+      if (result._tag === "Success") {
+        archivedCount += 1;
+        if (isCurrentRoute && selectedId === entry.id) {
+          archivedSelected = true;
+        }
+      } else if (!isAtomCommandInterrupted(result)) {
+        failedCount += 1;
+      }
+    }
+    setArchiveBusy(false);
+    if (archivedSelected) {
+      onFallbackToMain();
+    }
+    if (archivedCount > 0) {
+      toastManager.add({
+        type: failedCount > 0 ? "warning" : "success",
+        title:
+          failedCount > 0
+            ? gt("已归档 {archived} 条旧会话，{failed} 条跳过", {
+                archived: archivedCount,
+                failed: failedCount,
+              })
+            : gt("已归档 {count} 条旧会话，可在顶栏「已归档」中恢复", {
+                count: archivedCount,
+              }),
+      });
+    } else if (failedCount > 0) {
+      toastManager.add({
+        type: "error",
+        title: gt("归档旧会话失败，请稍后重试"),
+      });
+    }
+  };
+
+  return (
+    <BotSidebarRow
+      {...rowProps}
+      bot={bot}
+      selectedId={selectedId}
+      canArchive={canArchive}
+      archiveBusy={archiveBusy}
+      onArchiveConversation={(entry) => void handleArchiveConversation(entry)}
+      onBatchArchiveConversations={(entries) => void handleBatchArchiveConversations(entries)}
+    />
+  );
 }
 
 export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpanded?: () => void }) {
@@ -292,8 +418,24 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
     const { mainEntry } = partitionBotSidebarConversations(conversations, undefined, false);
 
     return (
-      <BotSidebarRow
+      <SidebarBotArchiveRow
         key={`${environmentId}:${bot.id}`}
+        environmentId={environmentId}
+        mainEntry={mainEntry}
+        isCurrentRoute={isCurrentRoute}
+        onFallbackToMain={() => {
+          if (mainEntry) {
+            setBotLastConversation(environmentId, bot.id, {
+              kind: "direct",
+              sessionId: mainEntry.id,
+            });
+          }
+          void navigate({
+            to: "/bots/$botId",
+            params: { botId: bot.id },
+            search: { environmentId, ...(mainEntry ? botConversationSearch(mainEntry) : {}) },
+          });
+        }}
         bot={bot}
         summary={summary}
         latestAt={latestAt}

@@ -133,6 +133,46 @@ export function isBotConversationRunning(entry: BotConversation): boolean {
     : entry.dispatches.some((dispatch) => dispatch.status === "running");
 }
 
+export type BotConversationArchiveBlockReason =
+  | "main"
+  | "running"
+  | "queued"
+  | "needs_confirmation"
+  | "paused"
+  | "empty";
+
+export function getBotConversationArchiveBlockReason(
+  entry: BotConversation,
+  mainSessionId: string | undefined,
+): BotConversationArchiveBlockReason | null {
+  if (entry.kind === "direct") {
+    if (entry.id === mainSessionId) return "main";
+    if (isBotConversationRunning(entry)) return "running";
+    if ((entry.session.queuedMessages?.length ?? 0) > 0) return "queued";
+    if (isBotSessionEmpty(entry.session)) return "empty";
+    return null;
+  }
+  if (entry.dispatches.some((dispatch) => dispatch.status === "running")) return "running";
+  if (entry.dispatches.some((dispatch) => dispatch.status === "needs_confirmation")) {
+    return "needs_confirmation";
+  }
+  if (entry.dispatches.some((dispatch) => dispatch.status === "queued")) return "queued";
+  if (entry.dispatches.some((dispatch) => dispatch.status === "paused")) return "paused";
+  return null;
+}
+
+export function selectBotBatchArchivableConversations(
+  conversations: readonly BotConversation[],
+  mainSessionId: string | undefined,
+  unreadIds?: ReadonlySet<string>,
+): BotConversation[] {
+  return conversations.filter((entry) => {
+    if (botConversationArchived(entry)) return false;
+    if (unreadIds?.has(entry.id)) return false;
+    return getBotConversationArchiveBlockReason(entry, mainSessionId) === null;
+  });
+}
+
 export function partitionBotSidebarConversations(
   conversations: readonly BotConversation[],
   selectedId: string | undefined,

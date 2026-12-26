@@ -15,6 +15,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
+import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
@@ -592,4 +593,134 @@ it("keeps the opened result in place until leaving it and hides a cancelled bran
   await expect.element(row).toHaveAttribute("aria-current", "page");
   await screen.rerender(view(false, false, main.id));
   expect(row.elements()).toHaveLength(0);
+});
+
+it("supports hover and context-menu archiving on sub-rows, blocks busy rows, hides in read-only mode, and exposes batch archive only when eligible items exist", async () => {
+  const ts = IsoDateTime.make("2026-12-25T10:00:00.000Z");
+  const userMsg = { id: "m_u", role: "user" as const, sender: "Owner", text: "hi", createdAt: ts };
+  const main: BotSession = { ...makeSession("main", "主对话", 0), messages: [userMsg] };
+  const idleSide: BotSession = { ...makeSession("idle_side", "已读支线", 2), messages: [userMsg] };
+  const unreadSide: BotSession = {
+    ...makeSession("unread_side", "未读支线", 3),
+    messages: [userMsg],
+  };
+  const runningSide: BotSession = {
+    ...makeSession("running_side", "运行中支线", 4),
+    messages: [
+      userMsg,
+      { id: "m_r", role: "bot", sender: "Alam", text: "", status: "running", createdAt: ts },
+    ],
+  };
+  const emptySide = makeSession("empty_side", "空白支线", 1);
+  const doneCollab: BotDispatchRequest = {
+    id: "disp_done",
+    source: {
+      kind: "project",
+      projectId: ProjectId.make("proj_1"),
+      threadId: ThreadId.make("thread_done"),
+      messageId: "msg_done" as never,
+    },
+    botId: BOT_ID,
+    botName: "Alam",
+    mode: "ask",
+    sourceTitle: "已完协作",
+    summary: "done",
+    status: "completed",
+    depth: 1,
+    callChain: [BOT_ID],
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  const confirmCollab: BotDispatchRequest = {
+    ...doneCollab,
+    id: "disp_confirm",
+    source: {
+      kind: "project",
+      projectId: ProjectId.make("proj_1"),
+      threadId: ThreadId.make("thread_confirm"),
+      messageId: "msg_confirm" as never,
+    },
+    sourceTitle: "待确认协作",
+    status: "needs_confirmation",
+  };
+  const bot = makeBot([main, idleSide, unreadSide, runningSide, emptySide]);
+  const conversations = botConversationList(bot.sessions!, [doneCollab, confirmCollab]);
+  const onArchive = vi.fn();
+  const onBatchArchive = vi.fn();
+
+  const renderRow = (canArchive: boolean, list = conversations) => (
+    <ul>
+      <BotSidebarRow
+        bot={bot}
+        summary="Test"
+        latestAt={ts}
+        dispatches={[doneCollab, confirmCollab]}
+        conversations={list}
+        directory={[bot]}
+        projects={new Map()}
+        selectedId={undefined}
+        unreadConversationIds={new Set([unreadSide.id])}
+        onOpenConversation={vi.fn()}
+        active={false}
+        onOpen={vi.fn()}
+        canArchive={canArchive}
+        onArchiveConversation={onArchive}
+        onBatchArchiveConversations={onBatchArchive}
+      />
+    </ul>
+  );
+
+  // Read-only mode exposes no archive buttons or batch archive actions.
+  await using screen = await render(renderRow(false));
+  await userEvent.hover(screen.container.querySelector("li > div > button")!);
+  await userEvent.click(screen.getByRole("button", { name: "对话列表 · Alam" }));
+  expect(screen.container.querySelector('button[aria-label^="归档 "]')).toBeNull();
+  expect(screen.container.textContent).not.toContain("归档旧会话");
+
+  // Writable mode: hover reveals single-row archive button for idle direct & collab rows only.
+  await screen.rerender(renderRow(true));
+  const idleBtn = screen.getByRole("button", { name: /^已读支线/ });
+  await userEvent.hover(idleBtn);
+  const idleArchiveBtn = screen.getByRole("button", { name: "归档 已读支线" });
+  await expect.element(idleArchiveBtn).toBeVisible();
+  await userEvent.click(idleArchiveBtn);
+  expect(onArchive).toHaveBeenCalledTimes(1);
+  expect(onArchive.mock.calls[0]?.[0]?.id).toBe("idle_side");
+
+  // Busy & empty rows hide hover archive buttons.
+  expect(screen.container.querySelector('button[aria-label="归档 运行中支线"]')).toBeNull();
+  expect(screen.container.querySelector('button[aria-label="归档 待确认协作"]')).toBeNull();
+  expect(screen.container.querySelector('button[aria-label="归档 空白支线"]')).toBeNull();
+
+  // Right-click menu: archivable collab offers enabled 归档; busy collab shows disabled reason.
+  const collabBtn = screen.getByRole("button", { name: /^已完协作/ });
+  await userEvent.click(collabBtn, { button: "right" });
+  const archiveMenuItem = page.getByRole("menuitem", { name: "归档" });
+  await expect.element(archiveMenuItem).toBeVisible();
+  await userEvent.click(archiveMenuItem);
+  expect(onArchive).toHaveBeenCalledTimes(2);
+  expect(onArchive.mock.calls[1]?.[0]?.kind).toBe("collaboration");
+
+  const confirmBtn = screen.getByRole("button", { name: /^待确认协作/ });
+  await userEvent.click(confirmBtn, { button: "right" });
+  const blockedItem = page.getByRole("menuitem", { name: "待确认，暂不可归档" });
+  await expect.element(blockedItem).toBeVisible();
+  await expect.element(blockedItem).toHaveAttribute("aria-disabled", "true");
+  await userEvent.keyboard("{Escape}");
+
+  // Batch archive footer button passes only idle seen non-empty non-busy entries (idle_side + doneCollab).
+  const batchBtn = screen.getByRole("button", { name: "归档旧会话 (2)" });
+  await expect.element(batchBtn).toBeVisible();
+  await userEvent.click(batchBtn);
+  expect(onBatchArchive).toHaveBeenCalledTimes(1);
+  expect(onBatchArchive.mock.calls[0]?.[0]?.map((e: { id: string }) => e.id)).toEqual([
+    JSON.stringify(["project", "proj_1", "thread_done"]),
+    "idle_side",
+  ]);
+
+  // Zero eligible entries hides batch archive button completely.
+  await screen.rerender(
+    renderRow(true, botConversationList([main, runningSide, emptySide], [confirmCollab])),
+  );
+  expect(screen.container.textContent).not.toContain("归档旧会话");
 });

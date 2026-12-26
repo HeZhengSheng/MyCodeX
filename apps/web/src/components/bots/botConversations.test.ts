@@ -15,10 +15,12 @@ import {
   botConversationList,
   deriveBotCollaborationMinimapItems,
   deriveBotDirectMinimapItems,
+  getBotConversationArchiveBlockReason,
   isBotConversationRunning,
   isBotSessionEmpty,
   matchesBotConversationQuery,
   partitionBotSidebarConversations,
+  selectBotBatchArchivableConversations,
   selectBotTopSideSessions,
   sliceBotTimelineWindow,
   syncBotHistoryWindowState,
@@ -351,4 +353,83 @@ it("auto-shows every active or unread branch, excluding held work and the main c
   expect(
     partitionBotSidebarConversations(entries, undefined, false, 0, new Set(), true).visibleEntries,
   ).toEqual([entries[2]]);
+});
+
+describe("bot archive helpers", () => {
+  it("blocks main, running, queued, needs_confirmation, paused, and empty direct conversations", () => {
+    const ts = IsoDateTime.make("2026-12-24T10:00:00.000Z");
+    const msg = { id: "m1", role: "user" as const, sender: "Owner", text: "Hi", createdAt: ts };
+    const main: BotSession = { ...makeSession("main", "主对话", 0, 0), messages: [msg] };
+    const empty = makeSession("empty", "空白", 1, 1);
+    const idle: BotSession = { ...makeSession("idle", "闲置", 2, 2), messages: [msg] };
+    const runningDirect: BotSession = {
+      ...makeSession("run_direct", "运行中", 3, 3),
+      messages: [
+        { id: "mr", role: "bot", sender: "Ethan", text: "", status: "running", createdAt: ts },
+      ],
+    };
+    const queuedDirect: BotSession = {
+      ...makeSession("q_direct", "排队中", 4, 4),
+      messages: [msg],
+      queuedMessages: [{ id: "q1", text: "next", sender: "Owner", createdAt: ts }],
+    };
+    const heldDirect: BotSession = {
+      ...makeSession("h_direct", "暂停排队", 5, 5),
+      messages: [msg],
+      queuedMessages: [{ id: "q2", text: "held", sender: "Owner", createdAt: ts, held: true }],
+    };
+    const entries = botConversationList(
+      [main, empty, idle, runningDirect, queuedDirect, heldDirect],
+      [
+        makeDispatch("c_run", 6, { status: "running" }),
+        makeDispatch("c_confirm", 7, { status: "needs_confirmation" }),
+        makeDispatch("c_queue", 8, { status: "queued" }),
+        makeDispatch("c_paused", 9, { status: "paused" }),
+        makeDispatch("c_done", 10, { status: "completed" }),
+        makeDispatch("c_failed", 11, { status: "failed" }),
+      ],
+    );
+    const byId = new Map(entries.map((entry) => [entry.id, entry]));
+    const collabId = (id: string) => JSON.stringify(["project", "proj_1", `thread_${id}`]);
+
+    expect(getBotConversationArchiveBlockReason(byId.get("main")!, "main")).toBe("main");
+    expect(getBotConversationArchiveBlockReason(byId.get("empty")!, "main")).toBe("empty");
+    expect(getBotConversationArchiveBlockReason(byId.get("idle")!, "main")).toBeNull();
+    expect(getBotConversationArchiveBlockReason(byId.get("run_direct")!, "main")).toBe("running");
+    expect(getBotConversationArchiveBlockReason(byId.get("q_direct")!, "main")).toBe("queued");
+    expect(getBotConversationArchiveBlockReason(byId.get("h_direct")!, "main")).toBe("queued");
+    expect(getBotConversationArchiveBlockReason(byId.get(collabId("c_run"))!, "main")).toBe(
+      "running",
+    );
+    expect(getBotConversationArchiveBlockReason(byId.get(collabId("c_confirm"))!, "main")).toBe(
+      "needs_confirmation",
+    );
+    expect(getBotConversationArchiveBlockReason(byId.get(collabId("c_queue"))!, "main")).toBe(
+      "queued",
+    );
+    expect(getBotConversationArchiveBlockReason(byId.get(collabId("c_paused"))!, "main")).toBe(
+      "paused",
+    );
+    expect(getBotConversationArchiveBlockReason(byId.get(collabId("c_done"))!, "main")).toBeNull();
+    expect(
+      getBotConversationArchiveBlockReason(byId.get(collabId("c_failed"))!, "main"),
+    ).toBeNull();
+
+    // Batch archive excludes main, archived, unread/unread-error, busy, and empty entries.
+    const unread = new Set([collabId("c_failed")]);
+    const archivedDirect: BotSession = {
+      ...makeSession("arch", "已归档", 12, 12),
+      messages: [msg],
+      archivedAt: ts,
+    };
+    const batchTargets = selectBotBatchArchivableConversations(
+      [
+        ...entries,
+        { kind: "direct", session: archivedDirect, id: archivedDirect.id, updatedAt: ts },
+      ],
+      "main",
+      unread,
+    );
+    expect(batchTargets.map((entry) => entry.id)).toEqual([collabId("c_done"), "idle"]);
+  });
 });

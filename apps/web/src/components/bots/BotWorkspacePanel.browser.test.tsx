@@ -2134,3 +2134,144 @@ it("shows an empty branch queue behind another session and clears it on cancella
   await screen.rerender(view(false, [{ ...running, status: "completed" }]));
   expect(strip()).toBeNull();
 });
+
+it("adds archive action for idle collaboration records in the header dropdown, hides it for busy or read-only records, and supports restore", async () => {
+  const ts = IsoDateTime.make("2026-12-25T10:00:00.000Z");
+  const main = makeTestSession("sess_main", "主对话", 0, makeTurnMessages(1, "主对话"));
+  const idleCollab: BotDispatchRequest = {
+    id: "disp_idle",
+    source: {
+      kind: "project",
+      projectId: ProjectId.make("proj_1"),
+      threadId: ThreadId.make("thread_idle"),
+      messageId: "msg_idle" as never,
+    },
+    botId: BOT_ID,
+    botName: "Ethan",
+    mode: "ask",
+    sourceTitle: "已完协作项",
+    summary: "done",
+    status: "completed",
+    depth: 1,
+    callChain: [BOT_ID],
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  const runningCollab: BotDispatchRequest = {
+    ...idleCollab,
+    id: "disp_run",
+    source: {
+      kind: "project",
+      projectId: ProjectId.make("proj_1"),
+      threadId: ThreadId.make("thread_run"),
+      messageId: "msg_run" as never,
+    },
+    sourceTitle: "忙碌协作项",
+    status: "running",
+  };
+  const archivedCollab: BotDispatchRequest = {
+    ...idleCollab,
+    id: "disp_arch",
+    source: {
+      kind: "project",
+      projectId: ProjectId.make("proj_1"),
+      threadId: ThreadId.make("thread_arch"),
+      messageId: "msg_arch" as never,
+    },
+    sourceTitle: "已归档协作项",
+    archivedAt: ts,
+  };
+  const idleCollabId = JSON.stringify(["project", "proj_1", "thread_idle"]);
+
+  mockDirectory.mockReturnValue({
+    bots: [{ ...makeBot(main.messages), sessions: [main] }],
+    dispatches: [idleCollab, runningCollab, archivedCollab],
+  });
+
+  using _scope = createProfileScope({ canArchive: true });
+  await page.viewport(1280, 720);
+
+  await using screen = await render(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} collaborationId={idleCollabId} />
+    </SidebarProvider>,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "全部对话、协作与归档" }));
+  const menuPopup = document.querySelector('[data-slot="menu-popup"]');
+  expect(menuPopup?.querySelector('button[aria-label="归档 忙碌协作项"]')).toBeNull();
+  const archiveBtn = menuPopup?.querySelector(
+    'button[aria-label="归档 已完协作项"]',
+  ) as HTMLButtonElement | null;
+  expect(archiveBtn).not.toBeNull();
+  await userEvent.click(archiveBtn!);
+
+  expect(mockSetConversationArchived).toHaveBeenCalledWith({
+    environmentId: ENV_ID,
+    input: {
+      botId: BOT_ID,
+      conversation: { kind: "collaboration", dispatchId: "disp_idle" },
+      archived: true,
+    },
+  });
+  // Archiving the active collaboration smoothly falls back to the main chat.
+  expect(mockNavigate).toHaveBeenCalledWith({
+    to: "/bots/$botId",
+    params: { botId: BOT_ID },
+    search: { environmentId: ENV_ID, sessionId: main.id },
+  });
+
+  // Restore archived collaboration from 已归档（1）.
+  mockSetConversationArchived.mockClear();
+  await userEvent.click(page.getByRole("button", { name: "已归档（1）" }));
+  await userEvent.click(page.getByRole("button", { name: "恢复归档" }));
+  expect(mockSetConversationArchived).toHaveBeenCalledWith({
+    environmentId: ENV_ID,
+    input: {
+      botId: BOT_ID,
+      conversation: { kind: "collaboration", dispatchId: "disp_arch" },
+      archived: false,
+    },
+  });
+});
+
+it("hides collaboration archive action in the header dropdown when archive permission is disabled", async () => {
+  const ts = IsoDateTime.make("2026-12-25T10:00:00.000Z");
+  const main = makeTestSession("sess_main", "主对话", 0, makeTurnMessages(1, "主对话"));
+  const idleCollab: BotDispatchRequest = {
+    id: "disp_ro",
+    source: {
+      kind: "project",
+      projectId: ProjectId.make("proj_1"),
+      threadId: ThreadId.make("thread_ro"),
+      messageId: "msg_ro" as never,
+    },
+    botId: BOT_ID,
+    botName: "Ethan",
+    mode: "ask",
+    sourceTitle: "只读协作项",
+    summary: "done",
+    status: "completed",
+    depth: 1,
+    callChain: [BOT_ID],
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  mockDirectory.mockReturnValue({
+    bots: [{ ...makeBot(main.messages), sessions: [main] }],
+    dispatches: [idleCollab],
+  });
+
+  using _scope = createProfileScope({ canArchive: false });
+  await page.viewport(1280, 720);
+
+  await using screen = await render(
+    <SidebarProvider>
+      <BotWorkspacePanel botId={BOT_ID} environmentId={ENV_ID} sessionId={main.id} />
+    </SidebarProvider>,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "全部对话、协作与归档" }));
+  const menuPopup = document.querySelector('[data-slot="menu-popup"]');
+  expect(menuPopup?.querySelector('button[aria-label="归档 只读协作项"]')).toBeNull();
+});

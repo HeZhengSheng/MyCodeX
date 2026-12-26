@@ -38,11 +38,30 @@ const mockDirectories = vi.fn<
 >(() => []);
 
 const mockPresentations = vi.fn<() => SidebarProviderQuotaPresentations>(() => new Map());
+let mockCanArchive = true;
+const mockSetConversationArchived = vi.fn(async () => ({ _tag: "Success" as const, value: {} }));
 
 vi.mock("@effect/atom-react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@effect/atom-react")>()),
-  useAtomValue: () => mockPresentations(),
+  useAtomValue: (atom: unknown) =>
+    atom && typeof atom === "object" && "__mockPermission" in atom
+      ? (atom as { __mockPermission: boolean }).__mockPermission
+      : mockPresentations(),
 }));
+
+vi.mock("../../state/server", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../state/server")>();
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      setBotConversationArchived: {
+        ...actual.serverEnvironment.setBotConversationArchived,
+        permissionAtom: () => ({ __mockPermission: mockCanArchive }),
+      },
+    },
+  };
+});
 
 vi.mock("../../state/presentation", () => ({
   environmentPresentations: { presentationsWithProvidersAtom: {} },
@@ -86,8 +105,17 @@ vi.mock("../../state/entities", async (importOriginal) => {
   };
 });
 
+vi.mock("@t3tools/client-runtime/state/runtime", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@t3tools/client-runtime/state/runtime")>()),
+  isAtomCommandInterrupted: () => false,
+  squashAtomCommandFailure: (res: unknown) => res,
+}));
+
 vi.mock("../../state/use-atom-command", () => ({
-  useAtomCommand: () => vi.fn(async () => ({ _tag: "Success" as const, value: {} })),
+  useAtomCommand: (cmd: { label?: string }) =>
+    cmd?.label === "environment-data:server:bot:set-conversation-archived"
+      ? mockSetConversationArchived
+      : vi.fn(async () => ({ _tag: "Success" as const, value: {} })),
 }));
 
 function makeSession(
@@ -372,4 +400,66 @@ it("updates the main card provider badge immediately when primaryModel changes",
       .querySelector('[data-bot-provider-badge="provider"]')
       ?.getAttribute("data-bot-provider-label"),
   ).toBe("A3");
+});
+
+it("archives active sub-conversations with fallback to main and batch-archives only idle seen conversations", async () => {
+  globalThis.localStorage.clear();
+  mockNavigate.mockClear();
+  mockSetConversationArchived.mockClear();
+  mockCanArchive = true;
+  setBotSidebarFilterMode("all");
+
+  const ts = IsoDateTime.make("2026-12-25T09:50:00.000Z");
+  const userMsg = { id: "u1", role: "user" as const, sender: "Owner", text: "Hi", createdAt: ts };
+  const main = makeSession("sess_main", "主对话", 0, { messages: [userMsg] });
+  const selectedIdle = makeSession("sess_idle_1", "当前旧支线", 5, { messages: [userMsg] });
+  const anotherIdle = makeSession("sess_idle_2", "另一旧支线", 4, { messages: [userMsg] });
+  const running = makeSession("sess_run", "执行中支线", 6, {
+    messages: [
+      userMsg,
+      { id: "r1", role: "bot", sender: "Ethan", text: "", status: "running", createdAt: ts },
+    ],
+  });
+  const bot = makeBot("bot_arch", "Ethan", false, [main, selectedIdle, anotherIdle, running]);
+  mockLocation.mockReturnValue({
+    pathname: "/bots/bot_arch",
+    search: { environmentId: ENV_ID, sessionId: selectedIdle.id },
+  });
+  mockDirectories.mockReturnValue([{ environmentId: ENV_ID, bots: [bot], dispatches: [] }]);
+
+  await using screen = await render(<TestSidebarBots />);
+
+  // Archiving the currently open sub-conversation falls back smoothly to main.
+  const openBtn = screen.getByRole("button", { name: /^当前旧支线/ });
+  await userEvent.hover(openBtn);
+  await userEvent.click(screen.getByRole("button", { name: "归档 当前旧支线" }));
+  expect(mockSetConversationArchived).toHaveBeenCalledWith({
+    environmentId: ENV_ID,
+    input: {
+      botId: bot.id,
+      conversation: { kind: "direct", sessionId: selectedIdle.id },
+      archived: true,
+    },
+  });
+  expect(mockNavigate).toHaveBeenCalledWith({
+    to: "/bots/$botId",
+    params: { botId: bot.id },
+    search: { environmentId: ENV_ID, sessionId: main.id },
+  });
+
+  // Batch archive from the bot card menu archives both eligible idle sessions and skips the running one.
+  mockSetConversationArchived.mockClear();
+  await userEvent.hover(screen.getByRole("button", { name: /^Ethan / }));
+  await userEvent.click(screen.getByRole("button", { name: "更多操作 · Ethan" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "归档全部已看完的旧会话 (2)" }));
+  await vi.waitFor(() => {
+    expect(mockSetConversationArchived).toHaveBeenCalledTimes(2);
+  });
+  expect(
+    mockSetConversationArchived.mock.calls.map(
+      (call) =>
+        (call as unknown as [{ input: { conversation: { sessionId: string } } }])[0].input
+          .conversation.sessionId,
+    ),
+  ).toEqual([selectedIdle.id, anotherIdle.id]);
 });

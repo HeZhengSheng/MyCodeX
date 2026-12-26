@@ -810,6 +810,14 @@ it.effect(
         });
         const sideQueuedSession = sideQueuedRes.bot.sessions?.find((s) => s.id === sideSessionId);
         assert.strictEqual(sideQueuedSession?.queuedMessages?.length, 1);
+        const queuedArchiveBlocked = yield* Effect.result(
+          service.setConversationArchived({
+            botId: created.bot.id,
+            conversation: { kind: "direct", sessionId: sideSessionId },
+            archived: true,
+          }),
+        );
+        assert.strictEqual(queuedArchiveBlocked._tag, "Failure");
         const listed = (yield* service.list).bots.find((b) => b.id === created.bot.id);
         assert.strictEqual(
           listed?.sessions?.find((s) => s.id === sideSessionId)?.queuedMessages?.[0]

@@ -2,6 +2,7 @@ import type { BotDispatchRequest, BotRecord, ProjectId } from "@t3tools/contract
 import { deriveBotSidebarStatus } from "@t3tools/shared/botWorkStatus";
 import { useGT, useMessages } from "gt-react";
 import {
+  ArchiveIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -40,9 +41,12 @@ import {
 } from "./botSidebarProviderBadge";
 import {
   botCollaborationLabels,
+  getBotConversationArchiveBlockReason,
   isBotConversationRunning,
   partitionBotSidebarConversations,
+  selectBotBatchArchivableConversations,
   type BotConversation,
+  type BotConversationArchiveBlockReason,
 } from "./botConversations";
 import type { BotSidebarGroup } from "./botSidebarPrefs";
 
@@ -79,6 +83,26 @@ function QueuedIndicator({
 
 interface VirtualPointAnchor {
   getBoundingClientRect: () => DOMRect;
+}
+
+function getArchiveBlockLabel(
+  reason: BotConversationArchiveBlockReason,
+  gt: ReturnType<typeof useGT>,
+): string {
+  switch (reason) {
+    case "main":
+      return gt("主对话不可归档");
+    case "running":
+      return gt("正在执行中，暂不可归档");
+    case "queued":
+      return gt("排队中，暂不可归档");
+    case "needs_confirmation":
+      return gt("待确认，暂不可归档");
+    case "paused":
+      return gt("任务未结束，暂不可归档");
+    case "empty":
+      return gt("空白对话无需归档");
+  }
 }
 
 function BotProviderBadgeChip({
@@ -170,6 +194,10 @@ export function BotSidebarRow({
   onOpenInspector,
   onTogglePaused,
   onDelete,
+  canArchive = false,
+  archiveBusy = false,
+  onArchiveConversation,
+  onBatchArchiveConversations,
 }: {
   bot: BotRecord;
   summary: string;
@@ -197,6 +225,10 @@ export function BotSidebarRow({
   onOpenInspector?: () => void;
   onTogglePaused?: () => void;
   onDelete?: () => void;
+  canArchive?: boolean;
+  archiveBusy?: boolean;
+  onArchiveConversation?: (entry: BotConversation) => void;
+  onBatchArchiveConversations?: (entries: readonly BotConversation[]) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -204,6 +236,10 @@ export function BotSidebarRow({
   const [showAllConversations, setShowAllConversations] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [contextAnchor, setContextAnchor] = useState<VirtualPointAnchor | null>(null);
+  const [subMenuState, setSubMenuState] = useState<{
+    readonly entry: BotConversation;
+    readonly anchor: VirtualPointAnchor;
+  } | null>(null);
 
   const sidebarStatus = deriveBotSidebarStatus({
     bot,
@@ -233,17 +269,35 @@ export function BotSidebarRow({
     bot.paused,
   );
   const hasSubConversations = visibleEntries.length > 0 || hiddenCount > 0 || canCollapse;
+  const batchArchivable =
+    canArchive && onBatchArchiveConversations
+      ? selectBotBatchArchivableConversations(conversations, mainEntry?.id, unreadConversationIds)
+      : [];
+  const showBatchArchive = batchArchivable.length > 0;
   const isMainSelected = active && (!selectedId || selectedId === mainEntry?.id);
   const isSubSelected = active && !isMainSelected;
   const showActionsAlways = expanded || menuOpen;
   const actionSpacerClass = hasSubConversations ? "min-w-12" : "min-w-6";
 
   const openContextMenu = (clientX: number, clientY: number) => {
+    setSubMenuState(null);
     setContextAnchor({
       getBoundingClientRect: () =>
         DOMRect.fromRect({ x: clientX, y: clientY, width: 0, height: 0 }),
     });
     setMenuOpen(true);
+  };
+
+  const openSubContextMenu = (entry: BotConversation, clientX: number, clientY: number) => {
+    if (!canArchive || !onArchiveConversation) return;
+    setMenuOpen(false);
+    setSubMenuState({
+      entry,
+      anchor: {
+        getBoundingClientRect: () =>
+          DOMRect.fromRect({ x: clientX, y: clientY, width: 0, height: 0 }),
+      },
+    });
   };
 
   return (
@@ -455,6 +509,16 @@ export function BotSidebarRow({
                 </MenuSub>
               ) : null}
 
+              {showBatchArchive ? (
+                <MenuItem
+                  disabled={archiveBusy}
+                  onClick={() => onBatchArchiveConversations?.(batchArchivable)}
+                >
+                  <ArchiveIcon />
+                  {gt("归档全部已看完的旧会话 ({count})", { count: batchArchivable.length })}
+                </MenuItem>
+              ) : null}
+
               {onTogglePaused ? (
                 <>
                   <MenuSeparator />
@@ -494,74 +558,169 @@ export function BotSidebarRow({
                 ? entry.queuedDispatches
                 : entry.session.queuedMessages?.filter((item) => !item.held);
             const entryUnread = unreadConversationIds?.has(entry.id) ?? false;
+            const archiveBlockReason = getBotConversationArchiveBlockReason(entry, mainEntry?.id);
+            const showHoverArchive =
+              canArchive && Boolean(onArchiveConversation) && archiveBlockReason === null;
+            const isSubMenuTarget = subMenuState?.entry.id === entry.id;
             return (
               <li key={entry.id}>
-                <button
-                  type="button"
-                  aria-current={selected ? "page" : undefined}
-                  className={cn(
-                    "flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-xs hover:bg-sidebar-row-hover focus-visible:outline-ring",
-                    selected
-                      ? "bg-sidebar-row-active font-medium text-sidebar-foreground"
-                      : "text-sidebar-muted-foreground",
-                  )}
-                  onClick={() => onOpenConversation(entry)}
+                <div
+                  className="group/sub-row relative flex min-w-0 items-center"
+                  onContextMenu={(event) => {
+                    if (!canArchive || !onArchiveConversation) return;
+                    event.preventDefault();
+                    openSubContextMenu(entry, event.clientX, event.clientY);
+                  }}
                 >
-                  <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                    {entryRunning ? (
-                      <span
-                        role="img"
-                        aria-label={gt("正在执行")}
-                        data-conversation-status="running"
-                        className="size-2.5 shrink-0 rounded-full border-2 border-success"
-                      />
-                    ) : null}
-                    {!bot.paused && queued && queued.length > 0 ? (
-                      <QueuedIndicator tasks={queued} />
-                    ) : null}
-                    {entryUnread ? (
-                      <span
-                        role="img"
-                        aria-label={gt("未读")}
-                        data-conversation-status="unread"
-                        className="size-1.75 shrink-0 rounded-full bg-info"
-                      />
-                    ) : null}
-                    <span className="min-w-0 truncate">{title}</span>
-                    {entry.kind === "collaboration" ? (
-                      <span className="shrink-0 rounded-sm bg-card px-1.5 py-0.5 text-3xs leading-none text-muted-foreground">
-                        {gt("协作")}
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className="shrink-0 text-3xs text-sidebar-muted-foreground/75 tabular-nums">
-                    {relativeTime(entry.updatedAt)}
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    aria-current={selected ? "page" : undefined}
+                    className={cn(
+                      "flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-xs hover:bg-sidebar-row-hover focus-visible:outline-ring",
+                      selected
+                        ? "bg-sidebar-row-active font-medium text-sidebar-foreground"
+                        : "text-sidebar-muted-foreground",
+                      isSubMenuTarget && "bg-sidebar-row-hover",
+                    )}
+                    onClick={() => onOpenConversation(entry)}
+                  >
+                    <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                      {entryRunning ? (
+                        <span
+                          role="img"
+                          aria-label={gt("正在执行")}
+                          data-conversation-status="running"
+                          className="size-2.5 shrink-0 rounded-full border-2 border-success"
+                        />
+                      ) : null}
+                      {!bot.paused && queued && queued.length > 0 ? (
+                        <QueuedIndicator tasks={queued} />
+                      ) : null}
+                      {entryUnread ? (
+                        <span
+                          role="img"
+                          aria-label={gt("未读")}
+                          data-conversation-status="unread"
+                          className="size-1.75 shrink-0 rounded-full bg-info"
+                        />
+                      ) : null}
+                      <span className="min-w-0 truncate">{title}</span>
+                      {entry.kind === "collaboration" ? (
+                        <span className="shrink-0 rounded-sm bg-card px-1.5 py-0.5 text-3xs leading-none text-muted-foreground">
+                          {gt("协作")}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span
+                      className={cn(
+                        "shrink-0 text-3xs text-sidebar-muted-foreground/75 tabular-nums",
+                        showHoverArchive &&
+                          "pointer-coarse:invisible pointer-fine:group-hover/sub-row:invisible pointer-fine:group-focus-within/sub-row:invisible",
+                        showHoverArchive && isSubMenuTarget && "invisible",
+                      )}
+                    >
+                      {relativeTime(entry.updatedAt)}
+                    </span>
+                  </button>
+                  {showHoverArchive ? (
+                    <button
+                      type="button"
+                      disabled={archiveBusy}
+                      aria-label={gt("归档 {title}", { title })}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onArchiveConversation?.(entry);
+                      }}
+                      className={cn(
+                        "absolute top-1/2 right-1.5 z-10 grid size-5 -translate-y-1/2 cursor-pointer place-items-center rounded-sm text-sidebar-muted-foreground transition-opacity hover:bg-card hover:text-sidebar-foreground focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-45",
+                        !isSubMenuTarget &&
+                          "pointer-events-none opacity-0 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 pointer-fine:group-hover/sub-row:pointer-events-auto pointer-fine:group-hover/sub-row:opacity-100 pointer-fine:group-focus-within/sub-row:pointer-events-auto pointer-fine:group-focus-within/sub-row:opacity-100",
+                      )}
+                    >
+                      <ArchiveIcon aria-hidden className="size-3" />
+                    </button>
+                  ) : null}
+                </div>
               </li>
             );
           })}
-          {expanded && (hiddenCount > 0 || canCollapse) ? (
-            <li>
-              <button
-                type="button"
-                onClick={() => setShowAllConversations((prev) => !prev)}
-                className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-left text-2xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-ring"
-              >
-                {showAllConversations && canCollapse ? (
-                  <ChevronDownIcon aria-hidden className="size-3 shrink-0" />
-                ) : (
-                  <ChevronRightIcon aria-hidden className="size-3 shrink-0" />
-                )}
-                <span>
-                  {showAllConversations && canCollapse
-                    ? gt("收起")
-                    : gt("展开其余 {count} 条", { count: hiddenCount })}
-                </span>
-              </button>
+          {expanded && (hiddenCount > 0 || canCollapse || showBatchArchive) ? (
+            <li className="flex items-center justify-between gap-1">
+              {hiddenCount > 0 || canCollapse ? (
+                <button
+                  type="button"
+                  onClick={() => setShowAllConversations((prev) => !prev)}
+                  className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-left text-2xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-ring"
+                >
+                  {showAllConversations && canCollapse ? (
+                    <ChevronDownIcon aria-hidden className="size-3 shrink-0" />
+                  ) : (
+                    <ChevronRightIcon aria-hidden className="size-3 shrink-0" />
+                  )}
+                  <span className="truncate">
+                    {showAllConversations && canCollapse
+                      ? gt("收起")
+                      : gt("展开其余 {count} 条", { count: hiddenCount })}
+                  </span>
+                </button>
+              ) : (
+                <span />
+              )}
+              {showBatchArchive ? (
+                <button
+                  type="button"
+                  disabled={archiveBusy}
+                  onClick={() => onBatchArchiveConversations?.(batchArchivable)}
+                  className="flex shrink-0 cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-2xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-45"
+                >
+                  <ArchiveIcon aria-hidden className="size-3 shrink-0" />
+                  <span>{gt("归档旧会话 ({count})", { count: batchArchivable.length })}</span>
+                </button>
+              ) : null}
             </li>
           ) : null}
         </ul>
+      ) : null}
+
+      {canArchive && onArchiveConversation ? (
+        <Menu
+          open={subMenuState !== null}
+          onOpenChange={(open) => {
+            if (!open) setSubMenuState(null);
+          }}
+        >
+          <MenuPopup align="start" anchor={subMenuState?.anchor ?? undefined}>
+            {subMenuState
+              ? (() => {
+                  const reason = getBotConversationArchiveBlockReason(
+                    subMenuState.entry,
+                    mainEntry?.id,
+                  );
+                  if (reason !== null) {
+                    return (
+                      <MenuItem disabled>
+                        <ArchiveIcon />
+                        {getArchiveBlockLabel(reason, gt)}
+                      </MenuItem>
+                    );
+                  }
+                  return (
+                    <MenuItem
+                      disabled={archiveBusy}
+                      onClick={() => {
+                        const target = subMenuState.entry;
+                        setSubMenuState(null);
+                        onArchiveConversation(target);
+                      }}
+                    >
+                      <ArchiveIcon />
+                      {gt("归档")}
+                    </MenuItem>
+                  );
+                })()
+              : null}
+          </MenuPopup>
+        </Menu>
       ) : null}
     </li>
   );

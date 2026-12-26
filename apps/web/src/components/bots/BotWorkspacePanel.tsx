@@ -180,6 +180,7 @@ import {
   botDirectSessions,
   deriveBotCollaborationMinimapItems,
   deriveBotDirectMinimapItems,
+  getBotConversationArchiveBlockReason,
   isBotSessionEmpty,
   matchesBotConversationQuery,
   selectBotTopSideSessions,
@@ -1675,9 +1676,23 @@ export function BotWorkspacePanel({
       },
     });
     if (result._tag === "Success" && archived && entry === selectedConversation) {
-      selectConversation(
-        botConversationSearch(activeConversations.find((candidate) => candidate !== entry)),
-      );
+      const fallback =
+        (mainSessionId
+          ? activeConversations.find(
+              (candidate) => candidate.kind === "direct" && candidate.id === mainSessionId,
+            )
+          : undefined) ?? activeConversations.find((candidate) => candidate !== entry);
+      selectConversation(botConversationSearch(fallback));
+    } else if (result._tag !== "Success" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: archived ? gt("归档失败") : gt("恢复归档失败"),
+        description:
+          error instanceof Error
+            ? (thrownErrorMessage(error, messages) ?? error.message)
+            : gt("操作失败，请稍后重试。"),
+      });
     }
     setSessionBusy(false);
   };
@@ -2486,37 +2501,52 @@ export function BotWorkspacePanel({
                     >
                       {session.title}
                     </button>
-                    {isEmpty || canArchive ? (
-                      <button
-                        type="button"
-                        aria-label={
-                          isEmpty
-                            ? gt("删除 {title}", { title: session.title })
-                            : gt("归档 {title}", { title: session.title })
-                        }
-                        disabled={sessionBusy || isSessionBusy}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          if (isEmpty) {
-                            void handleDeleteSession(session.id);
-                            return;
-                          }
-                          void handleArchiveConversation({
-                            kind: "direct",
-                            session,
-                            id: session.id,
-                            updatedAt: session.updatedAt,
-                          });
-                        }}
-                        className={cn(
-                          "grid size-4 shrink-0 place-items-center rounded-sm text-muted-foreground transition-opacity hover:bg-muted hover:text-foreground",
-                          !isSelected &&
-                            "pointer-fine:opacity-0 pointer-fine:group-hover/tab:opacity-100 pointer-fine:group-focus-within/tab:opacity-100",
-                        )}
-                      >
-                        <XIcon className="size-3" />
-                      </button>
-                    ) : null}
+                    {isEmpty || canArchive
+                      ? (() => {
+                          const tabArchiveBlocked =
+                            !isEmpty &&
+                            getBotConversationArchiveBlockReason(
+                              {
+                                kind: "direct",
+                                session,
+                                id: session.id,
+                                updatedAt: session.updatedAt,
+                              },
+                              mainSessionId,
+                            ) !== null;
+                          return (
+                            <button
+                              type="button"
+                              aria-label={
+                                isEmpty
+                                  ? gt("删除 {title}", { title: session.title })
+                                  : gt("归档 {title}", { title: session.title })
+                              }
+                              disabled={sessionBusy || tabArchiveBlocked}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                if (isEmpty) {
+                                  void handleDeleteSession(session.id);
+                                  return;
+                                }
+                                void handleArchiveConversation({
+                                  kind: "direct",
+                                  session,
+                                  id: session.id,
+                                  updatedAt: session.updatedAt,
+                                });
+                              }}
+                              className={cn(
+                                "grid size-4 shrink-0 place-items-center rounded-sm text-muted-foreground transition-opacity hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-35",
+                                !isSelected &&
+                                  "pointer-fine:opacity-0 pointer-fine:group-hover/tab:opacity-100 pointer-fine:group-focus-within/tab:opacity-100",
+                              )}
+                            >
+                              <XIcon className="size-3" />
+                            </button>
+                          );
+                        })()
+                      : null}
                   </div>
                 );
               })}
@@ -2616,6 +2646,15 @@ export function BotWorkspacePanel({
                           const isMain = session.id === mainSessionId;
                           const isSelected = activeSession?.id === session.id;
                           const isEmpty = isBotSessionEmpty(session);
+                          const directBlockReason = getBotConversationArchiveBlockReason(
+                            {
+                              kind: "direct",
+                              session,
+                              id: session.id,
+                              updatedAt: session.updatedAt,
+                            },
+                            mainSessionId,
+                          );
                           return (
                             <MenuItem
                               key={session.id}
@@ -2652,9 +2691,10 @@ export function BotWorkspacePanel({
                                 >
                                   <PencilIcon className="size-3" />
                                 </button>
-                                {!isMain && canArchive && !isEmpty ? (
+                                {!isMain && canArchive && !isEmpty && directBlockReason === null ? (
                                   <button
                                     type="button"
+                                    disabled={sessionBusy}
                                     aria-label={gt("归档 {title}", { title: session.title })}
                                     onClick={(event) => {
                                       event.stopPropagation();
@@ -2665,7 +2705,7 @@ export function BotWorkspacePanel({
                                         updatedAt: session.updatedAt,
                                       });
                                     }}
-                                    className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                                    className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
                                   >
                                     <ArchiveIcon className="size-3" />
                                   </button>
@@ -2700,6 +2740,10 @@ export function BotWorkspacePanel({
                           {filteredCollaborations.length > 0 ? (
                             filteredCollaborations.map(({ entry, labels }) => {
                               const needsConfirm = entry.latest.status === "needs_confirmation";
+                              const collabBlockReason = getBotConversationArchiveBlockReason(
+                                entry,
+                                mainSessionId,
+                              );
                               return (
                                 <MenuItem
                                   key={entry.id}
@@ -2715,15 +2759,31 @@ export function BotWorkspacePanel({
                                       </span>
                                     </span>
                                   </span>
-                                  <span
-                                    className={cn(
-                                      "ms-2 shrink-0 rounded-sm px-1.5 py-0.5 text-3xs font-medium",
-                                      needsConfirm
-                                        ? "bg-warning/15 text-warning"
-                                        : "bg-muted text-muted-foreground",
-                                    )}
-                                  >
-                                    {needsConfirm ? gt("待确认") : gt("协作")}
+                                  <span className="ms-2 flex shrink-0 items-center gap-1">
+                                    <span
+                                      className={cn(
+                                        "shrink-0 rounded-sm px-1.5 py-0.5 text-3xs font-medium",
+                                        needsConfirm
+                                          ? "bg-warning/15 text-warning"
+                                          : "bg-muted text-muted-foreground",
+                                      )}
+                                    >
+                                      {needsConfirm ? gt("待确认") : gt("协作")}
+                                    </span>
+                                    {canArchive && collabBlockReason === null ? (
+                                      <button
+                                        type="button"
+                                        disabled={sessionBusy}
+                                        aria-label={gt("归档 {title}", { title: labels.title })}
+                                        onClick={(event) => {
+                                          event.stopPropagation();
+                                          void handleArchiveConversation(entry);
+                                        }}
+                                        className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+                                      >
+                                        <ArchiveIcon className="size-3" />
+                                      </button>
+                                    ) : null}
                                   </span>
                                 </MenuItem>
                               );

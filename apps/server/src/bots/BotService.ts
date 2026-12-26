@@ -4582,6 +4582,15 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
             if (!target || !session) {
               return yield* new BotError({ message: "Bot session not found." });
             }
+            if (
+              archived &&
+              (session.messages.some((entry) => entry.status === "running") ||
+                (session.queuedMessages?.length ?? 0) > 0)
+            ) {
+              return yield* new BotError({
+                message: "This conversation still has active or queued work.",
+              });
+            }
             if (Boolean(session.archivedAt) === archived) return;
             const now = yield* nowIso();
             const { archivedAt: _archivedAt, ...active } = session;
