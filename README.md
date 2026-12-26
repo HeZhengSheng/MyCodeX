@@ -7,10 +7,10 @@
 <p align="center">面向多种编程代理（Coding Agents）的开源统一控制平面。</p>
 
 <p align="center">
-  <a href="https://github.com/HeZhengSheng/MyCodeX/releases"><strong>下载 Releases</strong></a> ·
+  <a href="https://github.com/StudioHank/MyCodeX/releases"><strong>下载 Releases</strong></a> ·
   <a href="./docs/README.md">文档</a> ·
   <a href="./docs/operations/00_development.md">开发指南</a> ·
-  <a href="https://github.com/HeZhengSheng/MyCodeX/issues">反馈问题</a>
+  <a href="https://github.com/StudioHank/MyCodeX/issues">反馈问题</a>
 </p>
 
 <p align="center">
@@ -49,7 +49,7 @@ MX Code 不绑定单一模型或厂商，只要本地安装并登录好对应工
 
 ### 1. 下载桌面端（Windows）
 
-前往 [GitHub Releases](https://github.com/HeZhengSheng/MyCodeX/releases) 下载最新的 Windows x64 安装包（`NSIS .exe`）。
+前往 [GitHub Releases](https://github.com/StudioHank/MyCodeX/releases) 下载最新的 Windows x64 安装包（`NSIS .exe`）。
 
 > 本仓库已配置 [MX Code Windows Release](./.github/workflows/mycodex-win-release.yml) 工作流，可自动构建并发布 Windows 安装包。macOS / Linux 用户目前可通过下方方式从源码构建。
 
@@ -73,7 +73,7 @@ MX Code 不绑定单一模型或厂商，只要本地安装并登录好对应工
 - Windows 克隆建议开启长路径支持：
 
 ```powershell
-git clone -c core.longpaths=true https://github.com/HeZhengSheng/MyCodeX.git
+git clone -c core.longpaths=true https://github.com/StudioHank/MyCodeX.git
 cd MyCodeX
 ```
 
