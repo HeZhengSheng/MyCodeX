@@ -452,12 +452,10 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
 
   const createLabel = gt("New bot");
 
-  // Keep toolbar clean because search pill + bold circular + live directly below header
   const toolbarActions = null;
 
   const searchField = (
     <div className="space-y-2 pt-1">
-      {/* Prototype search pill + bold circular + */}
       <div className="flex items-center gap-2">
         <div className="flex h-8.5 min-w-0 flex-1 items-center gap-1.5 rounded-full border border-border bg-card px-2.5 transition-colors focus-within:border-input">
           <SearchIcon className="size-3.5 shrink-0 text-sidebar-muted-foreground" />
@@ -498,7 +496,7 @@ export function useSidebarBotsController({ onEnsureExpanded }: { onEnsureExpande
           onClick={() => {
             if (creationEnvironmentId) openCreation(creationEnvironmentId);
           }}
-          className="grid size-8.5 shrink-0 cursor-pointer place-items-center rounded-full bg-foreground text-background shadow-xs transition-opacity hover:opacity-90 active:scale-95 disabled:opacity-45"
+          className="grid size-8.5 shrink-0 cursor-pointer place-items-center rounded-full border border-border bg-card text-sidebar-foreground/80 transition-colors enabled:hover:bg-sidebar-control-surface focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring enabled:active:scale-95 disabled:cursor-not-allowed disabled:opacity-45"
         >
           <PlusIcon className="size-4" strokeWidth={2.3} />
         </button>
